@@ -64,11 +64,23 @@ pub trait VfsProvider: Send + Sync {
     fn list_entries(&self) -> Vec<String>;
 }
 
-/// Validates and normalizes a virtual asset path, rejecting parent-directory (`..`) escape attempts.
+pub(crate) fn has_windows_drive_prefix(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// Validates and normalizes a virtual asset path, rejecting empty results, control/NUL
+/// characters, parent-directory (`..`) escapes, root prefixes, and Windows drive prefixes.
 ///
 /// # Errors
-/// Returns [`WorldIoError::InvalidLayout`] if the path is empty or contains `..` / root prefixes.
+/// Returns [`WorldIoError::InvalidLayout`] if the path is empty, resolves to `.`, contains control
+/// characters, or contains `..` / root / drive prefixes.
 pub fn sanitize_virtual_path(raw: &str) -> WorldResult<PathBuf> {
+    if raw.chars().any(char::is_control) {
+        return Err(WorldIoError::InvalidLayout(format!(
+            "Illegal control character in virtual path '{raw}'"
+        )));
+    }
     let normalized = normalize_pak_path(raw);
     if normalized.is_empty() {
         return Err(WorldIoError::InvalidLayout(
@@ -78,7 +90,14 @@ pub fn sanitize_virtual_path(raw: &str) -> WorldResult<PathBuf> {
     let mut clean = PathBuf::new();
     for comp in Path::new(&normalized).components() {
         match comp {
-            Component::Normal(part) => clean.push(part),
+            Component::Normal(part) => {
+                if part.to_str().is_some_and(has_windows_drive_prefix) {
+                    return Err(WorldIoError::InvalidLayout(format!(
+                        "Illegal drive prefix segment in virtual path '{raw}'"
+                    )));
+                }
+                clean.push(part);
+            }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
                 return Err(WorldIoError::InvalidLayout(format!(
@@ -86,6 +105,11 @@ pub fn sanitize_virtual_path(raw: &str) -> WorldResult<PathBuf> {
                 )));
             }
         }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(WorldIoError::InvalidLayout(format!(
+            "Virtual path '{raw}' resolves to an empty path"
+        )));
     }
     Ok(clean)
 }

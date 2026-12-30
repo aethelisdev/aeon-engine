@@ -6,7 +6,7 @@
 
 use crate::error::{WorldIoError, WorldResult};
 use crate::project_layout::ProjectWorkspaceLayout;
-use crate::vfs::sanitize_virtual_path;
+use crate::vfs::{has_windows_drive_prefix, sanitize_virtual_path};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::Path;
@@ -15,31 +15,62 @@ fn default_entry_scene() -> String {
     ProjectWorkspaceLayout::DEFAULT_ENTRY_WORLD_REL.to_string()
 }
 
-/// Validates and normalizes a virtual scene path to forward-slash form, rejecting empty strings,
-/// parent traversal (`..`), root prefixes, and Windows drive prefixes.
+fn validate_aeworld_extension(path: &str) -> WorldResult<()> {
+    let has_ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("aeworld"));
+    if has_ext {
+        Ok(())
+    } else {
+        Err(WorldIoError::InvalidLayout(format!(
+            "Scene path '{path}' must end with '.aeworld'"
+        )))
+    }
+}
+
+/// Validates and normalizes a virtual scene path to forward-slash form, rejecting empty inputs,
+/// `.`-only paths, control/NUL characters, absolute roots (even after repeated `./` prefixes),
+/// Windows drive prefixes, parent traversal (`..`), and non-`.aeworld` extensions.
 ///
 /// # Errors
-/// Returns [`WorldIoError::InvalidLayout`] if `raw` fails [`sanitize_virtual_path`].
+/// Returns [`WorldIoError::InvalidLayout`] when `raw` fails any path safety or extension check.
 pub fn sanitize_scene_virtual_path(raw: &str) -> WorldResult<String> {
+    if raw.chars().any(char::is_control) {
+        return Err(WorldIoError::InvalidLayout(format!(
+            "Illegal control character in scene virtual path '{raw}'"
+        )));
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(WorldIoError::InvalidLayout(
             "Scene virtual path must not be empty".to_string(),
         ));
     }
-    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+    let slash_norm = trimmed.replace('\\', "/");
+    let mut stripped = slash_norm.as_str();
+    while let Some(rest) = stripped.strip_prefix("./") {
+        stripped = rest;
+    }
+    if stripped.is_empty() || stripped == "." {
+        return Err(WorldIoError::InvalidLayout(format!(
+            "Scene virtual path '{raw}' must not be empty"
+        )));
+    }
+    if stripped.starts_with('/') {
         return Err(WorldIoError::InvalidLayout(format!(
             "Absolute path is not allowed for scene virtual path '{raw}'"
         )));
     }
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    if has_windows_drive_prefix(stripped) {
         return Err(WorldIoError::InvalidLayout(format!(
             "Drive prefix is not allowed for scene virtual path '{raw}'"
         )));
     }
-    let clean = sanitize_virtual_path(trimmed)?;
-    Ok(clean.to_string_lossy().replace('\\', "/"))
+    let clean = sanitize_virtual_path(stripped)?;
+    let out = clean.to_string_lossy().replace('\\', "/");
+    validate_aeworld_extension(&out)?;
+    Ok(out)
 }
 
 /// Derives a clean default scene alias name from a normalized virtual `.aeworld` path.
@@ -185,10 +216,17 @@ impl ProjectSceneManifest {
                     "Scene manifest entry name must not be empty".to_string(),
                 ));
             }
-            let name_key = trimmed_name.to_ascii_lowercase();
+            let name_key = trimmed_name.to_lowercase();
             if !seen_names.insert(name_key) {
                 return Err(WorldIoError::InvalidLayout(format!(
                     "Duplicate scene manifest name '{trimmed_name}'"
+                )));
+            }
+            if let Some(ref group) = entry.preload_group
+                && group.trim().is_empty()
+            {
+                return Err(WorldIoError::InvalidLayout(format!(
+                    "Scene '{trimmed_name}' has an empty preload_group"
                 )));
             }
             if !seen_indices.insert(entry.build_index) {
@@ -251,7 +289,8 @@ impl ProjectSceneManifest {
             SceneTarget::ByPath(raw_path) => {
                 let clean_path = sanitize_scene_virtual_path(raw_path)?;
                 if let Some(entry) = self.scenes.iter().find(|e| {
-                    sanitize_scene_virtual_path(&e.path).ok().as_deref() == Some(&clean_path)
+                    e.path == clean_path
+                        || sanitize_scene_virtual_path(&e.path).ok().as_deref() == Some(&clean_path)
                 }) {
                     return Ok(ResolvedSceneTarget::from_entry(entry, clean_path));
                 }
@@ -267,6 +306,10 @@ impl ProjectSceneManifest {
     }
 
     /// Returns the sanitized virtual path of [`Self::transition_scene`], if configured and valid.
+    ///
+    /// # Errors
+    /// Returns [`WorldIoError::InvalidLayout`] if [`Self::transition_scene`] is `Some` and fails
+    /// [`sanitize_scene_virtual_path`].
     pub fn sanitized_transition_scene(&self) -> WorldResult<Option<String>> {
         self.transition_scene
             .as_deref()
@@ -335,6 +378,21 @@ mod tests {
             .expect("resolve normalized registered path");
         assert_eq!(by_known_path.build_index, Some(0));
 
+        assert_eq!(
+            m.sanitized_transition_scene()
+                .expect("valid transition scene")
+                .as_deref(),
+            Some("Worlds/Loading/world.aeworld")
+        );
+        assert_eq!(
+            derive_scene_name_from_path("Worlds/Main/world.aeworld"),
+            "Main"
+        );
+        assert_eq!(
+            derive_scene_name_from_path("Worlds/Episode2.aeworld"),
+            "Episode2"
+        );
+
         let by_adhoc_path = m
             .resolve_target(&SceneTarget::ByPath(
                 "Worlds/Sandbox/world.aeworld".to_string(),
@@ -350,11 +408,21 @@ mod tests {
         for bad_path in [
             "",
             "   ",
+            ".",
+            "./.",
+            ".///.",
             "../escape.aeworld",
             "Worlds/../../secret.aeworld",
             "/etc/passwd",
+            ".//etc/passwd",
+            "./\\windows\\system32\\a.aeworld",
             "\\windows\\system32\\a.aeworld",
             "C:/Worlds/secret.aeworld",
+            "./C:/Worlds/secret.aeworld",
+            "./C:secret.aeworld",
+            "Worlds/a\0b.aeworld",
+            "Worlds/a\nb.aeworld",
+            "aeon_project.json",
         ] {
             assert!(
                 m.resolve_target(&SceneTarget::ByPath(bad_path.to_string()))
@@ -387,8 +455,18 @@ mod tests {
         dup_path.scenes[1].path = "Worlds/MainMenu/world.aeworld".to_string();
         assert!(dup_path.validate().is_err());
 
+        let mut dup_unicode = sample_manifest();
+        dup_unicode.scenes[0].name = "Ölüm".to_string();
+        dup_unicode.scenes[1].name = "ölüm".to_string();
+        assert!(dup_unicode.validate().is_err());
+
+        let mut empty_group = sample_manifest();
+        empty_group.scenes[0].preload_group = Some("   ".to_string());
+        assert!(empty_group.validate().is_err());
+
         let mut bad_transition = sample_manifest();
         bad_transition.transition_scene = Some("../bad.aeworld".to_string());
         assert!(bad_transition.validate().is_err());
+        assert!(bad_transition.sanitized_transition_scene().is_err());
     }
 }
