@@ -813,3 +813,42 @@ fn test_animator_resizable_splitters_across_tabs() {
         );
     assert_eq!(clamped, 280.0);
 }
+
+#[test]
+fn test_animator_empty_inspector_notice_wraps_within_sidebar() {
+    let mut state = AnimatorPanelState {
+        show_inspector_panel: true,
+        selection: AnimatorSelection::None,
+        ..Default::default()
+    };
+    let world = ae_ecs::World::new();
+    let panel_rect = Rect::new(0.0, 0.0, 1280.0, 720.0);
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("AnimatorHost").bounds(panel_rect).show(|p| {
+            build_animator_panel(p, &mut state, &world, None, true, &mut bus, &mut notifier);
+        });
+        scope.finish_layout(panel_rect);
+    }
+    let insp_rect = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("AnimatorRightInspector"))
+        .map(|(_, n)| n.computed_rect)
+        .expect("AnimatorRightInspector rect");
+    let notice_lbl = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("EmptyNoticeLabel"))
+        .map(|(_, n)| n)
+        .expect("EmptyNoticeLabel node");
+    assert!(
+        notice_lbl.computed_rect.right() <= insp_rect.right() + 0.5,
+        "EmptyNoticeLabel ({:?}) must stay inside AnimatorRightInspector ({:?})",
+        notice_lbl.computed_rect,
+        insp_rect
+    );
+    assert_eq!(notice_lbl.text_wrap, TextWrap::Word);
+}
