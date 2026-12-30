@@ -11,7 +11,7 @@ use crate::error::{ExportError, ExportResult};
 use crate::targets::android::{AndroidBundleRequest, stage_android_bundle};
 use crate::targets::linux::{LinuxBundleRequest, stage_linux_bundle};
 use crate::targets::windows::{WindowsBundleRequest, stage_windows_bundle};
-use crate::targets::{ExportTarget, preflight_check};
+use crate::targets::{ExportTarget, find_prebuilt_runtime, has_runtime_workspace, preflight_check};
 use ae_world::open_pak_file;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -143,7 +143,14 @@ pub fn run_export_pipeline_cancellable(
         let _ = crate::preset::clean_intermediate_cache(&req.project_root, req.target)?;
     }
 
-    if req.build_binary {
+    let workspace_root_owned = resolve_workspace_root(req.workspace_root.as_deref());
+    let workspace_root = workspace_root_owned.as_path();
+    let uses_prebuilt_desktop = req.build_binary
+        && req.target != ExportTarget::AndroidArm64
+        && !has_runtime_workspace(workspace_root)
+        && find_prebuilt_runtime(workspace_root, req.target).is_some();
+
+    if req.build_binary && !uses_prebuilt_desktop {
         let report = preflight_check(req.target);
         if !report.is_ready() {
             return Err(ExportError::ToolchainMissing(
@@ -183,16 +190,21 @@ pub fn run_export_pipeline_cancellable(
         progress_cb(ExportProgress {
             stage: ExportStage::CompilingRuntime,
             fraction: 0.65,
-            message: format!(
-                "Compiling ae_runtime ({}, --target {})...",
-                req.build_profile.display_name(),
-                req.target.cargo_triple()
-            ),
+            message: if uses_prebuilt_desktop {
+                format!(
+                    "Staging prebuilt {} for {}...",
+                    req.target.binary_filename(),
+                    req.target.display_name()
+                )
+            } else {
+                format!(
+                    "Compiling ae_runtime ({}, --target {})...",
+                    req.build_profile.display_name(),
+                    req.target.cargo_triple()
+                )
+            },
         });
     }
-
-    let workspace_root_owned = resolve_workspace_root(req.workspace_root.as_deref());
-    let workspace_root = workspace_root_owned.as_path();
 
     let fallback_app_name =
         serde_json::from_slice::<crate::dependency_graph::ExportProjectManifest>(

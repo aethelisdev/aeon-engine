@@ -5,7 +5,7 @@
 
 use super::icon::resolve_app_icon_image;
 use super::pe_resources::{PeVersionMetadata, embed_pe_icon_and_version};
-use super::{ExportTarget, build_runtime_binary};
+use super::{ExportTarget, resolve_or_build_runtime_binary};
 use crate::error::ExportResult;
 use crate::preset::{ExportAppMetadata, ExportBuildProfile};
 use std::path::{Path, PathBuf};
@@ -52,7 +52,8 @@ pub fn stage_windows_bundle(req: &WindowsBundleRequest<'_>) -> ExportResult<Opti
         return Ok(None);
     }
 
-    let built = build_runtime_binary(req.workspace_root, req.target, req.profile)?;
+    let (built, _used_prebuilt) =
+        resolve_or_build_runtime_binary(req.workspace_root, req.target, req.profile)?;
     let dest_bin = req.output_dir.join(req.target.binary_filename());
     std::fs::copy(built, &dest_bin)?;
 

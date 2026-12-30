@@ -4,7 +4,7 @@
 //! Linux (`x86_64-unknown-linux-gnu`) standalone bundle staging and launcher script generator.
 
 use super::icon::resolve_app_icon_image;
-use super::{ExportTarget, build_runtime_binary};
+use super::{ExportTarget, resolve_or_build_runtime_binary};
 use crate::error::{ExportError, ExportResult};
 use crate::preset::{ExportAppMetadata, ExportBuildProfile};
 use std::path::{Path, PathBuf};
@@ -94,7 +94,11 @@ pub fn stage_linux_bundle(req: &LinuxBundleRequest<'_>) -> ExportResult<Option<P
         return Ok(None);
     }
 
-    let built = build_runtime_binary(req.workspace_root, ExportTarget::LinuxX86_64, req.profile)?;
+    let (built, _used_prebuilt) = resolve_or_build_runtime_binary(
+        req.workspace_root,
+        ExportTarget::LinuxX86_64,
+        req.profile,
+    )?;
     let dest_bin = req
         .output_dir
         .join(ExportTarget::LinuxX86_64.binary_filename());

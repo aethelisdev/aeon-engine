@@ -66,6 +66,18 @@ impl ExportTarget {
         }
     }
 
+    /// Returns `true` when this export target matches the current host OS and CPU architecture.
+    #[must_use]
+    pub const fn matches_host_platform(self) -> bool {
+        match self {
+            Self::LinuxX86_64 => cfg!(all(target_os = "linux", target_arch = "x86_64")),
+            Self::WindowsX86_64Gnu | Self::WindowsX86_64Msvc => {
+                cfg!(all(target_os = "windows", target_arch = "x86_64"))
+            }
+            Self::AndroidArm64 => false,
+        }
+    }
+
     /// Returns the GPU texture compression profile matched to this target platform.
     #[must_use]
     pub const fn texture_profile(self) -> TargetTextureProfile {
@@ -188,6 +200,80 @@ pub fn runtime_cargo_build_args(
     args
 }
 
+/// Returns ordered candidate paths for a prebuilt runtime binary matching `target`.
+///
+/// Only includes `exe_dir/<binary_filename>` when `target` matches the current host OS/arch
+/// so a native binary is never mistaken for a cross-target executable.
+fn prebuilt_runtime_candidates(
+    exe_dir: Option<&Path>,
+    workspace_root: &Path,
+    target: ExportTarget,
+) -> Vec<PathBuf> {
+    let triple = target.cargo_triple();
+    let filename = target.binary_filename();
+    let mut candidates = Vec::with_capacity(4);
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join("export_templates").join(triple).join(filename));
+        candidates.push(dir.join("templates").join(triple).join(filename));
+    }
+    candidates.push(
+        workspace_root
+            .join("export_templates")
+            .join(triple)
+            .join(filename),
+    );
+    if target.matches_host_platform()
+        && let Some(dir) = exe_dir
+    {
+        candidates.push(dir.join(filename));
+    }
+    candidates
+}
+
+/// Locates a prebuilt runtime binary for `target` in export template directories or beside the
+/// running editor executable (when `target` matches the host platform).
+#[must_use]
+pub fn find_prebuilt_runtime(workspace_root: &Path, target: ExportTarget) -> Option<PathBuf> {
+    let exe_path = std::env::current_exe().ok();
+    let exe_dir = exe_path.as_deref().and_then(Path::parent);
+    prebuilt_runtime_candidates(exe_dir, workspace_root, target)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Returns `true` when `workspace_root` contains the engine runtime crate source manifest.
+#[must_use]
+pub fn has_runtime_workspace(workspace_root: &Path) -> bool {
+    workspace_root
+        .join("crates/ae_runtime/Cargo.toml")
+        .is_file()
+}
+
+/// Resolves a runtime binary for desktop targets by compiling from source inside an engine
+/// workspace, or reusing a prebuilt binary in standalone release deployments without Cargo.
+///
+/// Returns `(binary_path, used_prebuilt)`.
+pub(crate) fn resolve_or_build_runtime_binary(
+    workspace_root: &Path,
+    target: ExportTarget,
+    profile: crate::preset::ExportBuildProfile,
+) -> ExportResult<(PathBuf, bool)> {
+    if has_runtime_workspace(workspace_root) {
+        let built = build_runtime_binary(workspace_root, target, profile)?;
+        return Ok((built, false));
+    }
+    if let Some(prebuilt) = find_prebuilt_runtime(workspace_root, target) {
+        return Ok((prebuilt, true));
+    }
+    Err(ExportError::ToolchainMissing(format!(
+        "No engine source workspace or prebuilt {} found for {} (place {} beside the editor or under export_templates/{}/)",
+        target.binary_filename(),
+        target.display_name(),
+        target.binary_filename(),
+        target.cargo_triple(),
+    )))
+}
+
 /// Invokes `cargo build` for `<runtime_pkg>` inside `workspace_root` (injecting NDK toolchain
 /// variables for Android) and returns the built binary path.
 pub(crate) fn build_runtime_binary(
@@ -273,5 +359,71 @@ mod tests {
         );
         assert!(linux_dbg.contains(&"ae_runtime"));
         assert!(!linux_dbg.contains(&"--release"));
+    }
+
+    #[test]
+    fn test_prebuilt_runtime_candidates_respect_template_priority_and_host_guard() {
+        let exe_dir = Path::new("/opt/aeon");
+        let ws_root = Path::new("/tmp/project");
+
+        let linux = prebuilt_runtime_candidates(Some(exe_dir), ws_root, ExportTarget::LinuxX86_64);
+        assert_eq!(
+            linux[0],
+            PathBuf::from("/opt/aeon/export_templates/x86_64-unknown-linux-gnu/ae_runtime")
+        );
+        assert_eq!(
+            linux[1],
+            PathBuf::from("/opt/aeon/templates/x86_64-unknown-linux-gnu/ae_runtime")
+        );
+        assert_eq!(
+            linux[2],
+            PathBuf::from("/tmp/project/export_templates/x86_64-unknown-linux-gnu/ae_runtime")
+        );
+
+        let android =
+            prebuilt_runtime_candidates(Some(exe_dir), ws_root, ExportTarget::AndroidArm64);
+        assert!(
+            !android
+                .iter()
+                .any(|p| p == Path::new("/opt/aeon/libae_runtime_android.so"))
+        );
+    }
+
+    #[test]
+    fn test_resolve_or_build_runtime_uses_prebuilt_and_errors_when_missing() {
+        let unique = format!(
+            "ae_export_prebuilt_test_{}_{}",
+            std::process::id(),
+            ExportTarget::WindowsX86_64Msvc.cargo_triple()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+
+        // Negative: neither source workspace nor prebuilt binary exists.
+        let missing = resolve_or_build_runtime_binary(
+            &root,
+            ExportTarget::WindowsX86_64Msvc,
+            crate::preset::ExportBuildProfile::Release,
+        );
+        assert!(matches!(missing, Err(ExportError::ToolchainMissing(_))));
+
+        // Positive: standalone workspace resolves template without invoking cargo.
+        let tpl_dir = root
+            .join("export_templates")
+            .join(ExportTarget::WindowsX86_64Msvc.cargo_triple());
+        std::fs::create_dir_all(&tpl_dir).expect("mkdir tpl");
+        let tpl_bin = tpl_dir.join(ExportTarget::WindowsX86_64Msvc.binary_filename());
+        std::fs::write(&tpl_bin, b"stub-exe").expect("write stub");
+
+        let resolved = resolve_or_build_runtime_binary(
+            &root,
+            ExportTarget::WindowsX86_64Msvc,
+            crate::preset::ExportBuildProfile::Release,
+        )
+        .expect("should resolve prebuilt template");
+        assert_eq!(resolved, (tpl_bin, true));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
