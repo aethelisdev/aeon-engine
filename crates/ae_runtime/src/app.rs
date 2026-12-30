@@ -401,7 +401,11 @@ impl RuntimeSession {
             ae_app::Prepare2DOverlayOptions::without_grid(
                 prepared.render_enabled,
                 prepared.is_2d,
-                self.core.time.delta_time,
+                if is_paused {
+                    0.0
+                } else {
+                    self.core.time.delta_time
+                },
                 sz.height.max(1),
             ),
         );
@@ -421,17 +425,14 @@ impl RuntimeSession {
         };
 
         let sc = self.window.scale_factor().max(1e-4) as f32;
-        self.sim
-            .ui_runtime
-            .sync_split_and_safe_area_to_pass(&self.core.world, self.hud_overlay.unified_ui_mut());
-        self.sim
-            .ui_runtime
-            .sync_text_animators_to_pass(self.hud_overlay.unified_ui_mut());
-        let _ = self.sim.ui_runtime.sync_pass_layer_and_anchors(
-            &mut self.core.world,
-            self.hud_overlay.unified_ui_mut(),
+        crate::world_loader::sync_runtime_ui_frame(
+            &mut self.core,
+            &mut self.sim,
+            &mut self.hud_overlay,
             self.render.camera.build_view_projection_matrix().into(),
-            ae_plugin_api::UiRect::new(0.0, 0.0, sz.width as f32 / sc, sz.height as f32 / sc),
+            &self.render.render_state.device,
+            &self.render.asset_manager,
+            (sz.width as f32 / sc, sz.height as f32 / sc),
         );
         crate::world_loader::sync_runtime_accessibility(
             &mut self.core,
@@ -441,15 +442,6 @@ impl RuntimeSession {
             &mut self.screen_reader,
             &mut self.os_tts,
         );
-        if !self.render.asset_manager.texture_path_map.is_empty() {
-            let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());
-            let _ = ae_app::sync_ui_textures_and_sprite_guids(
-                &self.render.render_state.device,
-                &self.render.asset_manager,
-                vfs_ref,
-                self.hud_overlay.unified_ui_mut(),
-            );
-        }
         let gs = self.render.render_state.graphics_settings;
         let ui_quality = ae_ui::ui_quality_tier_from_render_flags(
             gs.msaa_samples,
@@ -583,6 +575,7 @@ impl ApplicationHandler for DesktopPlayerApp {
             let window = Arc::new(win);
             let size = window.inner_size();
             let scale = window.scale_factor();
+            let prev_format = session.render.render_state.config.format;
             if let Err(err) =
                 session
                     .render
@@ -591,6 +584,9 @@ impl ApplicationHandler for DesktopPlayerApp {
                 log::error!("Failed to recreate WGPU surface on resume: {err}");
                 event_loop.exit();
                 return;
+            }
+            if session.render.render_state.config.format != prev_format {
+                session.render.rebuild_sprite_2d();
             }
             session
                 .hud_overlay

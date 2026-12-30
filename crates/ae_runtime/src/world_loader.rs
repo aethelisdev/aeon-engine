@@ -123,6 +123,38 @@ impl RuntimeLaunchArgs {
     }
 }
 
+/// Synchronizes split-screen safe areas, text animators, anchors, and UI texture bindings
+/// for one standalone runtime frame.
+pub fn sync_runtime_ui_frame(
+    core: &mut ae_app::CoreWorld,
+    sim: &mut ae_app::SimulationHost,
+    hud_overlay: &mut ae_ui::RuntimeHudOverlay,
+    view_proj: [[f32; 4]; 4],
+    device: &wgpu::Device,
+    asset_manager: &AssetManager,
+    logical_size: (f32, f32),
+) {
+    sim.ui_runtime
+        .sync_split_and_safe_area_to_pass(&core.world, hud_overlay.unified_ui_mut());
+    sim.ui_runtime
+        .sync_text_animators_to_pass(hud_overlay.unified_ui_mut());
+    let _ = sim.ui_runtime.sync_pass_layer_and_anchors(
+        &mut core.world,
+        hud_overlay.unified_ui_mut(),
+        view_proj,
+        ae_plugin_api::UiRect::new(0.0, 0.0, logical_size.0, logical_size.1),
+    );
+    if !asset_manager.texture_path_map.is_empty() {
+        let vfs_ref = sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+        let _ = ae_app::sync_ui_textures_and_sprite_guids(
+            device,
+            asset_manager,
+            vfs_ref,
+            hud_overlay.unified_ui_mut(),
+        );
+    }
+}
+
 /// Synchronizes accessibility settings, flushes live-region announcements directly into `os_tts`,
 /// publishes incremental `AccessKit` updates, and applies incoming assistive-technology actions.
 pub fn sync_runtime_accessibility(

@@ -197,25 +197,33 @@ impl EditorSession {
 
         self.sync_ui_telemetry();
 
-        let vp_height_px = self
-            .render
-            .render_state
+        let rs = &self.render.render_state;
+        let rect_h = (rs.last_viewport_rect.max_y - rs.last_viewport_rect.min_y).round() as u32;
+        let fallback_h = if rect_h > 0 { rect_h } else { rs.config.height };
+        let vp_height_px = rs
             .viewport_texture
             .as_ref()
-            .map_or(self.render.render_state.config.height, |vt| vt.height)
+            .map_or(fallback_h, |vt| vt.height)
             .max(1);
+        let is_play_paused = self.sim.is_editor_paused();
+        let grid_scale = (self.editor.grid_enabled && self.window.mode == EngineMode::Edit)
+            .then_some(self.editor.snapping.grid_size);
+        let dt_2d = if is_play_paused {
+            0.0
+        } else {
+            self.core.time.delta_time
+        };
         let prepared_2d = ae_app::prepare_2d_overlays_with_grid(
             self.render.sprite_2d.as_mut(),
-            &self.render.render_state,
+            rs,
             &self.core.world,
             &self.render.camera,
             &self.render.asset_manager,
             ae_app::Prepare2DOverlayOptions {
                 render_enabled,
                 is_2d,
-                grid_scale: (self.editor.grid_enabled && self.window.mode == EngineMode::Edit)
-                    .then_some(self.editor.snapping.grid_size),
-                delta_time: self.core.time.delta_time,
+                grid_scale,
+                delta_time: dt_2d,
                 viewport_height_px: vp_height_px,
             },
         );
@@ -264,7 +272,6 @@ impl EditorSession {
             is_2d_mode: is_2d,
         };
 
-        let is_play_paused = self.sim.is_editor_paused();
         let selected_ent = self.editor.selected_entities.first().copied();
         self.scripting.refresh_inspector_snapshots(
             &mut self.sim,
