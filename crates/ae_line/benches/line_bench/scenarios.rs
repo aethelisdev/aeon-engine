@@ -194,64 +194,81 @@ pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
     }
 }
 
-/// Scenario 2 (parallel): 200 dynamic `View`-aligned × 32 pts split across 4 worker threads.
+/// Scenario 2 (parallel): 200 dynamic `View`-aligned × 32 pts on a persistent 4-worker pool.
 pub fn bench_200_dynamic_view_32_pts_parallel() -> BenchReport {
-    let lines = build_dynamic_view_lines();
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let lines = Arc::new(build_dynamic_view_lines());
     let view = perspective_view();
     let workers = 4_usize;
     let chunk_size = lines.len().div_ceil(workers);
-    let mut scratches: Vec<LineScratchBuffer> =
-        (0..workers).map(|_| LineScratchBuffer::new()).collect();
+    let start_bar = Arc::new(Barrier::new(workers + 1));
+    let done_bar = Arc::new(Barrier::new(workers + 1));
+    let stop = Arc::new(AtomicBool::new(false));
+    let verts_sum = Arc::new(AtomicUsize::new(0));
+    let cap_delta_sum = Arc::new(AtomicUsize::new(0));
 
-    for (chunk, sc) in lines.chunks(chunk_size).zip(scratches.iter_mut()) {
-        for line in chunk {
-            let _ = tessellate_line_renderer(line, Mat4::IDENTITY, &view, sc);
-        }
-    }
-    let cap_before: usize = scratches
-        .iter()
-        .map(LineScratchBuffer::total_capacity_elements)
-        .sum();
+    let handles: Vec<_> = (0..workers)
+        .map(|w| {
+            let lines = Arc::clone(&lines);
+            let start_bar = Arc::clone(&start_bar);
+            let done_bar = Arc::clone(&done_bar);
+            let stop = Arc::clone(&stop);
+            let verts_sum = Arc::clone(&verts_sum);
+            let cap_delta_sum = Arc::clone(&cap_delta_sum);
+            let start = w * chunk_size;
+            let end = (start + chunk_size).min(lines.len());
+            std::thread::spawn(move || {
+                let mut sc = LineScratchBuffer::new();
+                for line in &lines[start..end] {
+                    let _ = tessellate_line_renderer(line, Mat4::IDENTITY, &view, &mut sc);
+                }
+                let cap_before = sc.total_capacity_elements();
+                loop {
+                    start_bar.wait();
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let mut verts = 0_usize;
+                    for line in &lines[start..end] {
+                        let stats = tessellate_line_renderer(
+                            black_box(line),
+                            Mat4::IDENTITY,
+                            black_box(&view),
+                            &mut sc,
+                        );
+                        verts += stats.vertex_count;
+                    }
+                    verts_sum.fetch_add(verts, Ordering::Relaxed);
+                    cap_delta_sum.fetch_max(
+                        sc.total_capacity_elements().saturating_sub(cap_before),
+                        Ordering::Relaxed,
+                    );
+                    done_bar.wait();
+                }
+            })
+        })
+        .collect();
 
     let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
-        let mut total_verts = 0_usize;
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = lines
-                .chunks(chunk_size)
-                .zip(scratches.iter_mut())
-                .map(|(chunk, sc)| {
-                    scope.spawn(move || {
-                        let mut verts = 0_usize;
-                        for line in chunk {
-                            let stats = tessellate_line_renderer(
-                                black_box(line),
-                                Mat4::IDENTITY,
-                                black_box(&view),
-                                sc,
-                            );
-                            verts += stats.vertex_count;
-                        }
-                        verts
-                    })
-                })
-                .collect();
-            for h in handles {
-                total_verts += h.join().unwrap_or(0);
-            }
-        });
-        total_verts
+        verts_sum.store(0, Ordering::Relaxed);
+        start_bar.wait();
+        done_bar.wait();
+        verts_sum.load(Ordering::Relaxed)
     });
-    let cap_after: usize = scratches
-        .iter()
-        .map(LineScratchBuffer::total_capacity_elements)
-        .sum();
+    stop.store(true, Ordering::Relaxed);
+    start_bar.wait();
+    for h in handles {
+        let _ = h.join();
+    }
 
     BenchReport {
-        name: "200 dynamic View x 32 pts (4-thread parallel)",
+        name: "200 dynamic View x 32 pts (4-thread pool)",
         avg_ms,
         p95_ms,
         budget_ms: 0.20,
-        cap_delta_elems: cap_after.saturating_sub(cap_before),
+        cap_delta_elems: cap_delta_sum.load(Ordering::Relaxed),
         checksum_verts: checksum,
     }
 }

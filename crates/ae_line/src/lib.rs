@@ -33,7 +33,10 @@ pub use frame::{
     RibbonFrameInput, RibbonFrameOutputs, build_ribbon_frames, redistribute_closed_loop_twist,
 };
 pub use half::{f16_to_f32, f32_to_f16, pack_sdf_edge, unpack_sdf_edge};
-pub use sanitize::{can_use_gpu_local_transform, has_non_uniform_scale, transform_aabb};
+pub use sanitize::{
+    can_use_gpu_local_transform, can_use_gpu_local_transform_aligned, has_non_uniform_scale,
+    transform_aabb,
+};
 pub use spline::{catmull_rom_subdivide, simplify_polyline, simplify_polyline_removed_indices};
 pub use tessellator::{ribbon_input_from_component, tessellate_line_renderer, tessellate_ribbon};
 pub use types::{

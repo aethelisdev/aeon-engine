@@ -63,12 +63,41 @@ fn test_gpu_local_transform_eligibility_and_aabb_projection() {
         non_uniform,
         false
     ));
-    assert!(can_use_gpu_local_transform(
+    assert!(!can_use_gpu_local_transform(
         LineSpace::Local,
         non_uniform,
         true
     ));
     assert!(has_non_uniform_scale(singular));
+    // Equal-length shear matrix must be rejected from rigid GPU local transform.
+    let shear = Mat4::from_cols(
+        Vec3::X.extend(0.0),
+        Vec3::new(0.6, 0.8, 0.0).extend(0.0),
+        Vec3::Z.extend(0.0),
+        glam::Vec4::W,
+    );
+    assert!(has_non_uniform_scale(shear));
+    assert!(!can_use_gpu_local_transform(LineSpace::Local, shear, true));
+    // FixedNormal preserves GPU local on translation/uniform scale, falls back on rotation.
+    let rotated = Mat4::from_rotation_y(core::f32::consts::FRAC_PI_2);
+    assert!(crate::can_use_gpu_local_transform_aligned(
+        LineSpace::Local,
+        LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
+        uniform * moved,
+        false,
+    ));
+    assert!(!crate::can_use_gpu_local_transform_aligned(
+        LineSpace::Local,
+        LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
+        rotated,
+        false,
+    ));
+    assert!(crate::can_use_gpu_local_transform_aligned(
+        LineSpace::Local,
+        LineAlignment::TransformZ,
+        rotated,
+        false,
+    ));
 
     let local = LineAabb {
         min: Vec3::new(-1.0, -2.0, 0.0),

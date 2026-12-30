@@ -257,7 +257,13 @@ impl LineRenderer {
     }
 
     /// Replaces control points and bumps [`Self::geometry_revision`].
+    ///
+    /// Clears [`Self::point_attributes`] when its length no longer matches the new spine length
+    /// so stale per-point overrides never shift onto unrelated vertices.
     pub fn set_points(&mut self, points: Vec<[f32; 3]>) {
+        if self.point_attributes.len() != points.len() {
+            self.point_attributes.clear();
+        }
         self.points = points;
         self.bump_revision();
     }
