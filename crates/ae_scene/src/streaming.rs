@@ -564,11 +564,18 @@ pub fn bind_entity_assets_from_binding(
                         .load_shader_from_vfs(asset_manager, provider, lsp)
                         .ok()
                 })
+            })
+            .or_else(|| {
+                std::path::Path::new(lsp)
+                    .is_file()
+                    .then(|| render_state.load_shader(asset_manager, lsp).ok())
+                    .flatten()
             });
-        if let Some(sh) = sh_opt
-            && let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity)
-        {
-            line.custom_shader = Some(sh);
+        if let Some(sh) = sh_opt {
+            asset_manager.retain_shader(sh);
+            if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+                line.custom_shader = Some(sh);
+            }
         }
     }
 }

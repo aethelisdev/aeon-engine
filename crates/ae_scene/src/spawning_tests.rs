@@ -158,6 +158,20 @@ fn test_collect_used_shader_handles_retains_line_custom_shader() {
 }
 
 #[test]
+fn test_asset_manager_shader_ref_count_and_sweep() {
+    let mut handle_pool = AssetStorage::<()>::new();
+    let live = handle_pool.insert(());
+    let mut mgr = AssetManager::new();
+    assert_eq!(mgr.shader_ref_count(live), 0);
+    assert!(!mgr.release_shader(live));
+    assert_eq!(
+        mgr.sweep_unused_shaders(&std::collections::HashSet::new()),
+        0
+    );
+    assert_eq!(garbage_collect_unused_shaders(&World::new(), &mut mgr), 0);
+}
+
+#[test]
 fn test_garbage_collect_prunes_stale_path_maps() {
     let mut pool = AssetStorage::<()>::new();
     let dead_model = pool.insert(());

@@ -674,6 +674,13 @@ pub fn collect_used_shader_handles(
     used_shaders
 }
 
+/// Sweeps unreferenced custom WGSL shaders from `asset_manager` using live [`LineRenderer`]
+/// references returned by [`collect_used_shader_handles`].
+pub fn garbage_collect_unused_shaders(world: &World, asset_manager: &mut AssetManager) -> usize {
+    let used_shaders = collect_used_shader_handles(world);
+    asset_manager.sweep_unused_shaders(&used_shaders)
+}
+
 /// Sweeps [`AssetManager`] slots and removes models and textures that are no longer referenced
 /// by any live component in `world`, delegating storage/path-map/ref-count cleanup to
 /// [`AssetManager::sweep_unused`].
