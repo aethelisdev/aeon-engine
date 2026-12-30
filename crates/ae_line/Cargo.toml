@@ -12,3 +12,8 @@ workspace = true
 ae_plugin_api = { path = "../ae_plugin_api" }
 bytemuck = { workspace = true }
 glam = { workspace = true }
+
+[[bench]]
+name = "line_bench"
+path = "benches/line_bench/main.rs"
+harness = false

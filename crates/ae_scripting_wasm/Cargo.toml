@@ -46,3 +46,8 @@ wasmtime = { version = "52.0.1", default-features = false, features = [
 ae_core = { path = "../ae_core" }
 ae_light = { workspace = true }
 wat = "1.262.0"
+
+[[bench]]
+name = "line_ffi_bench"
+path = "benches/line_ffi_bench.rs"
+harness = false
