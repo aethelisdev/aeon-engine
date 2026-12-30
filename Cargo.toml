@@ -9,6 +9,7 @@ members = [
     "crates/ae_icons",
     "crates/ae_input",
     "crates/ae_light",
+    "crates/ae_line",
     "crates/ae_mesh",
     "crates/ae_pbr",
     "crates/ae_scene",

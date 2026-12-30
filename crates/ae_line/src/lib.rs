@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! GPU-independent 2D/3D ribbon tessellation, parallel transport framing, spline subdivision,
+//! polyline simplification, and mesh/collider baking for Aeon Engine.
+
+pub mod bake;
+pub mod frame;
+pub mod half;
+pub mod joins;
+pub mod sanitize;
+pub mod spline;
+pub mod tessellator;
+pub mod types;
+pub mod vertex;
+
+#[cfg(test)]
+mod tests;
+
+pub use bake::{BakedLineMesh, bake_to_model_data, bake_to_polyline_collider_2d};
+pub use frame::{
+    RibbonFrameInput, RibbonFrameOutputs, build_ribbon_frames, redistribute_closed_loop_twist,
+};
+pub use half::{SDF_EDGE_PACK_SCALE, f16_to_f32, f32_to_f16, pack_sdf_edge, unpack_sdf_edge};
+pub use spline::{catmull_rom_subdivide, simplify_polyline};
+pub use tessellator::{tessellate_line_renderer, tessellate_ribbon};
+pub use types::{
+    LineAabb, LineProjection, LineRibbonInput, LineScratchBuffer, LineTessellationStats,
+    LineViewParams,
+};
+pub use vertex::{LineLightingVertex, LineVertex};

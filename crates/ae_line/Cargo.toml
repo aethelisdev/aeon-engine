@@ -1,0 +1,14 @@
+[package]
+name = "ae_line"
+version.workspace = true
+edition = "2024"
+license = "MPL-2.0"
+description = "GPU-independent 2D/3D ribbon geometry tessellator, parallel transport framing, spline subdivision, and mesh baking for Aeon Engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+ae_plugin_api = { path = "../ae_plugin_api" }
+bytemuck = { workspace = true }
+glam = { workspace = true }
