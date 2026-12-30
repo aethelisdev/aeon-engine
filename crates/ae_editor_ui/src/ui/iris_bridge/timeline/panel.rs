@@ -198,6 +198,11 @@ fn has_entity_animator(world: &ae_ecs::World, entity: Option<ae_ecs::Entity>) ->
     entity.is_some_and(|e| world.get_cloned::<ae_plugin_api::Animator>(e).is_ok())
 }
 
+struct ActiveTimelinePlayer<'a> {
+    entity: ae_ecs::Entity,
+    player: &'a ae_animation::AnimationPlayer,
+}
+
 fn build_studio_active_timeline(
     scope: &mut UiScope<'_>,
     state: &mut TimelinePanelState,
@@ -209,18 +214,10 @@ fn build_studio_active_timeline(
 ) -> f32 {
     build_transport_toolbar(scope, entity, player, duration, action_bus);
     build_studio_sub_toolbar(scope, state, duration, action_bus, notifier);
-    build_ruler_and_scrubber(
-        scope,
-        entity,
-        player,
-        duration,
-        &mut state.cache,
-        action_bus,
-    );
     render_studio_split_body(
         scope,
         state,
-        Some(player),
+        Some(ActiveTimelinePlayer { entity, player }),
         duration,
         (player.current_time / duration.max(0.05)).clamp(0.0, 1.0),
         action_bus,
@@ -265,7 +262,7 @@ fn build_studio_authoring_fallback(
 fn render_studio_split_body(
     scope: &mut UiScope<'_>,
     state: &mut TimelinePanelState,
-    player: Option<&ae_animation::AnimationPlayer>,
+    active_player: Option<ActiveTimelinePlayer<'_>>,
     duration: f32,
     playhead_norm: f32,
     action_bus: &mut ActionBus<EngineUiAction>,
@@ -286,30 +283,48 @@ fn render_studio_split_body(
                     .flex_grow(1.0)
                     .min_height(0.0)
                     .min_width(0.0),
-                |main| match state.view_mode {
-                    TimelineViewMode::DopeSheet => {
-                        main.when_some(player, |lane_scope, p| {
-                            build_dope_sheet_lanes(lane_scope, p, duration);
-                        });
-                        build_shared_authoring_lanes(
-                            main,
-                            state,
+                |main| {
+                    main.when_some(active_player.as_ref(), |ruler_scope, active| {
+                        build_ruler_and_scrubber(
+                            ruler_scope,
+                            active.entity,
+                            active.player,
                             duration,
-                            playhead_norm * duration,
-                            notifier,
-                        );
-                    }
-                    TimelineViewMode::FCurve => {
-                        build_fcurve_editor_view(main, state, playhead_norm, action_bus, notifier);
-                    }
-                    TimelineViewMode::Sprite2D => {
-                        build_sprite_2d_strip_view(
-                            main,
-                            state,
-                            playhead_norm,
+                            &mut state.cache,
                             action_bus,
-                            notifier,
                         );
+                    });
+                    match state.view_mode {
+                        TimelineViewMode::DopeSheet => {
+                            main.when_some(active_player.as_ref(), |lane_scope, active| {
+                                build_dope_sheet_lanes(lane_scope, active.player, duration);
+                            });
+                            build_shared_authoring_lanes(
+                                main,
+                                state,
+                                duration,
+                                playhead_norm * duration,
+                                notifier,
+                            );
+                        }
+                        TimelineViewMode::FCurve => {
+                            build_fcurve_editor_view(
+                                main,
+                                state,
+                                playhead_norm,
+                                action_bus,
+                                notifier,
+                            );
+                        }
+                        TimelineViewMode::Sprite2D => {
+                            build_sprite_2d_strip_view(
+                                main,
+                                state,
+                                playhead_norm,
+                                action_bus,
+                                notifier,
+                            );
+                        }
                     }
                 },
             );

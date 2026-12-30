@@ -560,3 +560,69 @@ fn test_faz9_studio_tabs_fcurve_tangents_event_warp_sprite2d_and_rm_gizmo() {
         scope.finish_layout(Rect::ZERO);
     }
 }
+
+#[test]
+fn test_timeline_studio_ruler_and_dope_sheet_share_exact_horizontal_bounds() {
+    use ae_animation::clip::{Channel, TargetProperty};
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("Root node creation failed");
+    let mut world = ae_ecs::World::new();
+    let mut player = ae_animation::AnimationPlayer::new();
+    player.current_time = 3.69;
+    player.current_clip = Some(ae_animation::AnimationClip {
+        name: "Take 001".to_string(),
+        duration: 5.0,
+        channels: vec![Channel {
+            joint_index: 249,
+            target_property: TargetProperty::Translation,
+            vector_track: None,
+            rotation_track: None,
+        }],
+    });
+    let entity = world.spawn((player,));
+
+    let mut state = TimelinePanelState::default();
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut notifier = irisui::dock::DeferredNotifier::<crate::ui::panel_layout::PanelId>::new();
+    let panel_rect = irisui::prelude::Rect::new(0.0, 0.0, 1280.0, 320.0);
+
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("TimelineStudio").bounds(panel_rect).show(|p| {
+            build_timeline_studio_panel(
+                p,
+                &mut state,
+                &world,
+                Some(entity),
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(panel_rect);
+    }
+
+    let ruler_rect = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("TimelineRulerAndScrubberSection"))
+        .map(|(_, n)| n.computed_rect)
+        .expect("TimelineRulerAndScrubberSection must exist");
+    let dope_sheet_rect = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("TimelineDopeSheetSection"))
+        .map(|(_, n)| n.computed_rect)
+        .expect("TimelineDopeSheetSection must exist");
+
+    assert!(
+        (ruler_rect.x - dope_sheet_rect.x).abs() < 0.5,
+        "Ruler x ({:.1}) and Dope Sheet x ({:.1}) must match",
+        ruler_rect.x,
+        dope_sheet_rect.x
+    );
+    assert!(
+        (ruler_rect.width - dope_sheet_rect.width).abs() < 0.5,
+        "Ruler width ({:.1}) and Dope Sheet width ({:.1}) must match so playheads stay vertically aligned",
+        ruler_rect.width,
+        dope_sheet_rect.width
+    );
+}
