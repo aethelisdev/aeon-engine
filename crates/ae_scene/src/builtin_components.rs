@@ -416,6 +416,13 @@ pub const BUILTIN_COMPONENTS: &[BuiltinComponentSpec] = &[
         Only3D,
         ae_plugin_api::LodGroup
     ),
+    builtin_entry!(
+        "LineRenderer",
+        "Line Renderer",
+        Rendering,
+        Both,
+        ae_plugin_api::LineRenderer
+    ),
     // 4. Skeletal Animation Components
     builtin_entry!(
         "AnimationPlayer",
@@ -625,8 +632,8 @@ mod tests {
     fn test_all_builtin_components_spawn_detect_and_remove() {
         assert_eq!(
             BUILTIN_COMPONENTS.len(),
-            53,
-            "Built-in catalog must contain exactly 53 attachable ECS components"
+            54,
+            "Built-in catalog must contain exactly 54 attachable ECS components"
         );
 
         for entry in BUILTIN_COMPONENTS {
