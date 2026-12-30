@@ -14,7 +14,10 @@ pub use atmosphere::{
     EnvironmentEvaluation, EnvironmentLightConfig, evaluate_environment, linear_clear_rgb,
     sun_direction_from_angles,
 };
-pub use cascade::{CascadeShadowConfig, compute_cascade_light_space};
+pub use cascade::{
+    CascadeShadowConfig, cascade_ortho_heights_from_splits, cascade_ortho_radius,
+    compute_cascade_light_space,
+};
 pub use components::Light;
 pub use settings::{PcfQuality, ShadowResolution, ShadowSoftnessMode, SkyQuality};
 pub use uniforms::{

@@ -46,6 +46,46 @@ impl Default for CascadeShadowConfig {
     }
 }
 
+/// Computes the orthographic half-extent (`radius`) for directional shadow cascade `cascade_idx`,
+/// applying a `1.5x` rotational margin so camera rotation never clips cascade edges.
+///
+/// Shared as the single source of truth between cascade matrix generation and `LineRenderer`
+/// `ScreenPixels` / `min_screen_width_px` shadow tessellation.
+#[inline]
+#[must_use]
+pub fn cascade_ortho_radius(split_end: f32, split_prev: f32, cascade_idx: usize) -> f32 {
+    let end = if split_end.is_finite() && split_end > 0.0 {
+        split_end
+    } else {
+        150.0
+    };
+    let prev = if cascade_idx == 0 {
+        0.0
+    } else if split_prev.is_finite() && split_prev >= 0.0 {
+        split_prev
+    } else {
+        0.0
+    };
+    let half_depth = if cascade_idx == 0 {
+        end
+    } else {
+        (end - prev).abs() * 0.5
+    };
+    (half_depth * 1.5).max(0.5)
+}
+
+/// Computes the exact world-space orthographic vertical span (`radius * 2.0`) for all 4 cascades.
+#[inline]
+#[must_use]
+pub fn cascade_ortho_heights_from_splits(splits: [f32; 4]) -> [f32; 4] {
+    let mut out = [100.0_f32; 4];
+    for i in 0..4 {
+        let prev = if i == 0 { 0.0 } else { splits[i - 1] };
+        out[i] = cascade_ortho_radius(splits[i], prev, i) * 2.0;
+    }
+    out
+}
+
 /// Computes WGPU-corrected orthographic light-space matrices and split depths for 1..=4 cascades.
 ///
 /// Sanitizes degenerate or non-finite light vectors (falling back to `+Y`), guards near-vertical
@@ -90,13 +130,7 @@ pub fn compute_cascade_light_space(
         let center_dist = (split_end + split_prev) * 0.5;
         let cascade_center = cam_pos + cam_forward * center_dist;
 
-        // Apply a 1.5x margin around half the cascade depth range to avoid edge clipping on rotation.
-        let half_depth = if i == 0 {
-            split_end
-        } else {
-            (split_end - split_prev).abs() * 0.5
-        };
-        let radius = (half_depth * 1.5).max(0.5);
+        let radius = cascade_ortho_radius(split_end, split_prev, i);
 
         let light_pos_target = cascade_center + safe_light_dir * radius * 2.0;
         let up_vector = if safe_light_dir.y.abs() > 0.99 {
