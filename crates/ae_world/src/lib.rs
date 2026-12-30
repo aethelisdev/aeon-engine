@@ -16,6 +16,7 @@ pub mod pak;
 pub mod partition;
 pub mod project_layout;
 pub mod save_game;
+pub mod scene_manifest;
 pub mod script_data;
 pub mod vfs;
 pub mod world_archive;
@@ -56,6 +57,10 @@ pub use project_layout::{
 pub use save_game::{
     CellDelta, GameplayValue, SAVE_FORMAT_VERSION, SaveSlotMetadata, WorldDeltaSnapshot,
     atomic_write_save, backup_path_for, load_save_with_fallback, temp_path_for,
+};
+pub use scene_manifest::{
+    ProjectSceneManifest, ResolvedSceneTarget, SceneManifestEntry, SceneTarget,
+    derive_scene_name_from_path, sanitize_scene_virtual_path,
 };
 pub use script_data::{
     MAX_SCRIPT_DATA_LIST_DEPTH, SCRIPT_DATA_EXTENSION, SCRIPT_DATA_FORMAT_VERSION, ScriptDataAsset,
