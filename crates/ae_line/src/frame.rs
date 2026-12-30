@@ -81,9 +81,18 @@ pub fn build_ribbon_frames(input: RibbonFrameInput<'_>, out: RibbonFrameOutputs<
             }
         }
         LineAlignment::TransformZ => {
-            let z_axis = world_matrix
-                .transform_vector3(Vec3::Z)
-                .normalize_or(Vec3::Z);
+            // Use the cofactor normal matrix (`col0 x col1` for local +Z) so non-uniform scale
+            // and shear preserve the true normal orthogonal to the entity's local XY plane.
+            let c0 = world_matrix.x_axis.truncate();
+            let c1 = world_matrix.y_axis.truncate();
+            let c2 = world_matrix.z_axis.truncate();
+            let det = c0.dot(c1.cross(c2));
+            let sign = if det < 0.0 { -1.0 } else { 1.0 };
+            let z_axis = (c0.cross(c1) * sign).normalize_or(
+                world_matrix
+                    .transform_vector3(Vec3::Z)
+                    .normalize_or(Vec3::Z),
+            );
             fill_fixed_normal_frames(tangents, z_axis, fallback_up, normals, sides);
         }
         LineAlignment::FixedNormal(raw_n) => {

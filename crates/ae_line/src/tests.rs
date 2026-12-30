@@ -540,3 +540,62 @@ fn test_subdivided_wide_curve_keeps_clean_miters_without_spurious_bevels() {
         "gentle subdivided curve must stay pure miter (no spurious bevel splits)"
     );
 }
+
+#[test]
+fn test_closed_bake_deduplicates_seam_shear_transform_z_and_round_cap_v() {
+    // 1. Closed-loop 2D polyline bake omits the redundant tail vertex.
+    let mut closed = LineRenderer::default();
+    closed.set_closed_loop(true);
+    closed.set_points(vec![
+        [0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 2.0, 0.0],
+        [0.0, 2.0, 0.0],
+    ]);
+    let poly = bake_to_polyline_collider_2d(&closed, Mat4::IDENTITY, 0.01);
+    assert_eq!(poly.len(), 4);
+
+    // 2. TransformZ uses cofactor normal under shear so normal stays orthogonal to local XY plane.
+    let shear = Mat4::from_cols(
+        Vec3::new(1.0, 0.0, 0.0).extend(0.0),
+        Vec3::new(0.0, 1.0, 0.0).extend(0.0),
+        Vec3::new(1.5, 0.0, 1.0).extend(0.0),
+        Vec3::ZERO.extend(1.0),
+    );
+    let mut sheared = LineRenderer::default();
+    sheared.set_points(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    sheared.set_alignment(LineAlignment::TransformZ);
+    sheared.lighting_mode = LineLightingMode::Lit;
+    let mut scratch = LineScratchBuffer::new();
+    tessellate_line_renderer(&sheared, shear, &LineViewParams::default(), &mut scratch);
+    assert!(!scratch.lighting_vertices.is_empty());
+    let n0 = scratch.lighting_vertices[0].normal_f16;
+    let ny = f16_to_f32(n0[1]);
+    let nx = f16_to_f32(n0[0]);
+    let nz = f16_to_f32(n0[2]);
+    // Local XY plane is still world XY despite X-shear on Z, so normal must remain (0, 0, 1).
+    assert!(nx.abs() < 1e-3 && ny.abs() < 1e-3 && (nz - 1.0).abs() < 1e-3);
+
+    // 3. Round cap outer vertices span full V range [0.0, 1.0] even at segments = 2.
+    let mut capped = LineRenderer::default();
+    capped.set_points(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    capped.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    capped.set_cap_style(LineCapStyle::Round { segments: 2 });
+    tessellate_line_renderer(
+        &capped,
+        Mat4::IDENTITY,
+        &LineViewParams::default(),
+        &mut scratch,
+    );
+    let min_v = scratch
+        .vertices
+        .iter()
+        .map(|v| v.uv[1])
+        .fold(f32::INFINITY, f32::min);
+    let max_v = scratch
+        .vertices
+        .iter()
+        .map(|v| v.uv[1])
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(min_v <= 1e-5 && (max_v - 1.0).abs() <= 1e-5);
+}
