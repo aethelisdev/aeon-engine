@@ -8,7 +8,9 @@
 
 use ae_ecs::{ComponentRegistry, Entity, World};
 use ae_light::Light;
-use ae_plugin_api::{EntityGuid, LodGroup, ModelId, Parent, PlayerTag, Position, SpriteId};
+use ae_plugin_api::{
+    EntityGuid, LodGroup, ModelId, Parent, PersistAcrossScenes, PlayerTag, Position, SpriteId,
+};
 use ae_renderer::asset::AssetManager;
 use ae_world::{
     AssetKind, ComponentRecord, EntityRecord, GuidGenerator, SCENE_ASSET_BINDING_SCHEMA_VERSION,
@@ -271,8 +273,10 @@ fn capture_entity_record(
         .get_copied::<Position>(entity)
         .ok()
         .map(|p| [p.x, p.y, p.z]);
-    let is_global =
-        world.has::<Light>(entity) || world.has::<PlayerTag>(entity) || world_pos.is_none();
+    let is_global = world.has::<Light>(entity)
+        || world.has::<PlayerTag>(entity)
+        || world.has::<PersistAcrossScenes>(entity)
+        || world_pos.is_none();
 
     Ok((record, world_pos, is_global))
 }
@@ -624,5 +628,20 @@ mod tests {
                 assert!(count > 0, "{candidate} must contain entities");
             }
         }
+    }
+
+    #[test]
+    fn test_persist_across_scenes_with_position_is_captured_as_global() {
+        let mut world = World::new();
+        let am = AssetManager::new();
+        let mut world_guid = EntityGuid::NIL;
+        let _singleton = world.spawn((
+            Position::new(512.0, 0.0, -512.0),
+            PersistAcrossScenes::unique(),
+        ));
+        let doc =
+            capture_world_document(&mut world, &am, &mut world_guid, false).expect("capture world");
+        assert_eq!(doc.persistent_entities.len(), 1);
+        assert!(doc.cells.is_empty());
     }
 }
