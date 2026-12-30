@@ -80,6 +80,7 @@ pub struct GradientEditor<'a> {
     state: &'a mut GradientEditorState,
     width: f32,
     bar_height: f32,
+    fill_width: bool,
     segments: usize,
     min_stops: usize,
     hit_radius: f32,
@@ -97,6 +98,7 @@ impl<'a> GradientEditor<'a> {
             state,
             width: DEFAULT_WIDTH,
             bar_height: DEFAULT_BAR_HEIGHT,
+            fill_width: false,
             segments: DEFAULT_SEGMENTS,
             min_stops: 1,
             hit_radius: 9.0,
@@ -110,6 +112,15 @@ impl<'a> GradientEditor<'a> {
     #[must_use]
     pub fn size(mut self, width: f32, bar_height: f32) -> Self {
         self.width = sanitize_extent(width, 48.0, DEFAULT_WIDTH);
+        self.bar_height = sanitize_extent(bar_height, 14.0, DEFAULT_BAR_HEIGHT);
+        self.fill_width = false;
+        self
+    }
+
+    /// Expands the gradient strip horizontally to fit its parent container width cleanly.
+    #[must_use]
+    pub fn fill_width(mut self, bar_height: f32) -> Self {
+        self.fill_width = true;
         self.bar_height = sanitize_extent(bar_height, 14.0, DEFAULT_BAR_HEIGHT);
         self
     }
@@ -263,7 +274,19 @@ impl<'a> Widget for GradientEditor<'a> {
 
     fn ui(self, scope: &mut UiScope<'_>) -> GradientEditorResponse {
         let tag = resolve_default_widget_tag(scope, self.name, self.tag);
-        let width = self.width;
+        let width = if self.fill_width {
+            let avail = scope.available_rect().width;
+            if avail.is_finite() && avail >= 48.0 {
+                avail
+            } else {
+                scope
+                    .tree
+                    .tag_rect(tag)
+                    .map_or(self.width, |r| r.width.max(48.0))
+            }
+        } else {
+            self.width
+        };
         let bar_height = self.bar_height;
         let show_alpha_bar = self.show_alpha_bar;
         let total_height = bar_height
@@ -293,6 +316,12 @@ impl<'a> Widget for GradientEditor<'a> {
             hit_radius: self.hit_radius,
         };
         let outcome = process_gradient_interaction(scope, &resp, &params, self.stops, self.state);
+
+        if outcome.committed {
+            scope.tree.mark_scope_committed();
+        } else if outcome.changed && self.state.dragging_stop.is_some() {
+            scope.tree.mark_scope_live_drag();
+        }
 
         let local_outer = Rect::new(0.0, 0.0, width, total_height);
         let stops_snapshot = self.stops.as_slice();

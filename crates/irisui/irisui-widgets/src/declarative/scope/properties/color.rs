@@ -17,6 +17,7 @@ use irisui_core::{
 
 use crate::declarative::scope::core::UiScope;
 use crate::declarative::scope::properties::color_popup::resolve_hsv_from_color;
+use crate::declarative::scope::scoped_popup::dismiss_named_popup;
 use crate::declarative::types::combine_seeds;
 use crate::declarative::widget::DEFAULT_PROPERTY_LABEL_WIDTH;
 use crate::declarative::widget::color_picker::ColorPicker;
@@ -344,17 +345,11 @@ impl<'a> UiScope<'a> {
                     && !anchor_rect.contains_point(click_pos)
                 {
                     slot.tree.active_combobox_tag = None;
-                    crate::declarative::scope::scoped_popup::dismiss_named_popup(
-                        slot.tree,
-                        "ColorPickerPopup",
-                    );
+                    dismiss_named_popup(slot.tree, "ColorPickerPopup");
                     is_open = false;
                 }
             } else if slot.tree.active_combobox_tag.is_none() {
-                crate::declarative::scope::scoped_popup::dismiss_named_popup(
-                    slot.tree,
-                    "ColorPickerPopup",
-                );
+                dismiss_named_popup(slot.tree, "ColorPickerPopup");
             }
 
             response = WidgetResponse::new(swatch_id, clicked, hovered, changed);
@@ -367,6 +362,11 @@ impl<'a> UiScope<'a> {
 
         if changed {
             self.tree.mark_scope_changed();
+        }
+        if committed {
+            self.tree.mark_scope_committed();
+        } else if changed {
+            self.tree.mark_scope_live_drag();
         }
         PropertyColorResponse::new(
             response,

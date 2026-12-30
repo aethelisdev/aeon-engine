@@ -104,7 +104,7 @@ pub(crate) fn process_gradient_interaction(
 ) -> GradientInteractionOutcome {
     let bar = ramp_rect(params.outer_rect);
     let mut outcome = GradientInteractionOutcome::default();
-    let pointer = resolve_pointer_pos(scope, resp);
+    let pointer = resolve_pointer_pos(scope, resp, params.widget_id, params.widget_tag);
 
     // 1. Secondary click deletes the targeted stop while respecting `min_stops`.
     if resp.secondary_clicked()

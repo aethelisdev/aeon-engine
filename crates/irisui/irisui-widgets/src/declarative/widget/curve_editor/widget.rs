@@ -117,6 +117,7 @@ pub struct CurveEditor<'a> {
     state: &'a mut CurveEditorState,
     width: f32,
     height: f32,
+    fill_width: bool,
     min_val: f32,
     max_val: f32,
     samples: usize,
@@ -138,6 +139,7 @@ impl<'a> CurveEditor<'a> {
             state,
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
+            fill_width: false,
             min_val: 0.0,
             max_val: 1.0,
             samples: DEFAULT_SAMPLE_COUNT,
@@ -155,6 +157,15 @@ impl<'a> CurveEditor<'a> {
     #[must_use]
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.width = sanitize_extent(width, 48.0, DEFAULT_WIDTH);
+        self.height = sanitize_extent(height, 36.0, DEFAULT_HEIGHT);
+        self.fill_width = false;
+        self
+    }
+
+    /// Expands the curve editor horizontally to fit its parent container width cleanly.
+    #[must_use]
+    pub fn fill_width(mut self, height: f32) -> Self {
+        self.fill_width = true;
         self.height = sanitize_extent(height, 36.0, DEFAULT_HEIGHT);
         self
     }
@@ -282,19 +293,18 @@ fn draw_tangent_whisker(
     canvas.draw_line(start, end, params.palette.tangent, 1.25);
 }
 
-/// Returns `true` when `keys` currently match `preset` within floating-point tolerance.
+/// Returns `true` when `keys` currently match `preset` within floating-point tolerance (0 heap allocs).
 fn preset_matches(
     keys: &[CurveEditorKey],
     preset: CurvePreset,
     min_val: f32,
     max_val: f32,
 ) -> bool {
-    let mut expected = Vec::with_capacity(3);
-    preset.apply(min_val, max_val, &mut expected);
-    if keys.len() != expected.len() {
+    let (expected, len) = preset.keys_stack(min_val, max_val);
+    if keys.len() != len {
         return false;
     }
-    keys.iter().zip(expected.iter()).all(|(a, b)| {
+    keys.iter().zip(expected[..len].iter()).all(|(a, b)| {
         (a.t - b.t).abs() <= 1e-3
             && (a.value - b.value).abs() <= 1e-3
             && (a.in_tangent - b.in_tangent).abs() <= 1e-2
@@ -450,7 +460,19 @@ impl<'a> Widget for CurveEditor<'a> {
         let base_tag = resolve_default_widget_tag(scope, self.name, self.tag);
         let canvas_tag = combine_seeds(base_tag, 1);
         let (min_val, max_val) = sanitize_range(self.min_val, self.max_val);
-        let width = self.width;
+        let width = if self.fill_width {
+            let avail = scope.available_rect().width;
+            if avail.is_finite() && avail >= 48.0 {
+                avail
+            } else {
+                scope
+                    .tree
+                    .tag_rect(canvas_tag)
+                    .map_or(self.width, |r| r.width.max(48.0))
+            }
+        } else {
+            self.width
+        };
         let height = self.height;
         let samples = self.samples;
         let palette = self.palette;
@@ -516,6 +538,12 @@ impl<'a> Widget for CurveEditor<'a> {
         if applied_preset.is_some() {
             changed = true;
             committed = true;
+        }
+
+        if committed {
+            col_scope.tree.mark_scope_committed();
+        } else if changed && self.state.dragging_key.is_some() {
+            col_scope.tree.mark_scope_live_drag();
         }
 
         let local_outer = Rect::new(0.0, 0.0, width, height);

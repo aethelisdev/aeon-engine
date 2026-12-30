@@ -122,7 +122,7 @@ pub(crate) fn process_curve_interaction(
 ) -> CurveInteractionOutcome {
     let plot = plot_rect(params.outer_rect);
     let mut outcome = CurveInteractionOutcome::default();
-    let pointer = resolve_pointer_pos(scope, resp);
+    let pointer = resolve_pointer_pos(scope, resp, params.canvas_id, params.canvas_tag);
 
     // 1. Secondary click deletes the targeted key while honoring `min_keys`.
     if resp.secondary_clicked()

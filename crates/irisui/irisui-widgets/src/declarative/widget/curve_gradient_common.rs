@@ -179,24 +179,31 @@ pub(crate) fn is_widget_drag_released(
         || (tag != 0 && es.frame_drag_released_tag == Some(tag))
 }
 
-/// Resolves the most relevant finite pointer screen coordinate for the active frame interaction.
+/// Resolves the most relevant finite pointer screen coordinate for `node_id`/`tag`.
 ///
-/// Prefers live `last_pointer_pos` over stale `frame_clicked_pos` while a press or pointer capture
-/// is active so dragging never snaps back to the initial click coordinate.
+/// Prefers live `last_pointer_pos` over stale `frame_clicked_pos` only while this widget itself
+/// holds pointer capture or press state so unrelated captures never hijack pointer resolution.
 #[inline]
-pub(crate) fn resolve_pointer_pos(scope: &UiScope<'_>, resp: &WidgetResponse) -> Option<Point> {
+pub(crate) fn resolve_pointer_pos(
+    scope: &UiScope<'_>,
+    resp: &WidgetResponse,
+    node_id: WidgetId,
+    tag: u64,
+) -> Option<Point> {
     let es = &scope.tree.event_state;
-    let preferred =
-        if es.pointer_capture.is_some() || es.pointer_capture_tag.is_some() || es.pressed.is_some()
-        {
-            es.last_pointer_pos
-                .or(resp.pointer_pos)
-                .or(es.frame_clicked_pos)
-        } else {
-            resp.pointer_pos
-                .or(es.last_pointer_pos)
-                .or(es.frame_clicked_pos)
-        };
+    let owns_pointer = es.pointer_capture == Some(node_id)
+        || (tag != 0 && es.pointer_capture_tag == Some(tag))
+        || es.pressed == Some(node_id)
+        || (tag != 0 && es.pressed_tag == Some(tag));
+    let preferred = if owns_pointer {
+        es.last_pointer_pos
+            .or(resp.pointer_pos)
+            .or(es.frame_clicked_pos)
+    } else {
+        resp.pointer_pos
+            .or(es.last_pointer_pos)
+            .or(es.frame_clicked_pos)
+    };
     preferred.filter(|p| p.x.is_finite() && p.y.is_finite())
 }
 

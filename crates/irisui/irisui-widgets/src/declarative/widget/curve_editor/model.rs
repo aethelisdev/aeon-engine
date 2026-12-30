@@ -107,50 +107,77 @@ impl CurvePreset {
         }
     }
 
-    /// Replaces `out` with sanitized keyframes spanning `[min_val, max_val]` for this preset.
-    pub fn apply(self, min_val: f32, max_val: f32, out: &mut Vec<CurveEditorKey>) {
+    /// Builds the preset keyframes into a fixed stack array `(keys, len)` with zero heap allocations.
+    #[must_use]
+    pub fn keys_stack(self, min_val: f32, max_val: f32) -> ([CurveEditorKey; 3], usize) {
         let (lo, hi) = sanitize_range(min_val, max_val);
         let span = hi - lo;
-        out.clear();
+        let zero = CurveEditorKey::new(0.0, lo);
         match self {
-            Self::Constant => {
-                out.push(CurveEditorKey::new(0.0, hi));
-                out.push(CurveEditorKey::new(1.0, hi));
-            }
-            Self::LinearTaper => {
-                out.push(CurveEditorKey::new(0.0, hi));
-                out.push(CurveEditorKey::new(1.0, lo));
-            }
-            Self::LinearRamp => {
-                out.push(CurveEditorKey::new(0.0, lo));
-                out.push(CurveEditorKey::new(1.0, hi));
-            }
-            Self::Bell => {
-                out.push(CurveEditorKey::with_tangents(0.0, lo, 0.0, span * 2.0));
-                out.push(CurveEditorKey::with_tangents(0.5, hi, 0.0, 0.0));
-                out.push(CurveEditorKey::with_tangents(1.0, lo, -span * 2.0, 0.0));
-            }
-            Self::EaseIn => {
-                out.push(CurveEditorKey::with_tangents(0.0, lo, 0.0, 0.0));
-                out.push(CurveEditorKey::with_tangents(1.0, hi, span * 2.0, 0.0));
-            }
-            Self::EaseOut => {
-                out.push(CurveEditorKey::with_tangents(0.0, lo, 0.0, span * 2.0));
-                out.push(CurveEditorKey::with_tangents(1.0, hi, 0.0, 0.0));
-            }
-            Self::EaseInOut => {
-                // Midpoint tangent (1.5 * span) reproduces exact smoothstep (3t^2 - 2t^3)
-                // in both cubic Hermite evaluators that treat dual-zero tangents as linear.
-                out.push(CurveEditorKey::with_tangents(0.0, lo, 0.0, 0.0));
-                out.push(CurveEditorKey::with_tangents(
-                    0.5,
-                    lo + span * 0.5,
-                    span * 1.5,
-                    span * 1.5,
-                ));
-                out.push(CurveEditorKey::with_tangents(1.0, hi, 0.0, 0.0));
-            }
+            Self::Constant => (
+                [
+                    CurveEditorKey::new(0.0, hi),
+                    CurveEditorKey::new(1.0, hi),
+                    zero,
+                ],
+                2,
+            ),
+            Self::LinearTaper => (
+                [
+                    CurveEditorKey::new(0.0, hi),
+                    CurveEditorKey::new(1.0, lo),
+                    zero,
+                ],
+                2,
+            ),
+            Self::LinearRamp => (
+                [
+                    CurveEditorKey::new(0.0, lo),
+                    CurveEditorKey::new(1.0, hi),
+                    zero,
+                ],
+                2,
+            ),
+            Self::Bell => (
+                [
+                    CurveEditorKey::with_tangents(0.0, lo, 0.0, span * 2.0),
+                    CurveEditorKey::with_tangents(0.5, hi, 0.0, 0.0),
+                    CurveEditorKey::with_tangents(1.0, lo, -span * 2.0, 0.0),
+                ],
+                3,
+            ),
+            Self::EaseIn => (
+                [
+                    CurveEditorKey::with_tangents(0.0, lo, 0.0, 0.0),
+                    CurveEditorKey::with_tangents(1.0, hi, span * 2.0, 0.0),
+                    zero,
+                ],
+                2,
+            ),
+            Self::EaseOut => (
+                [
+                    CurveEditorKey::with_tangents(0.0, lo, 0.0, span * 2.0),
+                    CurveEditorKey::with_tangents(1.0, hi, 0.0, 0.0),
+                    zero,
+                ],
+                2,
+            ),
+            Self::EaseInOut => (
+                [
+                    CurveEditorKey::with_tangents(0.0, lo, 0.0, 0.0),
+                    CurveEditorKey::with_tangents(0.5, lo + span * 0.5, span * 1.5, span * 1.5),
+                    CurveEditorKey::with_tangents(1.0, hi, 0.0, 0.0),
+                ],
+                3,
+            ),
         }
+    }
+
+    /// Replaces `out` with sanitized keyframes spanning `[min_val, max_val]` for this preset.
+    pub fn apply(self, min_val: f32, max_val: f32, out: &mut Vec<CurveEditorKey>) {
+        let (buf, len) = self.keys_stack(min_val, max_val);
+        out.clear();
+        out.extend_from_slice(&buf[..len]);
     }
 }
 
