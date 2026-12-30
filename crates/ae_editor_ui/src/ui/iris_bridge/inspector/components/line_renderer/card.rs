@@ -181,7 +181,7 @@ pub(crate) fn draw_u8_field(
     );
 }
 
-fn draw_slot_row<T: Copy>(
+pub(crate) fn draw_slot_row<T: Copy>(
     scope: &mut UiScope<'_>,
     label: &str,
     clear_tag: &'static str,

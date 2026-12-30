@@ -210,3 +210,58 @@ fn test_line_renderer_bake_button_emits_line_ui_action() {
         [EngineUiAction::Line(LineUiAction::BakeToModel(e))] if *e == ent
     ));
 }
+
+#[test]
+fn test_line_renderer_advanced_cross_section_twist_attrs_uv1_and_adaptive_controls() {
+    use ae_plugin_api::{AssetHandle, LineCrossSection, LinePointAttributes};
+
+    let mut world = World::new();
+    let ent = world.spawn((LineRenderer {
+        points: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        cross_section: LineCrossSection::CustomProfile(vec![[-0.5, 0.0], [0.5, 0.0]]),
+        point_attributes: vec![
+            LinePointAttributes {
+                width_scale: 1.5,
+                twist_rad: 0.25,
+                ..Default::default()
+            },
+            LinePointAttributes::default(),
+        ],
+        subdivision: LineSubdivision::Adaptive {
+            max_angle_deg: 8.0,
+            max_screen_error_px: 1.5,
+            max_depth: 4,
+        },
+        uv1: ae_plugin_api::LineUvChannel {
+            texture: Some(AssetHandle::default()),
+            texture_mode: LineTextureMode::Tile {
+                units_per_repeat: 2.0,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    },));
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut state = LineRendererEditorState::default();
+
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let foldout_salt = 0x464F_4C44_4F55_5400_u64;
+    for key in ["line_twist_attrs", "line_uv1_channel", "line_joins"] {
+        tree.event_state.frame_clicked_tag = Some(UiScope::action_tag(key) ^ foldout_salt);
+        let mut scope = UiScope::new(&mut tree, root);
+        draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
+    }
+    let texts = collect_node_texts(&tree);
+    assert!(texts.iter().any(|t| t == "Cross Sec"));
+    assert!(texts.iter().any(|t| t == "Verts: 2"));
+    assert!(texts.iter().any(|t| t == "V0"));
+    assert!(texts.iter().any(|t| t == "Twist & Point Attrs"));
+    assert!(texts.iter().any(|t| t == "Twist Start"));
+    assert!(texts.iter().any(|t| t == "W0"));
+    assert!(texts.iter().any(|t| t == "Tw0"));
+    assert!(texts.iter().any(|t| t == "UV1 Channel"));
+    assert!(texts.iter().any(|t| t == "UV1 Texture"));
+    assert!(texts.iter().any(|t| t == "UV1 Tile"));
+    assert!(texts.iter().any(|t| t == "Max Angle"));
+}
