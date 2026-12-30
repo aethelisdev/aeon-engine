@@ -16,6 +16,60 @@ use ae_plugin_api::PbrMaterial;
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 
+/// Resolves the active albedo/mask texture handle (`line.texture` falling back to `PbrMaterial`).
+#[inline]
+#[must_use]
+pub(crate) fn resolve_line_albedo_handle(
+    line_texture: Option<AssetHandle>,
+    pbr_material: Option<&PbrMaterial>,
+) -> Option<AssetHandle> {
+    line_texture.or_else(|| pbr_material.and_then(|m| m.albedo_texture))
+}
+
+/// Inserts or refreshes a cached `@group(1)` opaque uniform bind group keyed by `entity_id`.
+///
+/// Shared across shadow-pass and Z-prepass caches to eliminate duplicated bind-group boilerplate.
+pub(crate) fn upsert_group1_uniform_bg(
+    cache: &mut HashMap<u64, (wgpu::BindGroup, u64)>,
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    entity_id: u64,
+    line_uniform_buffer: &wgpu::Buffer,
+    frame_stamp: u64,
+) {
+    match cache.entry(entity_id) {
+        std::collections::hash_map::Entry::Occupied(mut occ) => {
+            occ.get_mut().1 = frame_stamp;
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            let bg = create_line_shadow_uniform_bind_group(device, layout, line_uniform_buffer);
+            slot.insert((bg, frame_stamp));
+        }
+    }
+}
+
+/// Cache key identifying a `@group(1)` cutout bind group (`entity_id`, albedo, revision, sampler).
+pub(crate) type Group1CutoutBgKey = (u64, Option<AssetHandle>, u64, LineSamplerMode);
+
+/// Inserts or refreshes a cached `@group(1)` cutout bind group (`uniform + albedo + sampler`).
+pub(crate) fn upsert_group1_cutout_bg(
+    cache: &mut HashMap<Group1CutoutBgKey, (wgpu::BindGroup, u64)>,
+    device: &wgpu::Device,
+    desc: LineShadowCutoutBindGroupDesc<'_>,
+    key: Group1CutoutBgKey,
+    frame_stamp: u64,
+) {
+    match cache.entry(key) {
+        std::collections::hash_map::Entry::Occupied(mut occ) => {
+            occ.get_mut().1 = frame_stamp;
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            let bg = create_line_shadow_cutout_bind_group(device, desc);
+            slot.insert((bg, frame_stamp));
+        }
+    }
+}
+
 /// Resolves `(handle, revision)` for cache keys guarding texture hot-reloads and replacements.
 ///
 /// Shared across shadow, prepass, and color-pass bind-group caches to eliminate duplicated lookups.
@@ -262,7 +316,7 @@ impl<'a> LineMaterialTextures<'a> {
                 .and_then(|h| textures.get(h))
                 .map_or(fallback, |tex| &tex.view)
         };
-        let albedo_handle = line_texture.or_else(|| pbr_material.and_then(|m| m.albedo_texture));
+        let albedo_handle = resolve_line_albedo_handle(line_texture, pbr_material);
         Self {
             albedo: lookup(albedo_handle, &fallbacks.white_albedo),
             normal: lookup(

@@ -360,7 +360,7 @@ fn run_split_pass_validation(msaa_samples: u32) {
         .push((11.0, sprite_handle, Instance::default()));
 
     // Stage a real blended ModelAsset interleaved inside the unified transparent queue
-    // (`Line(95) -> Model(50) -> Sprite(11) -> Line(14) -> Model(8) -> Line(10)`).
+    // (`Line(105) -> Model(50) -> Line(24) -> Line(20) -> Model(15) -> Sprite(11)`).
     let verts = [
         Vertex {
             position: [-0.5, -0.5, 0.0],
@@ -481,31 +481,31 @@ fn run_split_pass_validation(msaa_samples: u32) {
     assert_eq!(r3d.line_color_scratch.opaque_draws.len(), 2);
     assert_eq!(r3d.line_color_scratch.transparent_draws.len(), 3);
     assert_eq!(r3d.frame_scratch.unified_transparent_queue.len(), 6);
-    // Verify interleaved draw order: Line(105) -> Model(50) -> Line(24) -> Line(20) -> Model(15) -> Sprite(11)
-    assert!(matches!(
+    // Verify exact interleaved draw order: Line(105) -> Model(50) -> Line(24) -> Line(20) -> Model(15) -> Sprite(11)
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[0].kind,
-        UnifiedTransparentKind::Line(_)
-    ));
-    assert!(matches!(
+        UnifiedTransparentKind::Line(2)
+    );
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[1].kind,
         UnifiedTransparentKind::ModelSubmesh(0)
-    ));
-    assert!(matches!(
+    );
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[2].kind,
-        UnifiedTransparentKind::Line(_)
-    ));
-    assert!(matches!(
+        UnifiedTransparentKind::Line(1)
+    );
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[3].kind,
-        UnifiedTransparentKind::Line(_)
-    ));
-    assert!(matches!(
+        UnifiedTransparentKind::Line(0)
+    );
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[4].kind,
         UnifiedTransparentKind::ModelSubmesh(1)
-    ));
-    assert!(matches!(
+    );
+    assert_eq!(
         r3d.frame_scratch.unified_transparent_queue[5].kind,
         UnifiedTransparentKind::Sprite(0)
-    ));
+    );
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("Phase 5 Split Pass Test"),
@@ -546,21 +546,42 @@ fn run_split_pass_validation(msaa_samples: u32) {
     queue.submit([encoder.finish()]);
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
 
-    // Transparent bind groups must be invalidated on depth target change while opaque survive.
+    // Transparent bind groups invalidate on every depth-target key field while opaque survive.
     let (_lu, _mu, opaque_before, transp_before) = r3d.line_color_scratch.cache_counts();
     assert_eq!(opaque_before, 2);
     assert_eq!(transp_before, 3);
-    r3d.line_color_scratch
-        .sync_depth_target(LineDepthTargetKey {
+    let base_key = LineDepthTargetKey {
+        width: 16,
+        height: 16,
+        msaa_samples,
+        has_resolved_1x_depth: false,
+        prepass_generation: 0,
+    };
+    r3d.line_color_scratch.sync_depth_target(base_key);
+    assert_eq!(r3d.line_color_scratch.cache_counts().3, 3);
+    for changed in [
+        LineDepthTargetKey {
             width: 32,
-            height: 32,
-            msaa_samples,
-            has_resolved_1x_depth: false,
-            prepass_generation: 0,
-        });
-    let (_, _, opaque_after, transp_after) = r3d.line_color_scratch.cache_counts();
-    assert_eq!(opaque_after, 2);
-    assert_eq!(transp_after, 0);
+            ..base_key
+        },
+        LineDepthTargetKey {
+            msaa_samples: msaa_samples ^ 3,
+            ..base_key
+        },
+        LineDepthTargetKey {
+            has_resolved_1x_depth: true,
+            ..base_key
+        },
+        LineDepthTargetKey {
+            prepass_generation: 1,
+            ..base_key
+        },
+    ] {
+        r3d.line_color_scratch.sync_depth_target(changed);
+        let (_, _, opaque_after, transp_after) = r3d.line_color_scratch.cache_counts();
+        assert_eq!(opaque_after, 2);
+        assert_eq!(transp_after, 0);
+    }
 
     let err = block_immediate(scope.pop());
     assert!(

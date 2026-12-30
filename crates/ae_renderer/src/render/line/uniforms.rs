@@ -84,6 +84,14 @@ impl LineDrawUniform {
         self.normal_matrix = n_cols;
         self
     }
+    /// Sets the scalar roughness carried in `pass_flags.w` for Z-Prepass G-buffer parity.
+    #[inline]
+    #[must_use]
+    pub fn with_prepass_roughness(mut self, roughness: f32) -> Self {
+        self.pass_flags[3] = finite_or(roughness, 0.55).clamp(0.04, 1.0);
+        self
+    }
+
     /// Constructs a sanitized GPU uniform from `line`, frame `elapsed_time`, and whether an
     /// active ECS `PbrMaterial` is bound for lit shading.
     #[must_use]

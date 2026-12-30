@@ -13,9 +13,8 @@
 
 use super::bindings::{
     LineDrawBindGroupDesc, LineMaterialTextures, LineShadowCutoutBindGroupDesc,
-    create_line_draw_bind_group, create_line_shadow_cutout_bind_group,
-    create_line_shadow_uniform_bind_group, resolve_line_pbr_material_uniform, texture_revision,
-    upsert_cached_uniform,
+    create_line_draw_bind_group, resolve_line_albedo_handle, resolve_line_pbr_material_uniform,
+    texture_revision, upsert_cached_uniform, upsert_group1_cutout_bg, upsert_group1_uniform_bg,
 };
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
@@ -346,9 +345,16 @@ pub fn prepare_line_color_draws(
         );
 
         let mat_ref = item.pbr_material.as_ref();
+        let is_lit = matches!(item.line.lighting_mode, LineLightingMode::Lit);
+        let prepass_roughness = if is_lit {
+            mat_ref.map_or(0.55, |m| m.roughness)
+        } else {
+            1.0
+        };
         let line_uniform =
             LineDrawUniform::from_component(&item.line, ctx.elapsed_time, mat_ref.is_some())
-                .with_transform(gpu_model);
+                .with_transform(gpu_model)
+                .with_prepass_roughness(prepass_roughness);
         let line_u_buf = upsert_cached_uniform(
             &mut scratch.line_uniform_buffers,
             ctx.device,
@@ -371,12 +377,8 @@ pub fn prepare_line_color_draws(
 
         let sampler_mode = LineSamplerMode::from_component(&item.line);
         let is_transparent = pipeline_key.render_mode.is_transparent();
-        let is_lit = matches!(item.line.lighting_mode, LineLightingMode::Lit);
         let is_cutout = item.line.render_mode.cutout_threshold().is_some();
-        let albedo_handle = item
-            .line
-            .texture
-            .or_else(|| mat_ref.and_then(|m| m.albedo_texture));
+        let albedo_handle = resolve_line_albedo_handle(item.line.texture, mat_ref);
         let albedo_rev = texture_revision(ctx.textures, albedo_handle);
         let bg_key = LineDrawBindGroupKey {
             entity_id: item.entity_id,
@@ -426,44 +428,38 @@ pub fn prepare_line_color_draws(
         }
 
         let prepass_bg_key = if !is_transparent {
-            ctx.pipelines
-                .ensure_prepass_pipeline(ctx.device, is_cutout, is_lit);
+            ctx.pipelines.ensure_prepass_pipeline(
+                ctx.device,
+                is_cutout,
+                is_lit,
+                pipeline_key.depth_test,
+            );
             let p_key = (item.entity_id, albedo_handle, albedo_rev.1, sampler_mode);
             if is_cutout {
-                match scratch.prepass_cutout_bgs.entry(p_key) {
-                    Entry::Occupied(mut occ) => {
-                        occ.get_mut().1 = now;
-                    }
-                    Entry::Vacant(slot) => {
-                        let albedo_view = albedo_handle
-                            .and_then(|h| ctx.textures.get(h))
-                            .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
-                        let bg = create_line_shadow_cutout_bind_group(
-                            ctx.device,
-                            LineShadowCutoutBindGroupDesc {
-                                layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
-                                line_uniform_buffer: line_u_buf,
-                                albedo_view,
-                                sampler: ctx.pipelines.samplers.get(sampler_mode),
-                            },
-                        );
-                        slot.insert((bg, now));
-                    }
-                }
+                let albedo_view = albedo_handle
+                    .and_then(|h| ctx.textures.get(h))
+                    .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
+                upsert_group1_cutout_bg(
+                    &mut scratch.prepass_cutout_bgs,
+                    ctx.device,
+                    LineShadowCutoutBindGroupDesc {
+                        layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
+                        line_uniform_buffer: line_u_buf,
+                        albedo_view,
+                        sampler: ctx.pipelines.samplers.get(sampler_mode),
+                    },
+                    p_key,
+                    now,
+                );
             } else {
-                match scratch.prepass_uniform_bgs.entry(item.entity_id) {
-                    Entry::Occupied(mut occ) => {
-                        occ.get_mut().1 = now;
-                    }
-                    Entry::Vacant(slot) => {
-                        let bg = create_line_shadow_uniform_bind_group(
-                            ctx.device,
-                            &ctx.pipelines.layouts.shadow_uniform_bgl,
-                            line_u_buf,
-                        );
-                        slot.insert((bg, now));
-                    }
-                }
+                upsert_group1_uniform_bg(
+                    &mut scratch.prepass_uniform_bgs,
+                    ctx.device,
+                    &ctx.pipelines.layouts.shadow_uniform_bgl,
+                    item.entity_id,
+                    line_u_buf,
+                    now,
+                );
             }
             Some(p_key)
         } else {
@@ -510,7 +506,11 @@ pub fn record_opaque_cutout_line_prepass<'a>(
         if entry.index_count == 0 || (draw.is_lit && entry.lighting_buffer.is_none()) {
             continue;
         }
-        let Some(pipeline) = pipelines.get_prepass_pipeline(draw.is_cutout, draw.is_lit) else {
+        let Some(pipeline) = pipelines.get_prepass_pipeline(
+            draw.is_cutout,
+            draw.is_lit,
+            draw.pipeline_key.depth_test,
+        ) else {
             continue;
         };
         let group1_bg = if draw.is_cutout {

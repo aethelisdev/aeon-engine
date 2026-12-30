@@ -64,8 +64,13 @@ fn vs_line_shadow_cutout(v: LineShadowVertexInput) -> LineShadowCutoutOutput {
 fn fs_line_shadow_cutout(in: LineShadowCutoutOutput) {
     let scrolled_uv = in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
     let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
+    let dist = length(in.sdf_edge);
+    let fw = vec2<f32>(fwidth(in.sdf_edge.x), fwidth(in.sdf_edge.y));
+    let softness = max(line_u.render_params.y, 0.0);
+    let aa = max(length(fw) * 0.70710678 * softness, 1e-4);
+    let edge_alpha = 1.0 - smoothstep(max(1.0 - 2.0 * aa, 0.0), 1.0, dist);
     let cutoff = max(line_u.mode_flags.x, 0.01);
-    if length(in.sdf_edge) > 1.0 || (tex_alpha * in.vertex_alpha) < cutoff {
+    if (tex_alpha * in.vertex_alpha * edge_alpha) < cutoff {
         discard;
     }
 }

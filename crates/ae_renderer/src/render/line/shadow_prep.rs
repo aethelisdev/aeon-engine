@@ -5,8 +5,8 @@
 //! for [`ae_plugin_api::LineRenderer`] ribbons.
 
 use super::bindings::{
-    LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group,
-    create_line_shadow_uniform_bind_group, texture_revision, upsert_cached_uniform,
+    LineShadowCutoutBindGroupDesc, resolve_line_albedo_handle, texture_revision,
+    upsert_cached_uniform, upsert_group1_cutout_bg, upsert_group1_uniform_bg,
 };
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
@@ -19,7 +19,6 @@ use ae_pbr::ShadowCascadePass;
 use ae_plugin_api::{Hidden, LineRenderer, PbrMaterial};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 /// Extracted [`LineRenderer`] entity snapshot collected during scene extraction.
 #[derive(Debug, Clone)]
@@ -334,45 +333,35 @@ pub fn prepare_line_shadow_draws(
             "Line Shadow Uniform",
         );
 
+        let albedo_handle =
+            resolve_line_albedo_handle(item.line.texture, item.pbr_material.as_ref());
         if is_cutout {
-            let (_, tex_rev) = texture_revision(ctx.textures, item.line.texture);
-            let bg_key = (item.entity_id, item.line.texture, tex_rev, sampler_mode);
-            match scratch.cutout_bind_groups.entry(bg_key) {
-                Entry::Occupied(mut occ) => {
-                    occ.get_mut().1 = now;
-                }
-                Entry::Vacant(slot) => {
-                    let albedo_view = item
-                        .line
-                        .texture
-                        .and_then(|h| ctx.textures.get(h))
-                        .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
-                    let bg = create_line_shadow_cutout_bind_group(
-                        ctx.device,
-                        LineShadowCutoutBindGroupDesc {
-                            layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
-                            line_uniform_buffer: u_buf,
-                            albedo_view,
-                            sampler: ctx.pipelines.samplers.get(sampler_mode),
-                        },
-                    );
-                    slot.insert((bg, now));
-                }
-            }
+            let (_, tex_rev) = texture_revision(ctx.textures, albedo_handle);
+            let bg_key = (item.entity_id, albedo_handle, tex_rev, sampler_mode);
+            let albedo_view = albedo_handle
+                .and_then(|h| ctx.textures.get(h))
+                .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
+            upsert_group1_cutout_bg(
+                &mut scratch.cutout_bind_groups,
+                ctx.device,
+                LineShadowCutoutBindGroupDesc {
+                    layout: &ctx.pipelines.layouts.shadow_cutout_bgl,
+                    line_uniform_buffer: u_buf,
+                    albedo_view,
+                    sampler: ctx.pipelines.samplers.get(sampler_mode),
+                },
+                bg_key,
+                now,
+            );
         } else {
-            match scratch.opaque_uniform_bgs.entry(item.entity_id) {
-                Entry::Occupied(mut occ) => {
-                    occ.get_mut().1 = now;
-                }
-                Entry::Vacant(slot) => {
-                    let bg = create_line_shadow_uniform_bind_group(
-                        ctx.device,
-                        &ctx.pipelines.layouts.shadow_uniform_bgl,
-                        u_buf,
-                    );
-                    slot.insert((bg, now));
-                }
-            }
+            upsert_group1_uniform_bg(
+                &mut scratch.opaque_uniform_bgs,
+                ctx.device,
+                &ctx.pipelines.layouts.shadow_uniform_bgl,
+                item.entity_id,
+                u_buf,
+                now,
+            );
         }
 
         for cascade_idx in 0..cascades {
@@ -400,7 +389,7 @@ pub fn prepare_line_shadow_draws(
                 pipeline_key,
                 is_cutout,
                 sampler_mode,
-                texture: item.line.texture,
+                texture: albedo_handle,
             });
             // Static lines share one buffer across all cascades; dynamic lines stay isolated per cascade.
             if item.line.is_static_cacheable() {
@@ -417,7 +406,7 @@ pub fn prepare_line_shadow_draws(
                         pipeline_key,
                         is_cutout,
                         sampler_mode,
-                        texture: item.line.texture,
+                        texture: albedo_handle,
                     });
                 }
                 break;

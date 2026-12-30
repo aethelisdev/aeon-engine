@@ -355,6 +355,24 @@ fn test_custom_shader_validation_accepts_valid_and_rejects_malformed() {
         )
         .is_err()
     );
+    // Reject missing @location(0) fragment output.
+    let no_fs_out = "@vertex fn vs_unlit(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 1.0); } @fragment fn fs_unlit() {}";
+    assert!(
+        validate_custom_line_shader(no_fs_out, LineLightingMode::Unlit, LineDepthMode::Disabled)
+            .is_err()
+    );
+    // Reject wrong vertex attribute vector width (@location(0) expects vec3<f32>).
+    let bad_vs_ty = "@vertex fn vs_unlit(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 0.0, 1.0); } @fragment fn fs_unlit() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+    assert!(
+        validate_custom_line_shader(bad_vs_ty, LineLightingMode::Unlit, LineDepthMode::Disabled)
+            .is_err()
+    );
+    // Verify cascade_ortho_heights_from_splits matches ae_light::compute_cascade_light_space margin.
+    let heights = ae_light::cascade_ortho_heights_from_splits([4.0, 15.0, 45.0, 150.0]);
+    assert!((heights[0] - 12.0).abs() < 1e-4);
+    assert!((heights[1] - 16.5).abs() < 1e-4);
+    assert!((heights[2] - 45.0).abs() < 1e-4);
+    assert!((heights[3] - 157.5).abs() < 1e-4);
     let bad_loc = "@vertex fn vs_unlit(@location(4) extra: vec4<f32>) -> @builtin(position) vec4<f32> { return extra; } @fragment fn fs_unlit() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
     assert!(
         validate_custom_line_shader(bad_loc, LineLightingMode::Unlit, LineDepthMode::Disabled)

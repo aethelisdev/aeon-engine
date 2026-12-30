@@ -488,6 +488,33 @@ fn test_gpu_line_pipelines_compile_and_honor_blend_premul_rules() {
         .cache
         .get_or_create(&device, opaque_ck, Some(valid_handle), &shaders);
     assert_eq!(ctx.cache.custom_validation_cache_len(), 1);
+    let mut empty_shaders: AssetStorage<ShaderAsset> = AssetStorage::new();
+    ctx.cache.prune_missing_custom_shaders(&empty_shaders);
+    assert_eq!(ctx.cache.custom_validation_cache_len(), 0);
+
+    // 7b. Real ShaderAsset retain/release/sweep lifecycle via AssetManager.
+    let mut mgr = crate::asset::AssetManager::new();
+    let real_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("real_gc_shader"),
+        source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(build_line_shader_source(
+            LineDepthMode::Disabled,
+        ))),
+    });
+    let sh_handle = mgr.shaders.insert(ShaderAsset {
+        name: "gc_test".to_string(),
+        source_path: String::from("gc_test.wgsl"),
+        source_code: String::new(),
+        module: real_module,
+    });
+    mgr.retain_shader(sh_handle);
+    mgr.retain_shader(sh_handle);
+    assert_eq!(mgr.shader_ref_count(sh_handle), 2);
+    assert!(!mgr.release_shader(sh_handle));
+    assert!(mgr.shaders.get(sh_handle).is_some());
+    assert!(mgr.release_shader(sh_handle));
+    assert!(mgr.shaders.get(sh_handle).is_none());
+    assert_eq!(empty_shaders.len(), 0);
+    let _ = &mut empty_shaders;
 
     // 8. Cutout with alpha_cutoff = 0.0 still discards exterior low-alpha texels via max(..., 0.01).
     let px_cutout_discard = render_single_quad_and_read_pixel(

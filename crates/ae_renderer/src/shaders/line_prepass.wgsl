@@ -101,6 +101,14 @@ fn vs_line_prepass_lit(v: PrepassVertexInput, l: PrepassLightingInput) -> Prepas
     return out;
 }
 
+fn prepass_sdf_edge_alpha(sdf_edge: vec2<f32>) -> f32 {
+    let dist = length(sdf_edge);
+    let fw = vec2<f32>(fwidth(sdf_edge.x), fwidth(sdf_edge.y));
+    let softness = max(line_u.render_params.y, 0.0);
+    let aa = max(length(fw) * 0.70710678 * softness, 1e-4);
+    return 1.0 - smoothstep(max(1.0 - 2.0 * aa, 0.0), 1.0, dist);
+}
+
 @fragment
 fn fs_line_prepass_opaque_unlit(in: PrepassUnlitOut) -> @location(0) vec4<f32> {
     let n = prepass_safe_normalize(
@@ -117,7 +125,8 @@ fn fs_line_prepass_opaque_lit(
 ) -> @location(0) vec4<f32> {
     let flip = select(-1.0, 1.0, is_front);
     let n = prepass_safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 0.0, 1.0));
-    return vec4<f32>(prepass_oct_encode(n), 0.55, 1.0);
+    let roughness = clamp(select(0.55, line_u.pass_flags.w, line_u.pass_flags.w > 0.0), 0.04, 1.0);
+    return vec4<f32>(prepass_oct_encode(n), roughness, 1.0);
 }
 
 @fragment
@@ -125,8 +134,9 @@ fn fs_line_prepass_cutout_unlit(in: PrepassUnlitOut) -> @location(0) vec4<f32> {
     let scrolled_uv =
         in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
     let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
+    let edge_alpha = prepass_sdf_edge_alpha(in.sdf_edge);
     let cutoff = max(line_u.mode_flags.x, 0.01);
-    if length(in.sdf_edge) > 1.0 || (tex_alpha * in.vertex_alpha) < cutoff {
+    if (tex_alpha * in.vertex_alpha * edge_alpha) < cutoff {
         discard;
     }
     let n = prepass_safe_normalize(
@@ -144,11 +154,13 @@ fn fs_line_prepass_cutout_lit(
     let scrolled_uv =
         in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
     let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
+    let edge_alpha = prepass_sdf_edge_alpha(in.sdf_edge);
     let cutoff = max(line_u.mode_flags.x, 0.01);
-    if length(in.sdf_edge) > 1.0 || (tex_alpha * in.vertex_alpha) < cutoff {
+    if (tex_alpha * in.vertex_alpha * edge_alpha) < cutoff {
         discard;
     }
     let flip = select(-1.0, 1.0, is_front);
     let n = prepass_safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 0.0, 1.0));
-    return vec4<f32>(prepass_oct_encode(n), 0.55, 1.0);
+    let roughness = clamp(select(0.55, line_u.pass_flags.w, line_u.pass_flags.w > 0.0), 0.04, 1.0);
+    return vec4<f32>(prepass_oct_encode(n), roughness, 1.0);
 }

@@ -80,15 +80,41 @@ impl std::error::Error for CustomShaderValidationError {}
 fn collect_input_locations(
     module: &naga::Module,
     ty_handle: naga::Handle<naga::Type>,
-    out: &mut Vec<u32>,
+    out: &mut Vec<(u32, naga::Handle<naga::Type>)>,
 ) {
     if let naga::TypeInner::Struct { members, .. } = &module.types[ty_handle].inner {
         for member in members {
             if let Some(naga::Binding::Location { location, .. }) = member.binding {
-                out.push(location);
+                out.push((location, member.ty));
             }
         }
     }
+}
+
+fn expected_vertex_vector_size(location: u32) -> Option<naga::VectorSize> {
+    match location {
+        0 => Some(naga::VectorSize::Tri),
+        1 | 4 | 5 => Some(naga::VectorSize::Quad),
+        2 | 3 => Some(naga::VectorSize::Bi),
+        _ => None,
+    }
+}
+
+fn is_float_vector_of_size(
+    module: &naga::Module,
+    ty_handle: naga::Handle<naga::Type>,
+    expected: naga::VectorSize,
+) -> bool {
+    matches!(
+        &module.types[ty_handle].inner,
+        naga::TypeInner::Vector {
+            size,
+            scalar: naga::Scalar {
+                kind: naga::ScalarKind::Float,
+                width: 4,
+            },
+        } if *size == expected
+    )
 }
 
 fn validate_vertex_inputs(
@@ -96,11 +122,11 @@ fn validate_vertex_inputs(
     vs_ep: &naga::EntryPoint,
     lighting_mode: LineLightingMode,
 ) -> Result<(), CustomShaderValidationError> {
-    let mut locations = Vec::new();
+    let mut inputs = Vec::new();
     for arg in &vs_ep.function.arguments {
         match arg.binding {
-            Some(naga::Binding::Location { location, .. }) => locations.push(location),
-            None => collect_input_locations(module, arg.ty, &mut locations),
+            Some(naga::Binding::Location { location, .. }) => inputs.push((location, arg.ty)),
+            None => collect_input_locations(module, arg.ty, &mut inputs),
             Some(naga::Binding::BuiltIn(_)) => {}
         }
     }
@@ -108,11 +134,52 @@ fn validate_vertex_inputs(
         LineLightingMode::Unlit => 3,
         LineLightingMode::Lit => 5,
     };
-    if let Some(&bad) = locations.iter().find(|&&loc| loc > max_allowed) {
+    for (loc, ty) in inputs {
+        if loc > max_allowed {
+            return Err(CustomShaderValidationError {
+                message: format!(
+                    "vertex input @location({loc}) exceeds allowed range 0..={max_allowed} for {lighting_mode:?}"
+                ),
+            });
+        }
+        if let Some(expected_size) = expected_vertex_vector_size(loc)
+            && !is_float_vector_of_size(module, ty, expected_size)
+        {
+            return Err(CustomShaderValidationError {
+                message: format!(
+                    "vertex input @location({loc}) must be a float vector of size {expected_size:?}"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_fragment_output(
+    module: &naga::Module,
+    fs_ep: &naga::EntryPoint,
+) -> Result<(), CustomShaderValidationError> {
+    let Some(res) = fs_ep.function.result.as_ref() else {
         return Err(CustomShaderValidationError {
-            message: format!(
-                "vertex input @location({bad}) exceeds allowed range 0..={max_allowed} for {lighting_mode:?}"
-            ),
+            message: "fragment entry point must return @location(0) vec4<f32>".to_string(),
+        });
+    };
+    let matches_loc0 = |binding: &Option<naga::Binding>, ty: naga::Handle<naga::Type>| {
+        matches!(binding, Some(naga::Binding::Location { location: 0, .. }))
+            && is_float_vector_of_size(module, ty, naga::VectorSize::Quad)
+    };
+    let valid = match &res.binding {
+        Some(_) => matches_loc0(&res.binding, res.ty),
+        None => match &module.types[res.ty].inner {
+            naga::TypeInner::Struct { members, .. } => {
+                members.iter().any(|m| matches_loc0(&m.binding, m.ty))
+            }
+            _ => false,
+        },
+    };
+    if !valid {
+        return Err(CustomShaderValidationError {
+            message: "fragment entry point must output @location(0) vec4<f32>".to_string(),
         });
     }
     Ok(())
@@ -268,25 +335,27 @@ pub fn validate_custom_line_shader(
         .entry_points
         .iter()
         .find(|ep| ep.stage == naga::ShaderStage::Vertex && ep.name == vs_entry);
-    let has_fs = module
+    let fs_ep = module
         .entry_points
         .iter()
-        .any(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == fs_entry);
+        .find(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == fs_entry);
     let Some(vs_ep) = vs_ep else {
         return Err(CustomShaderValidationError {
             message: format!(
-                "missing required entry points (vertex='{vs_entry}': false, fragment='{fs_entry}': {has_fs})"
+                "missing required entry points (vertex='{vs_entry}': false, fragment='{fs_entry}': {})",
+                fs_ep.is_some()
             ),
         });
     };
-    if !has_fs {
+    let Some(fs_ep) = fs_ep else {
         return Err(CustomShaderValidationError {
             message: format!(
                 "missing required entry points (vertex='{vs_entry}': true, fragment='{fs_entry}': false)"
             ),
         });
-    }
+    };
 
     validate_vertex_inputs(&module, vs_ep, lighting_mode)?;
+    validate_fragment_output(&module, fs_ep)?;
     validate_global_bindings(&module, depth_mode)
 }

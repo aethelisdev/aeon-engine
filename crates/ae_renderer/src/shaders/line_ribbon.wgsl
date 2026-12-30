@@ -324,7 +324,9 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
             && pbr_config.ssr_strength > 0.001
             && pbr_config.quality_tier <= LINE_TIER_HIGH
         {
-            let ssr_sample = textureSampleLevel(ssr_texture, screen_sampler, screen_uv, 0.0);
+            let ssr_dim = max(vec2<f32>(textureDimensions(ssr_texture)), vec2<f32>(1.0));
+            let ssr_uv = clamp(in.clip_position.xy / ssr_dim, vec2<f32>(0.0), vec2<f32>(1.0));
+            let ssr_sample = textureSampleLevel(ssr_texture, screen_sampler, ssr_uv, 0.0);
             let ssr_fade = clamp(ssr_sample.a * pbr_config.ssr_strength * (1.0 - roughness), 0.0, 1.0);
             ibl_spec = mix(ibl_spec, ssr_sample.rgb * (f_ibl * brdf.x + vec3<f32>(brdf.y)), ssr_fade);
         }

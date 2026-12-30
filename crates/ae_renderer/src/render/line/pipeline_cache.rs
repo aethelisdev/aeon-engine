@@ -73,7 +73,7 @@ pub struct LinePipelineCache {
     builtin_msaa_shader: wgpu::ShaderModule,
     builtin_shadow_shader: wgpu::ShaderModule,
     builtin_prepass_shader: wgpu::ShaderModule,
-    prepass_pipelines: [Option<wgpu::RenderPipeline>; 4],
+    prepass_pipelines: [Option<wgpu::RenderPipeline>; 8],
     pipelines: HashMap<PipelineCacheKey, wgpu::RenderPipeline>,
     /// Memoizes both accepted (`true`) and rejected (`false`) custom shaders to avoid re-running
     /// `naga` parsing/validation on subsequent frames.
@@ -183,7 +183,7 @@ impl LinePipelineCache {
             builtin_msaa_shader,
             builtin_shadow_shader,
             builtin_prepass_shader,
-            prepass_pipelines: [None, None, None, None],
+            prepass_pipelines: [const { None }; 8],
             pipelines: HashMap::new(),
             custom_shader_states: HashMap::new(),
         }
@@ -292,15 +292,17 @@ impl LinePipelineCache {
             .retain(|k, _| shaders.get(k.handle).is_some());
     }
 
-    /// Ensures the `1x` Depth + Normal/Roughness Z-Prepass pipeline matching `(is_cutout, is_lit)`
-    /// is compiled and cached.
+    /// Ensures the `1x` Depth + Normal/Roughness Z-Prepass pipeline matching
+    /// `(is_cutout, is_lit, depth_test)` is compiled and cached.
     pub fn ensure_prepass_pipeline(
         &mut self,
         device: &wgpu::Device,
         is_cutout: bool,
         is_lit: bool,
+        depth_test: bool,
     ) {
-        let slot = (usize::from(is_cutout) << 1) | usize::from(is_lit);
+        let slot =
+            (usize::from(is_cutout) << 2) | (usize::from(is_lit) << 1) | usize::from(depth_test);
         if self.prepass_pipelines[slot].is_some() {
             return;
         }
@@ -355,7 +357,11 @@ impl LinePipelineCache {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: ae_pbr::PBR_DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(if depth_test {
+                    wgpu::CompareFunction::LessEqual
+                } else {
+                    wgpu::CompareFunction::Always
+                }),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -369,15 +375,17 @@ impl LinePipelineCache {
         self.prepass_pipelines[slot] = Some(pipeline);
     }
 
-    /// Looks up a previously compiled Z-Prepass pipeline matching `(is_cutout, is_lit)`.
+    /// Looks up a previously compiled Z-Prepass pipeline matching `(is_cutout, is_lit, depth_test)`.
     #[inline]
     #[must_use]
     pub fn get_prepass_pipeline(
         &self,
         is_cutout: bool,
         is_lit: bool,
+        depth_test: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        let slot = (usize::from(is_cutout) << 1) | usize::from(is_lit);
+        let slot =
+            (usize::from(is_cutout) << 2) | (usize::from(is_lit) << 1) | usize::from(depth_test);
         self.prepass_pipelines[slot].as_ref()
     }
 
