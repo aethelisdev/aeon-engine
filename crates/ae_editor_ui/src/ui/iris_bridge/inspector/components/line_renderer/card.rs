@@ -367,7 +367,7 @@ fn draw_viewport_edit_controls(
         s.row_with()
             .gap(6.0)
             .align_items(AlignItems::Center)
-            .show(|row| draw_snap_buttons(row, ui_state, action_bus));
+            .show(|row| draw_snap_buttons(row, entity, ui_state, action_bus));
         draw_simplify_controls(s, entity, ui_state, action_bus);
     });
 }
@@ -380,7 +380,7 @@ fn draw_edit_mode_buttons(
 ) {
     draw_mode_btn(
         row,
-        "Off##line_mode_off",
+        "Off",
         ui_state,
         ae_gizmos::LineEditMode::Off,
         entity,
@@ -388,7 +388,7 @@ fn draw_edit_mode_buttons(
     );
     draw_mode_btn(
         row,
-        "Select Pts##line_mode_sel",
+        "Select Pts",
         ui_state,
         ae_gizmos::LineEditMode::SelectPoints,
         entity,
@@ -396,7 +396,7 @@ fn draw_edit_mode_buttons(
     );
     draw_mode_btn(
         row,
-        "Append##line_mode_add",
+        "Append",
         ui_state,
         ae_gizmos::LineEditMode::ContinuousAppend,
         entity,
@@ -431,6 +431,7 @@ fn draw_mode_btn(
 
 fn draw_snap_buttons(
     row: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
     ui_state: &mut LineRendererEditorState,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -440,7 +441,7 @@ fn draw_snap_buttons(
         ui_state.snap_to_grid,
         row.theme().accent,
         74.0,
-        0x4C49_4E45_534E_0001,
+        entity.to_bits().get() ^ 0x4C49_4E45_534E_0001,
     )
     .on_click(|| {
         ui_state.snap_to_grid = !ui_state.snap_to_grid;
@@ -454,7 +455,7 @@ fn draw_snap_buttons(
         ui_state.snap_to_surface,
         row.theme().accent,
         64.0,
-        0x4C49_4E45_534E_0002,
+        entity.to_bits().get() ^ 0x4C49_4E45_534E_0002,
     )
     .on_click(|| {
         ui_state.snap_to_surface = !ui_state.snap_to_surface;
@@ -470,13 +471,23 @@ fn draw_simplify_controls(
     ui_state: &mut LineRendererEditorState,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    fields::prop_f32(
-        scope,
-        "Simplify Tol",
-        &mut ui_state.simplify_tolerance,
-        0.001..=10.0,
-        0.01,
-    );
+    scope
+        .prop_f32_styled(
+            "Simplify Tol",
+            &mut ui_state.simplify_tolerance,
+            0.001..=10.0,
+            0.01,
+            Some(crate::ui::iris_bridge::inspector::DEFAULT_INSPECTOR_LABEL_WIDTH),
+            Some(fields::INSPECTOR_CONTROL_WIDTH),
+        )
+        .on_change(|next| {
+            if ui_state.simplify_preview {
+                action_bus.emit(EngineUiAction::Line(LineUiAction::SetSimplifyPreview {
+                    entity,
+                    tolerance: Some(next),
+                }));
+            }
+        });
     scope
         .row_with()
         .gap(4.0)
