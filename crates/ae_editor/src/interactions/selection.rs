@@ -316,6 +316,14 @@ pub fn try_select_entity(
         }
     }
 
+    // --- 3D LINE RENDERER SEGMENT PICKING ---
+    if let Some((ent, t_world)) = crate::line_tools::pick_line_entity(world, ray, 0.25)
+        && t_world < closest_dist
+    {
+        closest_dist = t_world;
+        selected = Some(ent);
+    }
+
     // --- 3D VIEWPORT BILLBOARD ICON PICKING ---
     // Allows selecting Light, Audio, Camera, or empty entities by clicking their 3D billboard icons
     for (ent, _pos) in world.query::<(ae_ecs::Entity, &Position)>().iter() {
@@ -519,7 +527,7 @@ pub(super) fn shape_2d_bounds(shape: &ae_plugin_api::ColliderShape2D) -> ([f32; 
     }
 }
 
-fn intersect_model_aabb(
+pub(crate) fn intersect_model_aabb(
     ray: &picking::Ray,
     model: cgmath::Matrix4<f32>,
     min: [f32; 3],
