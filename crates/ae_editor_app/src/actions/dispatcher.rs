@@ -746,6 +746,9 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         EngineUiAction::UiDesigner(designer_action) => {
             ui_designer::handle_ui_designer_action(engine, designer_action)
         }
+        EngineUiAction::Line(line_action) => {
+            super::line_renderer::handle_line_action(engine, line_action)
+        }
     }
 }
 

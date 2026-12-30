@@ -26,8 +26,10 @@ pub struct PendingLineBake {
     pub target_entity: Entity,
 }
 
+/// Converts a `cgmath::Matrix4<f32>` into a column-major `glam::Mat4`.
 #[inline]
-fn cgmath_to_glam(m: cgmath::Matrix4<f32>) -> Mat4 {
+#[must_use]
+pub fn cgmath_to_glam(m: cgmath::Matrix4<f32>) -> Mat4 {
     let cols: [[f32; 4]; 4] = m.into();
     Mat4::from_cols_array_2d(&cols)
 }
@@ -209,7 +211,10 @@ pub fn apply_line_commands(
     applied
 }
 
-fn default_bake_view(camera: &ae_camera::Camera, viewport_height_px: u32) -> LineViewParams {
+/// Builds a [`LineViewParams`] snapshot from `camera` and `viewport_height_px` for baking
+/// `LineAlignment::View` ribbons without degenerating near vertical pitch angles.
+#[must_use]
+pub fn default_bake_view(camera: &ae_camera::Camera, viewport_height_px: u32) -> LineViewParams {
     let pos = Vec3::new(camera.position.x, camera.position.y, camera.position.z);
     let tgt = Vec3::new(camera.target.x, camera.target.y, camera.target.z);
     let forward = (tgt - pos).normalize_or(Vec3::NEG_Z);

@@ -12,6 +12,7 @@ pub mod dialogs;
 pub mod dispatcher;
 pub mod export;
 mod io_dispatch;
+pub mod line_renderer;
 pub mod physics_2d;
 pub mod scene_io;
 pub mod scripting;
