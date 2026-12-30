@@ -6,10 +6,10 @@
 
 use crate::half::f16_to_f32;
 use crate::sanitize::sanitize_control_points;
-use crate::spline::{catmull_rom_subdivide, simplify_polyline};
-use crate::tessellator::{ribbon_input_from_component, tessellate_ribbon};
+use crate::spline::simplify_polyline;
+use crate::tessellator::{build_spine_points, ribbon_input_from_component, tessellate_ribbon};
 use crate::types::{LineAabb, LineScratchBuffer, LineViewParams};
-use ae_plugin_api::{LineLightingMode, LineRenderer, LineSubdivision};
+use ae_plugin_api::{LineLightingMode, LineRenderer};
 use glam::Mat4;
 
 /// Standalone CPU mesh output produced by [`bake_to_model_data`].
@@ -103,29 +103,9 @@ pub fn bake_to_polyline_collider_2d(
     }
 
     let closed_seam = line.closed_loop && sanitized.len() >= 3;
-    let spine: Vec<[f32; 3]> = match line.subdivision {
-        LineSubdivision::None => {
-            let mut out: Vec<[f32; 3]> = sanitized.iter().map(|v| v.to_array()).collect();
-            if closed_seam {
-                out.push(sanitized[0].to_array());
-            }
-            out
-        }
-        LineSubdivision::CatmullRom {
-            subdivisions_per_segment,
-            alpha,
-        } => {
-            let mut out = Vec::new();
-            catmull_rom_subdivide(
-                &sanitized,
-                subdivisions_per_segment,
-                alpha,
-                closed_seam,
-                &mut out,
-            );
-            out.into_iter().map(|v| v.to_array()).collect()
-        }
-    };
+    let mut spine_vec3 = Vec::new();
+    build_spine_points(&sanitized, line.subdivision, closed_seam, &mut spine_vec3);
+    let spine: Vec<[f32; 3]> = spine_vec3.into_iter().map(|v| v.to_array()).collect();
 
     let simplified = simplify_polyline(&spine, simplify_tolerance);
     simplified.into_iter().map(|p| [p[0], p[1]]).collect()

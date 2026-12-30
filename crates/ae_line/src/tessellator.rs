@@ -140,14 +140,21 @@ fn empty_stats() -> LineTessellationStats {
     }
 }
 
-fn build_spine(input: &LineRibbonInput<'_>, closed_seam: bool, scratch: &mut LineScratchBuffer) {
-    match input.subdivision {
+/// Shared spine builder appending sanitized points (with optional Catmull-Rom subdivision
+/// and explicit closed-loop seam duplicate) into `out`.
+pub(crate) fn build_spine_points(
+    sanitized_pts: &[glam::Vec3],
+    subdivision: LineSubdivision,
+    closed_seam: bool,
+    out: &mut Vec<glam::Vec3>,
+) {
+    out.clear();
+    match subdivision {
         LineSubdivision::None => {
-            scratch.spine_pts.extend_from_slice(&scratch.sanitized_pts);
+            out.extend_from_slice(sanitized_pts);
             if closed_seam {
                 // Explicit seam duplicate so the final vertex carries u = total_arc_len.
-                let first = scratch.sanitized_pts[0];
-                scratch.spine_pts.push(first);
+                out.push(sanitized_pts[0]);
             }
         }
         LineSubdivision::CatmullRom {
@@ -155,14 +162,23 @@ fn build_spine(input: &LineRibbonInput<'_>, closed_seam: bool, scratch: &mut Lin
             alpha,
         } => {
             catmull_rom_subdivide(
-                &scratch.sanitized_pts,
+                sanitized_pts,
                 subdivisions_per_segment,
                 alpha,
                 closed_seam,
-                &mut scratch.spine_pts,
+                out,
             );
         }
     }
+}
+
+fn build_spine(input: &LineRibbonInput<'_>, closed_seam: bool, scratch: &mut LineScratchBuffer) {
+    build_spine_points(
+        &scratch.sanitized_pts,
+        input.subdivision,
+        closed_seam,
+        &mut scratch.spine_pts,
+    );
 }
 
 fn compute_arc_lengths_and_uvs(input: &LineRibbonInput<'_>, scratch: &mut LineScratchBuffer) {
@@ -268,6 +284,105 @@ fn populate_widths_and_colors(
     }
 }
 
+struct CornerJoinSpec {
+    outer_sign: f32,
+    side_prev: glam::Vec3,
+    side_next: glam::Vec3,
+    incoming_tangent: glam::Vec3,
+    outer_out: glam::Vec3,
+    inner_pt: glam::Vec3,
+}
+
+struct CornerEval {
+    left_pos: glam::Vec3,
+    right_pos: glam::Vec3,
+    join: Option<CornerJoinSpec>,
+}
+
+#[inline]
+fn miter_dir_sign(miter_offset: glam::Vec3, inner_side: glam::Vec3) -> f32 {
+    if miter_offset.dot(inner_side) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+fn evaluate_corner_at(
+    input: &LineRibbonInput<'_>,
+    scratch: &LineScratchBuffer,
+    i: usize,
+    closed_seam: bool,
+) -> CornerEval {
+    let n = scratch.spine_pts.len();
+    let pos = scratch.spine_pts[i];
+    let half_w = scratch.half_widths[i];
+    let side = scratch.sides[i];
+    let normal = scratch.normals[i];
+    let tangent = scratch.tangents[i];
+
+    let is_interior = i > 0 && i + 1 < n;
+    let (p_prev, p_next) = if is_interior {
+        (scratch.spine_pts[i - 1], scratch.spine_pts[i + 1])
+    } else if closed_seam && n >= 3 {
+        (scratch.spine_pts[n - 2], scratch.spine_pts[1])
+    } else {
+        return CornerEval {
+            left_pos: pos - side * half_w,
+            right_pos: pos + side * half_w,
+            join: None,
+        };
+    };
+
+    let prev_len = pos.distance(p_prev);
+    let next_len = p_next.distance(pos);
+    let t_prev = (pos - p_prev).normalize_or(tangent);
+    let t_next = (p_next - pos).normalize_or(tangent);
+    let s_prev = t_prev.cross(normal).normalize_or(side);
+    let s_next = t_next.cross(normal).normalize_or(side);
+    let outer_sign = if s_prev.dot(t_next) > 0.0 { -1.0 } else { 1.0 };
+    let miter_limit = match input.corner_style {
+        LineCornerStyle::Miter { limit } => limit,
+        LineCornerStyle::Bevel | LineCornerStyle::Round { .. } => 4.0,
+    };
+    let (miter_offset, clipped) = compute_corner_miter(CornerMiterInput {
+        t_prev,
+        t_next,
+        side_prev: s_prev,
+        side_next: s_next,
+        half_width: half_w,
+        prev_seg_len: prev_len,
+        next_seg_len: next_len,
+        miter_limit,
+    });
+
+    if matches!(input.corner_style, LineCornerStyle::Miter { .. }) && !clipped {
+        return CornerEval {
+            left_pos: pos - miter_offset,
+            right_pos: pos + miter_offset,
+            join: None,
+        };
+    }
+
+    // Separate incoming/outgoing outer edges strictly perpendicular to s_prev / s_next
+    // so Bevel, Round, and clipped Miter corners have zero protrusion spikes and zero overlap.
+    let inner_pt = pos + miter_offset * miter_dir_sign(miter_offset, s_prev * (-outer_sign));
+    let outer_in = pos + s_prev * (outer_sign * half_w);
+    let outer_out = pos + s_next * (outer_sign * half_w);
+    CornerEval {
+        left_pos: if outer_sign < 0.0 { outer_in } else { inner_pt },
+        right_pos: if outer_sign > 0.0 { outer_in } else { inner_pt },
+        join: Some(CornerJoinSpec {
+            outer_sign,
+            side_prev: s_prev,
+            side_next: s_next,
+            incoming_tangent: t_prev,
+            outer_out,
+            inner_pt,
+        }),
+    }
+}
+
 fn emit_ribbon_geometry(
     input: &LineRibbonInput<'_>,
     closed_seam: bool,
@@ -291,49 +406,13 @@ fn emit_ribbon_geometry(
         let tangent = scratch.tangents[i];
         let lighting = emit_lighting.then_some((normal, tangent));
 
-        let is_interior = i > 0 && i + 1 < n;
-        let (offset_vec, needs_join, outer_sign, side_prev, side_next) = if is_interior {
-            let p_prev = scratch.spine_pts[i - 1];
-            let p_next = scratch.spine_pts[i + 1];
-            let prev_len = pos.distance(p_prev);
-            let next_len = p_next.distance(pos);
-            let t_prev = (pos - p_prev).normalize_or(tangent);
-            let t_next = (p_next - pos).normalize_or(tangent);
-            let s_prev = t_prev.cross(normal).normalize_or(side);
-            let s_next = t_next.cross(normal).normalize_or(side);
-            let outer_sign = if s_prev.dot(t_next) > 0.0 { -1.0 } else { 1.0 };
-
-            match input.corner_style {
-                LineCornerStyle::Miter { limit } => {
-                    let (miter, clipped) = compute_corner_miter(CornerMiterInput {
-                        t_prev,
-                        t_next,
-                        side_prev: s_prev,
-                        side_next: s_next,
-                        half_width: half_w,
-                        prev_seg_len: prev_len,
-                        next_seg_len: next_len,
-                        miter_limit: limit,
-                    });
-                    if clipped {
-                        (side * half_w, true, outer_sign, s_prev, s_next)
-                    } else {
-                        (miter * half_w, false, outer_sign, s_prev, s_next)
-                    }
-                }
-                LineCornerStyle::Bevel | LineCornerStyle::Round { .. } => {
-                    (side * half_w, true, outer_sign, s_prev, s_next)
-                }
-            }
-        } else {
-            (side * half_w, false, 1.0, side, side)
-        };
+        let corner = evaluate_corner_at(input, scratch, i, closed_seam);
 
         let left_idx = scratch.vertices.len() as u32;
         push_vertex(
             scratch,
             aabb,
-            pos - offset_vec,
+            corner.left_pos,
             color,
             [u, 0.0],
             [-1.0, 0.0],
@@ -343,7 +422,7 @@ fn emit_ribbon_geometry(
         push_vertex(
             scratch,
             aabb,
-            pos + offset_vec,
+            corner.right_pos,
             color,
             [u, 1.0],
             [1.0, 0.0],
@@ -359,61 +438,71 @@ fn emit_ribbon_geometry(
                 .extend_from_slice(&[prev_l, prev_r, left_idx, prev_r, right_idx, left_idx]);
         }
 
-        if needs_join {
-            emit_corner_join(
-                scratch,
-                aabb,
-                input.corner_style,
-                CapVertexParams {
-                    center: pos,
-                    tangent,
-                    side,
-                    normal,
-                    half_width: half_w,
+        if let Some(join) = corner.join {
+            // Emit outer join fan once per corner (skip i=0 when closed because i=n-1 emits it).
+            if i > 0 || !closed_seam {
+                emit_corner_join(
+                    scratch,
+                    aabb,
+                    input.corner_style,
+                    CapVertexParams {
+                        center: pos,
+                        tangent: join.incoming_tangent,
+                        side,
+                        normal,
+                        half_width: half_w,
+                        color,
+                        u,
+                        emit_lighting,
+                    },
+                    join.side_prev,
+                    join.side_next,
+                    join.outer_sign,
+                );
+            }
+            if i + 1 < n {
+                let next_outer_idx = scratch.vertices.len() as u32;
+                let outer_v = if join.outer_sign < 0.0 { 0.0 } else { 1.0 };
+                push_vertex(
+                    scratch,
+                    aabb,
+                    join.outer_out,
                     color,
-                    u,
-                    emit_lighting,
-                },
-                side_prev,
-                side_next,
-                outer_sign,
-            );
+                    [u, outer_v],
+                    [join.outer_sign, 0.0],
+                    lighting,
+                );
+                let next_inner_idx = scratch.vertices.len() as u32;
+                push_vertex(
+                    scratch,
+                    aabb,
+                    join.inner_pt,
+                    color,
+                    [u, 1.0 - outer_v],
+                    [-join.outer_sign, 0.0],
+                    lighting,
+                );
+                prev_l = if join.outer_sign < 0.0 {
+                    next_outer_idx
+                } else {
+                    next_inner_idx
+                };
+                prev_r = if join.outer_sign > 0.0 {
+                    next_outer_idx
+                } else {
+                    next_inner_idx
+                };
+            } else {
+                prev_l = left_idx;
+                prev_r = right_idx;
+            }
+        } else {
+            prev_l = left_idx;
+            prev_r = right_idx;
         }
-
-        prev_l = left_idx;
-        prev_r = right_idx;
     }
 
-    if closed_seam {
-        // Emit closing corner join at the seam (u = total_arc_len side stays separate from u = 0).
-        let pos0 = scratch.spine_pts[0];
-        let p_prev = scratch.spine_pts[n - 2];
-        let p_next = scratch.spine_pts[1];
-        let t_prev = (pos0 - p_prev).normalize_or(scratch.tangents[0]);
-        let t_next = (p_next - pos0).normalize_or(scratch.tangents[0]);
-        let normal0 = scratch.normals[0];
-        let s_prev = t_prev.cross(normal0).normalize_or(scratch.sides[0]);
-        let s_next = t_next.cross(normal0).normalize_or(scratch.sides[0]);
-        let outer_sign = if s_prev.dot(t_next) > 0.0 { -1.0 } else { 1.0 };
-        emit_corner_join(
-            scratch,
-            aabb,
-            input.corner_style,
-            CapVertexParams {
-                center: pos0,
-                tangent: scratch.tangents[0],
-                side: scratch.sides[0],
-                normal: normal0,
-                half_width: scratch.half_widths[n - 1],
-                color: scratch.colors[n - 1],
-                u: scratch.u_coords[n - 1],
-                emit_lighting,
-            },
-            s_prev,
-            s_next,
-            outer_sign,
-        );
-    } else {
+    if !closed_seam {
         emit_end_cap(
             scratch,
             aabb,

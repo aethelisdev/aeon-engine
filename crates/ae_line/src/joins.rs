@@ -66,11 +66,11 @@ pub(crate) struct CornerMiterInput {
     pub miter_limit: f32,
 }
 
-/// Computes the inner and outer offset directions at a miter corner with safe length clamping.
+/// Computes the true inner-edge projection (`half_w * tan(turn_angle / 2)`) and safe miter
+/// offset for a corner between incoming tangent `t_prev` and outgoing tangent `t_next`.
 ///
-/// Prevents inner bow-tie self-intersection by capping inner extension against
-/// `min(prev_seg_len, next_seg_len) * 0.999`, and prevents outer miter spikes by returning
-/// `miter_clipped = true` whenever `miter_len > half_w * miter_limit` or `dot(t_prev, t_next) < -0.999`.
+/// Uses `tan(turn / 2)` for inner bow-tie detection so gently curving subdivided splines
+/// (`seg_len < half_w`) never spuriously fall back to bevel joins. Returns `(offset_vec, clipped)`.
 #[must_use]
 pub(crate) fn compute_corner_miter(input: CornerMiterInput) -> (Vec3, bool) {
     let CornerMiterInput {
@@ -85,26 +85,34 @@ pub(crate) fn compute_corner_miter(input: CornerMiterInput) -> (Vec3, bool) {
     } = input;
     let turn_dot = t_prev.dot(t_next).clamp(-1.0, 1.0);
     if turn_dot < -0.999 {
-        return (side_prev, true);
+        return (side_prev * half_width, true);
     }
     let avg_side = side_prev + side_next;
     let avg_len_sq = avg_side.length_squared();
     if avg_len_sq <= 1e-8 {
-        return (side_prev, true);
+        return (side_prev * half_width, true);
     }
     let miter_dir = avg_side / avg_len_sq.sqrt();
     let cos_half = miter_dir.dot(side_prev).abs();
     if cos_half <= 1e-4 {
-        return (side_prev, true);
+        return (side_prev * half_width, true);
     }
     let raw_len = half_width / cos_half;
     let max_outer = half_width * miter_limit.max(1.0);
     let max_inner_seg = prev_seg_len.min(next_seg_len) * 0.999;
-    if raw_len > max_outer || (raw_len > max_inner_seg && half_width > 0.0) {
-        let clamped = raw_len.min(max_outer).min(max_inner_seg);
-        return (miter_dir * (clamped / half_width.max(1e-6)), true);
+    // True projection of the inner corner along each adjacent segment is half_w * tan(turn / 2).
+    let inner_proj = half_width * ((1.0 - turn_dot) / (1.0 + turn_dot).max(1e-6)).sqrt();
+    let exceeds_outer = raw_len > max_outer;
+    let exceeds_inner = half_width > 0.0 && inner_proj > max_inner_seg;
+    if exceeds_outer || exceeds_inner {
+        let clamped_len = if exceeds_inner {
+            raw_len.min(max_outer).min(max_inner_seg)
+        } else {
+            raw_len.min(max_outer)
+        };
+        return (miter_dir * clamped_len, true);
     }
-    (miter_dir * (raw_len / half_width.max(1e-6)), false)
+    (miter_dir * raw_len, false)
 }
 
 /// Computes the exact circumscribing outer radius scale `1 / cos(step / 2)` for an angular fan.
@@ -148,13 +156,15 @@ pub(crate) fn emit_end_cap(
         LineCapStyle::Square => {
             let ext = out_dir * params.half_width;
             let base = scratch.vertices.len() as u32;
+            // Use transverse-only sdf_edge [±1.0, 0.0] matching body quads so Square cap corners
+            // stay crisp instead of being rounded by length(vec2(±1, ±1)) = sqrt(2).
             push_vertex(
                 scratch,
                 aabb,
                 params.center - params.side * params.half_width + ext,
                 params.color,
                 [params.u, 0.0],
-                [-1.0, outward_sign],
+                [-1.0, 0.0],
                 lighting,
             );
             push_vertex(
@@ -163,7 +173,7 @@ pub(crate) fn emit_end_cap(
                 params.center + params.side * params.half_width + ext,
                 params.color,
                 [params.u, 1.0],
-                [1.0, outward_sign],
+                [1.0, 0.0],
                 lighting,
             );
             if outward_sign < 0.0 {
@@ -289,15 +299,16 @@ pub(crate) fn emit_corner_join(
                 lighting,
             );
             if outer_sign > 0.0 {
-                scratch.indices.extend_from_slice(&[center_idx, i0 + 1, i0]);
-            } else {
                 scratch.indices.extend_from_slice(&[center_idx, i0, i0 + 1]);
+            } else {
+                scratch.indices.extend_from_slice(&[center_idx, i0 + 1, i0]);
             }
         }
         LineCornerStyle::Round { segments } => {
             let (seg_count, r_outer) = round_fan_steps_and_scale(arc_angle, segments);
             let axis_x = dir0.normalize_or(params.side);
             let ortho_raw = dir1 - axis_x * dir1.dot(axis_x);
+            // Fall back to incoming tangent on 180° hairpins so the arc sweeps outward.
             let axis_y = ortho_raw.normalize_or(params.tangent);
             let first = scratch.vertices.len() as u32;
             for step_i in 0..=seg_count {
@@ -321,9 +332,9 @@ pub(crate) fn emit_corner_join(
                 let a = first + step_i;
                 let b = a + 1;
                 if outer_sign > 0.0 {
-                    scratch.indices.extend_from_slice(&[center_idx, b, a]);
-                } else {
                     scratch.indices.extend_from_slice(&[center_idx, a, b]);
+                } else {
+                    scratch.indices.extend_from_slice(&[center_idx, b, a]);
                 }
             }
         }

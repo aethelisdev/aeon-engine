@@ -383,4 +383,160 @@ fn test_inner_bow_tie_clamping_on_short_sharp_corner() {
             "sharp short corner folded or spiked unexpectedly: {p:?}"
         );
     }
+    // Inner corner (index 2 = left vertex at corner (0.5, 0.0)) must not fold behind p_prev.x=0.0 or past p_next.y=0.5.
+    let inner = Vec3::from_array(scratch.vertices[2].position);
+    assert!(
+        inner.x >= -1e-4 && inner.x <= 0.501 && inner.y >= -1e-4 && inner.y <= 0.501,
+        "inner corner folded outside adjacent segments: {inner:?}"
+    );
+}
+
+#[test]
+fn test_f16_subnormal_precision_and_overflow_safety() {
+    // Subnormal values that previously corrupted via (113 - exp) shift bug.
+    for v in [
+        1e-5_f32,
+        3e-5,
+        6.097555e-5,
+        6.103_515_3e-5,
+        5.9604645e-8,
+        PI.sin(),
+    ] {
+        let h = f32_to_f16(v);
+        let back = f16_to_f32(h);
+        assert!(
+            back.is_finite() && (back - v).abs() <= v.abs() * 0.01 + 1e-6,
+            "f16 subnormal mismatch: v={v}, bits={h:#06x}, back={back}"
+        );
+    }
+    // Exact subnormal-to-normal rounding carry at exp=112, mant=0x7FF000 -> 0x0400 (2^-14).
+    let carry_in = f32::from_bits((112u32 << 23) | 0x007F_F000);
+    assert_eq!(f32_to_f16(carry_in), 0x0400);
+    // Max subnormal rounding up must never panic in debug builds.
+    let max_sub = f32::from_bits((112u32 << 23) | 0x007F_FFFF);
+    assert_eq!(f32_to_f16(max_sub), 0x0400);
+}
+
+#[test]
+fn test_all_triangle_windings_face_positive_normal_and_square_cap_sdf() {
+    let view = LineViewParams::default();
+    let expected_n = Vec3::Z;
+
+    for corner in [
+        LineCornerStyle::Miter { limit: 4.0 },
+        LineCornerStyle::Bevel,
+        LineCornerStyle::Round { segments: 4 },
+    ] {
+        for cap in [
+            LineCapStyle::Flat,
+            LineCapStyle::Square,
+            LineCapStyle::Round { segments: 4 },
+        ] {
+            for pts in [
+                // Left turn (+X -> +Y)
+                vec![[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 3.0, 0.0]],
+                // Right turn (+X -> -Y)
+                vec![[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, -3.0, 0.0]],
+            ] {
+                let mut line = LineRenderer::default();
+                line.set_points(pts);
+                line.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+                line.set_width_multiplier(1.0);
+                line.set_corner_style(corner);
+                line.set_cap_style(cap);
+
+                let mut scratch = LineScratchBuffer::new();
+                tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+                assert!(!scratch.indices.is_empty());
+
+                // Every triangle must have CCW winding facing +Z.
+                for tri in scratch.indices.as_chunks::<3>().0 {
+                    let v0 = Vec3::from_array(scratch.vertices[tri[0] as usize].position);
+                    let v1 = Vec3::from_array(scratch.vertices[tri[1] as usize].position);
+                    let v2 = Vec3::from_array(scratch.vertices[tri[2] as usize].position);
+                    let cross = (v1 - v0).cross(v2 - v0);
+                    assert!(
+                        cross.dot(expected_n) >= -1e-6,
+                        "back-facing triangle for corner={corner:?}, cap={cap:?}, dot={}",
+                        cross.dot(expected_n)
+                    );
+                }
+
+                // Square caps must never emit sdf_edge length > 1.0 (which would round corners).
+                if matches!(cap, LineCapStyle::Square)
+                    && !matches!(corner, LineCornerStyle::Round { .. })
+                {
+                    for v in &scratch.vertices {
+                        let e = unpack_sdf_edge(v.sdf_edge);
+                        let dist = (e[0] * e[0] + e[1] * e[1]).sqrt();
+                        assert!(
+                            dist <= 1.001,
+                            "Square cap vertex rounded by SDF > 1.0: {e:?} (dist={dist})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_closed_square_with_miter_has_four_sharp_corners_without_bevel_joins() {
+    let mut line = LineRenderer::default();
+    line.set_points(vec![
+        [0.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [4.0, 4.0, 0.0],
+        [0.0, 4.0, 0.0],
+    ]);
+    line.set_closed_loop(true);
+    line.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    line.set_corner_style(LineCornerStyle::Miter { limit: 4.0 });
+    line.set_width_multiplier(1.0);
+
+    let mut scratch = LineScratchBuffer::new();
+    tessellate_line_renderer(
+        &line,
+        Mat4::IDENTITY,
+        &LineViewParams::default(),
+        &mut scratch,
+    );
+    // 5 spine entries (0,1,2,3,4=seam duplicate) * 2 vertices = 10 vertices, 4 quads = 24 indices.
+    assert_eq!(scratch.vertices.len(), 10);
+    assert_eq!(scratch.indices.len(), 24);
+    assert_eq!(scratch.vertices[0].uv[0], 0.0);
+    assert!((scratch.vertices[8].uv[0] - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn test_subdivided_wide_curve_keeps_clean_miters_without_spurious_bevels() {
+    let mut line = LineRenderer::default();
+    line.set_points(vec![
+        [0.0, 0.0, 0.0],
+        [2.0, 0.3, 0.0],
+        [4.0, 0.0, 0.0],
+        [6.0, -0.3, 0.0],
+    ]);
+    line.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    line.set_corner_style(LineCornerStyle::Miter { limit: 4.0 });
+    line.set_width_multiplier(1.2); // wider than each subdivided span (~0.25)
+    line.set_subdivision(LineSubdivision::CatmullRom {
+        subdivisions_per_segment: 8,
+        alpha: 0.5,
+    });
+
+    let mut scratch = LineScratchBuffer::new();
+    tessellate_line_renderer(
+        &line,
+        Mat4::IDENTITY,
+        &LineViewParams::default(),
+        &mut scratch,
+    );
+    // True inner projection half_w * tan(turn/2) stays tiny on gentle bends, so zero bevel joins.
+    let expected_verts = scratch.spine_pts.len() * 2;
+    assert_eq!(
+        scratch.vertices.len(),
+        expected_verts,
+        "gentle subdivided curve must stay pure miter (no spurious bevel splits)"
+    );
 }

@@ -31,8 +31,9 @@ pub fn f32_to_f16(value: f32) -> u16 {
     let mant = bits & 0x007F_FFFF;
 
     if exp <= 112 {
-        // Underflow to subnormal or zero.
-        let shift = 113 - exp;
+        // Underflow to subnormal or zero: f32 implicit bit (index 23) shifts down by (126 - exp)
+        // so exp=112 (2^-15) aligns at f16 bit 9 (0x0200).
+        let shift = 126 - exp;
         if shift > 24 {
             return sign;
         }
@@ -41,7 +42,7 @@ pub fn f32_to_f16(value: f32) -> u16 {
         let shifted = full_mant >> shift;
         let sticky = full_mant & (round_bit - 1);
         let round_up = (full_mant & round_bit) != 0 && (sticky != 0 || (shifted & 1) != 0);
-        return sign | (shifted as u16 + u16::from(round_up));
+        return sign | ((shifted + u32::from(round_up)) as u16);
     }
 
     // Normal range (exponent bias delta: 127 - 15 = 112).
