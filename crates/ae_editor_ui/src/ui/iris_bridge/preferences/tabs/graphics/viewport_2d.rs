@@ -19,7 +19,8 @@ const DEFAULT_2D_CLEAR_RGB: [f32; 3] = [0.12, 0.35, 0.65];
 pub fn build_viewport_2d_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_2d_viewport",
-        "🎨  2D Viewport Background",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
+        "2D Viewport Background",
         true,
         |body| {
             body.property_slider_with_options(

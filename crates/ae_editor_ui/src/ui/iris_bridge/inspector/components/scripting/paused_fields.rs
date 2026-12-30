@@ -28,6 +28,7 @@ pub(super) fn draw_paused_snapshot_section(
     }
     scope.collapsing_section(
         hash_label_with_seed(attachment_id, "paused_snapshot"),
+        None,
         "Live Snapshot (Paused)",
         true,
         |snap_scope| {

@@ -11,8 +11,8 @@
 use super::core::UiScope;
 use crate::declarative::types::{WidgetResponse, split_label_id};
 use irisui_core::{
-    AlignItems, Color, CornerRadii, Insets, JustifyContent, Style, TextAlign, UiTag, WidgetCursor,
-    WidgetRole,
+    AlignItems, Color, CornerRadii, Insets, JustifyContent, Style, TextAlign, UiIcon, UiTag,
+    WidgetCursor, WidgetRole,
 };
 
 /// Response returned when emitting an autonomous collapsing section.
@@ -252,6 +252,7 @@ impl<'a, 'b> CollapsingBuilder<'a, 'b> {
 pub struct CollapsingCardBuilder<'a, 'b> {
     scope: &'a mut UiScope<'b>,
     title: String,
+    icon: Option<UiIcon>,
     tag: Option<u64>,
     default_open: bool,
     bottom_margin: f32,
@@ -264,6 +265,7 @@ impl<'a, 'b> CollapsingCardBuilder<'a, 'b> {
         Self {
             scope,
             title: title.into(),
+            icon: None,
             tag: None,
             default_open: true,
             bottom_margin: 14.0,
@@ -374,6 +376,11 @@ impl<'a, 'b> CollapsingCardBuilder<'a, 'b> {
             ch_node.set_style(Style::new().margin_insets(Insets::new(0.0, 8.0, 0.0, 0.0)));
         }
 
+        if let Some(ui_icon) = self.icon {
+            let mut hdr_scope = self.scope.child_scope(header_id);
+            hdr_scope.ui_icon(ui_icon, Color::rgba(0.82, 0.86, 0.94, 1.0), 14.0);
+        }
+
         let title_id = self.scope.tree.create_node();
         let _ = self.scope.tree.add_child(header_id, title_id);
         if let Some(t_node) = self.scope.tree.get_mut(title_id) {
@@ -390,7 +397,12 @@ impl<'a, 'b> CollapsingCardBuilder<'a, 'b> {
             };
             t_node.hover_text_color = Some(Color::WHITE);
             t_node.set_text(visible_title);
-            t_node.set_style(Style::new().flex_grow(1.0));
+            let title_style = Style::new().flex_grow(1.0);
+            t_node.set_style(if self.icon.is_some() {
+                title_style.margin_insets(Insets::new(0.0, 0.0, 0.0, 6.0))
+            } else {
+                title_style
+            });
         }
 
         let mut header_response = WidgetResponse::new(header_id, clicked, hovered, clicked);
@@ -491,27 +503,22 @@ impl<'a> UiScope<'a> {
         CollapsingCardBuilder::new(self, title)
     }
 
-    /// Emits an autonomous collapsible card section keyed directly by a persistent [`UiTag`] or `&str`.
-    ///
-    /// Stores and evaluates open/collapsed state internally within [`irisui_core::UiTree`], eliminating
-    /// external host-side `HashSet` state bags and manual bit-encoding shims.
-    ///
-    /// # Arguments
-    /// * `key` - Persistent tag or static string key identifying the section state.
-    /// * `title` - Visible header caption displayed in the collapsible card titlebar.
-    /// * `default_open` - Initial expanded state when no prior interaction has been recorded.
-    /// * `add_contents` - Body scope closure evaluated only when the section is expanded.
+    /// Emits an autonomous collapsible card section keyed by a persistent [`UiTag`] or `&str`,
+    /// with an optional leading [`UiIcon`].
     pub fn collapsing_section<R>(
         &mut self,
         key: impl Into<UiTag>,
+        icon: Option<UiIcon>,
         title: impl Into<String>,
         default_open: bool,
         add_contents: impl FnOnce(&mut UiScope<'_>) -> R,
     ) -> CollapsingResponse<R> {
-        self.collapsing_card_builder(title)
+        let mut builder = self
+            .collapsing_card_builder(title)
             .tag(key.into().raw())
-            .default_open(default_open)
-            .show(add_contents)
+            .default_open(default_open);
+        builder.icon = icon;
+        builder.show(add_contents)
     }
 }
 
@@ -570,7 +577,7 @@ mod tests {
 
         let first = {
             let mut scope = UiScope::new(&mut tree, root);
-            scope.collapsing_section(section_key, "Shadows", true, |body| {
+            scope.collapsing_section(section_key, None, "Shadows", true, |body| {
                 body.label("Bias");
                 7
             })
@@ -584,7 +591,7 @@ mod tests {
         let _ = tree.add_child(root, root2);
         let second = {
             let mut scope = UiScope::new(&mut tree, root2);
-            scope.collapsing_section(section_key, "Shadows", true, |body| {
+            scope.collapsing_section(section_key, None, "Shadows", true, |body| {
                 body.label("Bias");
                 7
             })

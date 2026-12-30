@@ -43,7 +43,8 @@ pub fn build_input_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig
 
     scope.collapsing_section(
         "input_mouse",
-        "🖱  Mouse & Cursor Sensitivity",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MOUSE)),
+        "Mouse & Cursor Sensitivity",
         true,
         |body| {
             body.property_slider_with_options(
@@ -60,7 +61,8 @@ pub fn build_input_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig
 
     scope.collapsing_section(
         "input_mapping",
-        "🎮  Standard Viewport Gestures",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GAMEPAD)),
+        "Standard Viewport Gestures",
         true,
         |body| {
             for (action_name, hotkey, note) in VIEWPORT_GESTURES {

@@ -126,9 +126,15 @@ fn draw_matrix_grid(mtx: &mut UiScope<'_>, cfg: &mut Physics2DSettings) {
 }
 
 fn draw_layer_matrix_body(card: &mut UiScope<'_>, cfg: &mut Physics2DSettings) {
-    card.collapsing_section("p2d_layer_names", "Layer Names (0..31)", false, |sec| {
-        draw_layer_names_accordion(sec, cfg);
-    });
+    card.collapsing_section(
+        "p2d_layer_names",
+        None,
+        "Layer Names (0..31)",
+        false,
+        |sec| {
+            draw_layer_names_accordion(sec, cfg);
+        },
+    );
     card.row_with().gap(6.0).show(|bar| {
         bar.button("Enable All Pairs##p2d_mtx_all")
             .on_click(|| cfg.layer_matrix = [u32::MAX; PHYSICS_2D_LAYER_COUNT]);

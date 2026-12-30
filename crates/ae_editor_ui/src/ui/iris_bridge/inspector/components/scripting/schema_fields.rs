@@ -81,6 +81,7 @@ fn render_group_at_first_seen(
         .for_each(|group_name| {
             scope.collapsing_section(
                 hash_label_with_seed(ctx.attachment_id, group_name),
+                None,
                 group_name,
                 true,
                 |grp_scope| {

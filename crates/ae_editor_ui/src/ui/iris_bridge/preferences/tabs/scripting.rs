@@ -56,6 +56,7 @@ pub fn build_scripting_tab(
 
     scope.collapsing_section(
         "pref.scripting.runtime",
+        None,
         "WebAssembly & Scripting Engine",
         true,
         |sec| {
@@ -98,6 +99,7 @@ pub fn build_scripting_tab(
 
     scope.collapsing_section(
         "pref.scripting.toolchain",
+        None,
         "Hot-Reload & Developer Tooling",
         true,
         |sec| {

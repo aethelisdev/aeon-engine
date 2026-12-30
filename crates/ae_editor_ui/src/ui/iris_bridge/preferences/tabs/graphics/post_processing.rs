@@ -28,7 +28,8 @@ const BLOOM_BLEND_LABELS: [&str; 2] = ["Additive", "Energy Conserving"];
 pub fn build_post_processing_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_pp",
-        "✨  Post-Processing & Tonemapping",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SPARKLE)),
+        "Post-Processing & Tonemapping",
         true,
         |body| {
             body.prop_combobox_mapped_styled(

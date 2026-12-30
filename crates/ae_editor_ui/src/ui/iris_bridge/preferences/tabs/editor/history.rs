@@ -12,7 +12,12 @@ use irisui::widgets::declarative::scope::PropertySliderOptions;
 
 /// Builds the History & Auto-Save settings card declaratively using [`UiScope`].
 pub fn build_history_card(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
-    scope.collapsing_section("editor_history", "📝  History & Auto-Save", true, |body| {
+    scope.collapsing_section(
+        "editor_history",
+        Some(UiIcon::Glyph("📝")),
+        "History & Auto-Save",
+        true,
+        |body| {
         body.property_slider_usize_with_options(
             "Undo History Limit",
             &mut editor_config.max_undo_history,

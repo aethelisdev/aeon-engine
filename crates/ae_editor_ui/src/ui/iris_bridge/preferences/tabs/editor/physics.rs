@@ -11,7 +11,12 @@ use irisui::widgets::declarative::scope::PropertySliderOptions;
 
 /// Builds the Physics settings card declaratively using [`UiScope`].
 pub fn build_physics_card(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
-    scope.collapsing_section("editor_physics", "🎮  Physics Settings", true, |body| {
+    scope.collapsing_section(
+        "editor_physics",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_GAMEPAD)),
+        "Physics Settings",
+        true,
+        |body| {
         body.property_slider_with_options(
             "Fixed Update Frequency",
             &mut editor_config.physics_hz,

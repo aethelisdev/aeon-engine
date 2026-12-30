@@ -164,6 +164,7 @@ fn render_single_attachment(
         |b_scope, header_title| {
             b_scope.collapsing_section(
                 hash_label_with_seed(entry.attachment_id, "script_entry"),
+                None,
                 &header_title,
                 true,
                 |sec| render_attachment_body(sec, entry, row, ctx),

@@ -219,7 +219,7 @@ fn render_add_field_card(
     new_field_kind_idx: &mut usize,
 ) {
     vp.card_panel("ScriptDataAddFieldCard", |add_card| {
-        add_card.collapsing_section("aedata.add_field", "Add Field", true, |sec| {
+        add_card.collapsing_section("aedata.add_field", None, "Add Field", true, |sec| {
             sec.prop_text_styled("Key:", new_field_key, Some(58.0), "field_name");
             sec.prop_combobox("Type:", new_field_kind_idx, &DATA_VALUE_KIND_LABELS);
             sec.button("+ Add Field").on_click(|| {
@@ -306,6 +306,7 @@ fn render_data_list_editor(
 ) {
     scope.collapsing_section(
         UiTag::from_str("aedata.list").child(label),
+        None,
         label,
         false,
         |list_scope| {

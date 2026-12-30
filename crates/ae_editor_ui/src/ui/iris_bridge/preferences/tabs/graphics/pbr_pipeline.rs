@@ -56,7 +56,8 @@ fn discrete_step_index(val: u32, choices: &[u32; 4]) -> usize {
 pub fn build_pbr_pipeline_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_pbr",
-        "🎨  PBR Pipeline, Presets & IBL",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
+        "PBR Pipeline, Presets & IBL",
         true,
         |body| {
             body.prop_combobox_mapped_styled_on_change(
@@ -138,7 +139,8 @@ pub fn build_pbr_pipeline_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsS
 pub fn build_screen_space_lighting_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_ssgi",
-        "🌫️  Screen-Space AO, SSR & Volumetrics",
+        Some(UiIcon::Glyph("🌫️")),
+        "Screen-Space AO, SSR & Volumetrics",
         true,
         |body| {
             body.property_checkbox("Enable GTAO Contact AO", &mut graphics.pbr.gtao_enabled);

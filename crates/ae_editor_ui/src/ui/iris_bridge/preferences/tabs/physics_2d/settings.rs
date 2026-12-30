@@ -108,8 +108,14 @@ pub fn draw_physics_2d_settings_section(scope: &mut UiScope<'_>, cfg: &mut Physi
         card.prop_bool("Auto Sync Transforms:", &mut cfg.auto_sync_transforms);
         card.prop_bool("Queries Hit Triggers:", &mut cfg.queries_hit_triggers);
         card.prop_bool("Queries Start Inside:", &mut cfg.queries_start_in_colliders);
-        card.collapsing_section("p2d_default_mat", "Project Default Material", false, |ms| {
-            draw_material_2d_fields(ms, &mut cfg.default_material);
-        });
+        card.collapsing_section(
+            "p2d_default_mat",
+            None,
+            "Project Default Material",
+            false,
+            |ms| {
+                draw_material_2d_fields(ms, &mut cfg.default_material);
+            },
+        );
     });
 }

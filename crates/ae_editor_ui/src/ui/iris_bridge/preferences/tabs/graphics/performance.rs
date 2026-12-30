@@ -17,7 +17,8 @@ const MSAA_LABELS: [&str; 3] = ["Off (1x)", "2x", "4x (Default)"];
 pub fn build_perf_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_perf",
-        "⚡  Performance & Framerate",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING)),
+        "Performance & Framerate",
         true,
         |body| {
             body.prop_combobox_mapped_styled(
@@ -48,10 +49,11 @@ pub fn build_aa_card_for_mode(
 ) {
     scope.collapsing_section(
         "graphics_aa",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH)),
         if is_2d_mode {
-            "🔍  Editor Overlay Anti-Aliasing (MSAA)"
+            "Editor Overlay Anti-Aliasing (MSAA)"
         } else {
-            "🔍  Anti-Aliasing (MSAA)"
+            "Anti-Aliasing (MSAA)"
         },
         true,
         |body| {

@@ -53,7 +53,8 @@ pub fn build_general_tab(
 
     scope.collapsing_section(
         "general_scale",
-        "🔍  Display & UI Scale",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH)),
+        "Display & UI Scale",
         true,
         |body| {
             body.label_styled_passive(
@@ -89,41 +90,48 @@ pub fn build_general_tab(
         },
     );
 
-    scope.collapsing_section("general_theme", "🎨  Workspace Theme", true, |body| {
-        body.label_styled_passive(
-            "ThemeDesc",
-            "Select workspace color elevation palette (Obsidian Deep or Cold Slate):",
-            11.5,
-            Color::rgba(0.70, 0.73, 0.80, 1.0),
-            TextAlign::Left,
-            Style::new().margin_insets(Insets::new(0.0, 0.0, 10.0, 0.0)),
-        );
+    scope.collapsing_section(
+        "general_theme",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE)),
+        "Workspace Theme",
+        true,
+        |body| {
+            body.label_styled_passive(
+                "ThemeDesc",
+                "Select workspace color elevation palette (Obsidian Deep or Cold Slate):",
+                11.5,
+                Color::rgba(0.70, 0.73, 0.80, 1.0),
+                TextAlign::Left,
+                Style::new().margin_insets(Insets::new(0.0, 0.0, 10.0, 0.0)),
+            );
 
-        body.prop_combobox_mapped_styled_on_change(
-            ComboBoxMapConfig::new(
-                "Theme Preset",
-                match *current_theme {
-                    ThemePreset::ObsidianDeep => 0,
-                    ThemePreset::ColdSlate => 1,
+            body.prop_combobox_mapped_styled_on_change(
+                ComboBoxMapConfig::new(
+                    "Theme Preset",
+                    match *current_theme {
+                        ThemePreset::ObsidianDeep => 0,
+                        ThemePreset::ColdSlate => 1,
+                    },
+                    &THEME_LABELS,
+                )
+                .with_layout(PREF_COMBO_LAYOUT),
+                current_theme,
+                |idx| {
+                    if idx == 0 {
+                        ThemePreset::ObsidianDeep
+                    } else {
+                        ThemePreset::ColdSlate
+                    }
                 },
-                &THEME_LABELS,
-            )
-            .with_layout(PREF_COMBO_LAYOUT),
-            current_theme,
-            |idx| {
-                if idx == 0 {
-                    ThemePreset::ObsidianDeep
-                } else {
-                    ThemePreset::ColdSlate
-                }
-            },
-            |&preset| action_bus.emit(EngineUiAction::SetThemePreset(preset)),
-        );
-    });
+                |&preset| action_bus.emit(EngineUiAction::SetThemePreset(preset)),
+            );
+        },
+    );
 
     scope.collapsing_section(
         "general_viewport",
-        "🖥  Viewport & Synchronization",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MONITOR)),
+        "Viewport & Synchronization",
         true,
         |body| {
             body.container_named(

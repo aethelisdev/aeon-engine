@@ -80,7 +80,12 @@ pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorC
         "Configure camera movement speeds, zoom curves, and 3D viewport flight controls.",
     );
 
-    scope.collapsing_section("nav_speeds", "🚀  Camera Flight Speeds", true, |body| {
+    scope.collapsing_section(
+        "nav_speeds",
+        Some(UiIcon::Glyph("🚀")),
+        "Camera Flight Speeds",
+        true,
+        |body| {
         body.property_slider_with_options(
             "Base Fly Speed",
             &mut editor_config.camera_base_speed,
@@ -114,7 +119,8 @@ pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorC
 
     scope.collapsing_section(
         "nav_orbit",
-        "🔄  Orbit & Viewport Orientation",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_REFRESH)),
+        "Orbit & Viewport Orientation",
         true,
         |body| {
             draw_nav_info_card(

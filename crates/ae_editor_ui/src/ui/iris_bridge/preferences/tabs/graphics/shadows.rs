@@ -17,69 +17,75 @@ const PCF_LABELS: [&str; 3] = ["Off (Sharp)", "3x3 Soft", "5x5 Ultra Soft"];
 
 /// Renders the collapsible Shadows settings section card declaratively using [`UiScope`].
 pub fn build_shadows_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
-    scope.collapsing_section("graphics_shadows", "🌓  Shadows", true, |body| {
-        body.property_checkbox("Enable Directional Shadows", &mut graphics.shadow_enabled);
+    scope.collapsing_section(
+        "graphics_shadows",
+        Some(UiIcon::Glyph("🌓")),
+        "Shadows",
+        true,
+        |body| {
+            body.property_checkbox("Enable Directional Shadows", &mut graphics.shadow_enabled);
 
-        body.when(graphics.shadow_enabled, |s| {
-            s.prop_combobox_mapped_styled(
-                "Resolution",
-                SHADOW_RES_OPTIONS
-                    .iter()
-                    .position(|&r| r == graphics.shadow_resolution)
-                    .unwrap_or(2),
-                &SHADOW_RES_LABELS,
-                PREF_COMBO_LAYOUT,
-                &mut graphics.shadow_resolution,
-                |idx| {
+            body.when(graphics.shadow_enabled, |s| {
+                s.prop_combobox_mapped_styled(
+                    "Resolution",
                     SHADOW_RES_OPTIONS
-                        .get(idx)
-                        .copied()
-                        .unwrap_or(SHADOW_RES_OPTIONS[2])
-                },
-            );
-
-            s.prop_combobox_mapped_styled(
-                "Cascade Count",
-                usize::from(graphics.shadow_cascades != 3),
-                &CASCADE_LABELS,
-                PREF_COMBO_LAYOUT,
-                &mut graphics.shadow_cascades,
-                |idx| if idx == 0 { 3 } else { 4 },
-            );
-
-            s.prop_combobox_mapped_styled(
-                "Filtering (PCF)",
-                PCF_OPTIONS
-                    .iter()
-                    .position(|&p| p == graphics.shadow_pcf)
-                    .unwrap_or(1),
-                &PCF_LABELS,
-                PREF_COMBO_LAYOUT,
-                &mut graphics.shadow_pcf,
-                |idx| PCF_OPTIONS.get(idx).copied().unwrap_or(PCF_OPTIONS[1]),
-            );
-
-            s.property_slider(
-                "Depth Bias",
-                &mut graphics.shadow_bias,
-                0.0001,
-                0.05,
-                0.0005,
-            );
-
-            s.property_checkbox(
-                "PCSS Soft Penumbra Shadows",
-                &mut graphics.pbr.pcss_shadows_enabled,
-            );
-            s.when(graphics.pbr.pcss_shadows_enabled, |pcss_scope| {
-                pcss_scope.property_slider(
-                    "PCSS Light Size",
-                    &mut graphics.pcss_light_size,
-                    0.001,
-                    0.15,
-                    0.002,
+                        .iter()
+                        .position(|&r| r == graphics.shadow_resolution)
+                        .unwrap_or(2),
+                    &SHADOW_RES_LABELS,
+                    PREF_COMBO_LAYOUT,
+                    &mut graphics.shadow_resolution,
+                    |idx| {
+                        SHADOW_RES_OPTIONS
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(SHADOW_RES_OPTIONS[2])
+                    },
                 );
+
+                s.prop_combobox_mapped_styled(
+                    "Cascade Count",
+                    usize::from(graphics.shadow_cascades != 3),
+                    &CASCADE_LABELS,
+                    PREF_COMBO_LAYOUT,
+                    &mut graphics.shadow_cascades,
+                    |idx| if idx == 0 { 3 } else { 4 },
+                );
+
+                s.prop_combobox_mapped_styled(
+                    "Filtering (PCF)",
+                    PCF_OPTIONS
+                        .iter()
+                        .position(|&p| p == graphics.shadow_pcf)
+                        .unwrap_or(1),
+                    &PCF_LABELS,
+                    PREF_COMBO_LAYOUT,
+                    &mut graphics.shadow_pcf,
+                    |idx| PCF_OPTIONS.get(idx).copied().unwrap_or(PCF_OPTIONS[1]),
+                );
+
+                s.property_slider(
+                    "Depth Bias",
+                    &mut graphics.shadow_bias,
+                    0.0001,
+                    0.05,
+                    0.0005,
+                );
+
+                s.property_checkbox(
+                    "PCSS Soft Penumbra Shadows",
+                    &mut graphics.pbr.pcss_shadows_enabled,
+                );
+                s.when(graphics.pbr.pcss_shadows_enabled, |pcss_scope| {
+                    pcss_scope.property_slider(
+                        "PCSS Light Size",
+                        &mut graphics.pcss_light_size,
+                        0.001,
+                        0.15,
+                        0.002,
+                    );
+                });
             });
-        });
-    });
+        },
+    );
 }
