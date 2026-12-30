@@ -358,12 +358,14 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
             world_matrix: Mat4::IDENTITY,
             line: shadows_only,
             pbr_material: None,
+            cached_local_bounds: None,
         },
         ExtractedLineItem {
             entity_id: 11,
             world_matrix: Mat4::IDENTITY,
             line: no_shadow,
             pbr_material: None,
+            cached_local_bounds: None,
         },
     ];
     let mut prep_ctx = LineShadowPrepContext {
@@ -401,7 +403,7 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
             0..36,
             0..1,
         );
-        record_line_shadow_draws_for_cascade(cascade_pass, &cache, &pipelines, &textures, &scratch);
+        record_line_shadow_draws_for_cascade(cascade_pass, &cache, &pipelines, &scratch);
     });
     queue.submit([encoder.finish()]);
 
@@ -505,5 +507,74 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
     assert!(
         block_immediate(guard.pop()).is_none(),
         "unexpected WGPU validation error in LineRenderer Phase 4 cache/shadow test"
+    );
+}
+
+#[test]
+fn test_material_source_overrides_owner_pbr_and_bounding_sphere_tracks_profile_and_hermite() {
+    use ae_plugin_api::{EntityGuid, LineCrossSection, LineWidthCurve, PbrMaterial, WidthKey};
+
+    let mut world = ae_ecs::World::new();
+    let src_guid = EntityGuid(0xCAFE_BABE_0000_0042);
+    let owner_mat = PbrMaterial {
+        base_color: [1.0, 0.0, 0.0, 1.0],
+        ..Default::default()
+    };
+    let source_mat = PbrMaterial {
+        base_color: [0.0, 1.0, 0.0, 1.0],
+        ..Default::default()
+    };
+    world.spawn((src_guid, source_mat));
+    let mut line = LineRenderer {
+        lighting_mode: ae_plugin_api::LineLightingMode::Lit,
+        material_source: Some(src_guid),
+        ..Default::default()
+    };
+    line.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    world.spawn((owner_mat, line));
+
+    let mut extracted = Vec::new();
+    extract_lines_from_world(&world, &mut extracted);
+    assert_eq!(extracted.len(), 1);
+    assert_eq!(
+        extracted[0].pbr_material.unwrap().base_color,
+        source_mat.base_color
+    );
+
+    // Re-extracting preserves slot capacity and updates scalar GPU fields without stale drift.
+    let mut world2 = ae_ecs::World::new();
+    let mut prof_line = LineRenderer {
+        width_multiplier: 1.0,
+        cross_section: LineCrossSection::CustomProfile(vec![[10.0, 0.0], [0.0, 0.0]]),
+        width_curve: LineWidthCurve {
+            keys: vec![
+                WidthKey {
+                    t: 0.0,
+                    value: 1.0,
+                    in_tangent: 0.0,
+                    out_tangent: 40.0,
+                },
+                WidthKey::new(1.0, 1.0),
+            ],
+        },
+        ..Default::default()
+    };
+    prof_line.set_points(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    world2.spawn((prof_line,));
+    let sphere = super::shadow_prep::line_world_bounding_sphere(
+        &world2
+            .query::<&LineRenderer>()
+            .iter()
+            .next()
+            .unwrap()
+            .clone(),
+        Mat4::IDENTITY,
+    )
+    .expect("bounding sphere");
+    // Profile radius 10.0 * Hermite bound (1.0 + 40*0.25 = 11.0) + half-span 1.0 = 111.0.
+    assert!(
+        sphere.1 > 100.0,
+        "expected expanded sphere radius, got {}",
+        sphere.1
     );
 }

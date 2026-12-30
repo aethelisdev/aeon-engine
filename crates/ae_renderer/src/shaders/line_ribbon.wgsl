@@ -67,8 +67,11 @@ fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
         1.0,
         line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5,
     );
-    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv)
-        * textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
+    let t0 = textureSample(line_texture, line_sampler, scrolled_uv);
+    let t1 = textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
+    // Apply tex_is_premul strictly to line_texture so straight-alpha uv1.texture scales RGB properly.
+    let base_rgb_premul = select(t0.rgb * t1.rgb * t1.a, t0.rgb * t1.rgb, line_u.mode_flags.z <= 0.5);
+    let base_sample = vec4<f32>(base_rgb_premul, t0.a * t1.a);
 
     if line_u.pass_flags.y > 0.5
         && (base_sample.a * in.color.a * sdf_edge_alpha) < max(line_u.mode_flags.x, 0.01)
@@ -231,12 +234,14 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
     );
     let sdf_edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
     let edge_alpha = select(sdf_edge_alpha, 1.0, line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5);
-    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv)
-        * textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
-    let normal_sample = textureSample(t_normal, line_sampler, pbr_uv).xyz * 2.0 - vec3<f32>(1.0);
-    let mr_sample = textureSample(t_metallic_roughness, line_sampler, pbr_uv);
-    let emissive_sample = textureSample(t_emissive, line_sampler, pbr_uv).rgb;
-    let ao_sample = textureSample(t_ao, line_sampler, pbr_uv).r;
+    let t0 = textureSample(line_texture, line_sampler, scrolled_uv);
+    let t1 = textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
+    let base_rgb_premul = select(t0.rgb * t1.rgb * t1.a, t0.rgb * t1.rgb, line_u.mode_flags.z <= 0.5);
+    let base_sample = vec4<f32>(base_rgb_premul, t0.a * t1.a);
+    let normal_sample = textureSample(t_normal, material_sampler, pbr_uv).xyz * 2.0 - vec3<f32>(1.0);
+    let mr_sample = textureSample(t_metallic_roughness, material_sampler, pbr_uv);
+    let emissive_sample = textureSample(t_emissive, material_sampler, pbr_uv).rgb;
+    let ao_sample = textureSample(t_ao, material_sampler, pbr_uv).r;
 
     if line_u.pass_flags.y > 0.5
         && (base_sample.a * in.color.a * sdf_edge_alpha) < max(line_u.mode_flags.x, 0.01)

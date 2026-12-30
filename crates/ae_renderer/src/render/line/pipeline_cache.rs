@@ -312,10 +312,11 @@ impl LinePipelineCache {
         } else {
             &self.prepass_opaque_layout
         };
-        let vs_entry = if is_lit {
-            "vs_line_prepass_lit"
-        } else {
-            "vs_line_prepass_unlit"
+        let vs_entry = match (is_cutout, is_lit) {
+            (false, false) => "vs_line_prepass_unlit",
+            (false, true) => "vs_line_prepass_lit",
+            (true, false) => "vs_line_prepass_cutout_unlit",
+            (true, true) => "vs_line_prepass_cutout_lit",
         };
         let fs_entry = match (is_cutout, is_lit) {
             (false, false) => "fs_line_prepass_opaque_unlit",
@@ -328,8 +329,18 @@ impl LinePipelineCache {
             Some(line_vertex_layout()),
             Some(line_lighting_vertex_layout()),
         ];
-        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] =
-            if is_lit { &lit_buffers } else { &unlit_buffers };
+        let cutout_unlit_buffers = [Some(line_vertex_layout()), Some(line_uv1_vertex_layout())];
+        let cutout_lit_buffers = [
+            Some(line_vertex_layout()),
+            Some(line_lighting_vertex_layout()),
+            Some(line_uv1_vertex_layout()),
+        ];
+        let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = match (is_cutout, is_lit) {
+            (false, false) => &unlit_buffers,
+            (false, true) => &lit_buffers,
+            (true, false) => &cutout_unlit_buffers,
+            (true, true) => &cutout_lit_buffers,
+        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Line Z-Prepass Pipeline"),
             layout: Some(layout),
@@ -559,13 +570,20 @@ impl LinePipelineCache {
             )
         };
 
+        let shadow_opaque_buffers = [Some(line_vertex_layout())];
+        let shadow_cutout_buffers = [Some(line_vertex_layout()), Some(line_uv1_vertex_layout())];
+        let shadow_buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if is_cutout {
+            &shadow_cutout_buffers
+        } else {
+            &shadow_opaque_buffers
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: &self.builtin_shadow_shader,
                 entry_point: Some(vs_entry),
-                buffers: &[Some(line_vertex_layout())],
+                buffers: shadow_buffers,
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment,

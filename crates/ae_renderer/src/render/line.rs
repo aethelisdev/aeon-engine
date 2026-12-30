@@ -21,14 +21,14 @@ mod tests_cache;
 pub mod uniforms;
 
 pub use bindings::{
-    LineBindGroupLayouts, LineDrawBindGroupDesc, LineMaterialTextures, LineSamplers,
-    LineShadowCutoutBindGroupDesc, create_line_draw_bind_group,
+    Group1CutoutBgKey, LineBindGroupLayouts, LineDrawBindGroupDesc, LineMaterialTextures,
+    LineSamplers, LineShadowCutoutBindGroupDesc, create_line_draw_bind_group,
     create_line_shadow_cutout_bind_group, create_line_shadow_uniform_bind_group,
     resolve_line_pbr_material_uniform,
 };
 pub use color_prep::{
     LineColorDraw, LineColorPrepContext, LineColorPrepScratch, LineDepthTargetKey,
-    LineDrawBindGroupKey, LinePrepassBgKey, line_view_params_from_camera, prepare_line_color_draws,
+    LineDrawBindGroupKey, line_view_params_from_camera, prepare_line_color_draws,
     record_opaque_cutout_line_prepass, record_single_line_color_draw, resolve_line_draw_sort_key,
 };
 pub use mesh_cache::{

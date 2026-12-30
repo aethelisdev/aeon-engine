@@ -409,7 +409,6 @@ impl Render3DState {
                     cascade_pass,
                     &self.line_cache,
                     &self.line_pipelines,
-                    &asset_manager.textures,
                     &self.line_shadow_scratch,
                 );
             },

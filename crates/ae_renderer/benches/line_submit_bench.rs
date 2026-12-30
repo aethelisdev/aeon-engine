@@ -76,7 +76,6 @@ fn main() {
 
     let _ = black_box((Vec3::ZERO, Mat4::IDENTITY));
     for _ in 0..WARMUP_ITERS {
-        extracted.clear();
         extract_lines_from_world_culled(&world, Some(&frustum), &mut extracted);
         let mut hits = 0_usize;
         for item in &extracted {
@@ -92,7 +91,6 @@ fn main() {
     let mut last_hits = 0_usize;
     for _ in 0..MEASURE_ITERS {
         let start = Instant::now();
-        extracted.clear();
         extract_lines_from_world_culled(&world, Some(&frustum), &mut extracted);
         let mut hits = 0_usize;
         for item in &extracted {

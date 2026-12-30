@@ -12,7 +12,7 @@
 //! CSM shadow cascade never clobber one another.
 
 use ae_line::{
-    LineAabb, LineScratchBuffer, LineViewParams, can_use_gpu_local_transform,
+    LineAabb, LineScratchBuffer, LineViewParams, can_use_gpu_local_transform_aligned,
     ribbon_input_from_component, tessellate_ribbon,
 };
 use ae_plugin_api::{LineLightingMode, LineRenderer, LineSpace};
@@ -57,8 +57,9 @@ impl LineStaticCacheKey {
     #[must_use]
     pub fn from_line(entity_id: u64, line: &LineRenderer, world_matrix: Mat4) -> Self {
         let world_matrix_bits = if line.space == LineSpace::World
-            || can_use_gpu_local_transform(
+            || can_use_gpu_local_transform_aligned(
                 line.space,
+                line.alignment,
                 world_matrix,
                 line.scale_width_with_transform,
             ) {
@@ -457,8 +458,9 @@ impl LineMeshCache {
                 }
             }
 
-            let use_gpu_local = can_use_gpu_local_transform(
+            let use_gpu_local = can_use_gpu_local_transform_aligned(
                 desc.line.space,
+                desc.line.alignment,
                 desc.world_matrix,
                 desc.line.scale_width_with_transform,
             );

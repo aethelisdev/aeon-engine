@@ -12,7 +12,7 @@
 //! zero `COPY_SRC` depth copies.
 
 use super::bindings::{
-    LineDrawBindGroupDesc, LineMaterialTextures, LineShadowCutoutBindGroupDesc,
+    Group1CutoutBgKey, LineDrawBindGroupDesc, LineMaterialTextures, LineShadowCutoutBindGroupDesc,
     create_line_draw_bind_group, resolve_line_albedo_handle, resolve_line_pbr_material_uniform,
     texture_revision, upsert_cached_uniform, upsert_group1_cutout_bg, upsert_group1_uniform_bg,
 };
@@ -66,9 +66,6 @@ pub struct LineDrawBindGroupKey {
     pub texture_revs: [(Option<AssetHandle>, u64); 6],
 }
 
-/// Lookup key for the `@group(1)` bind group used by `Opaque`/`Cutout` Z-Prepass ribbon draws.
-pub type LinePrepassBgKey = (u64, Option<AssetHandle>, u64, LineSamplerMode);
-
 /// Prepared draw record for one ribbon rendered inside either the opaque/cutout forward pass
 /// or the unified read-only-depth transparent pass.
 #[derive(Debug, Clone, Copy)]
@@ -92,7 +89,7 @@ pub struct LineColorDraw {
     /// Lookup key for the pre-built `@group(3)` bind group inside [`LineColorPrepScratch`].
     pub bg_key: LineDrawBindGroupKey,
     /// Lookup key for the pre-built `@group(1)` Z-prepass bind group (`Some` for opaque/cutout).
-    pub prepass_bg_key: Option<LinePrepassBgKey>,
+    pub prepass_bg_key: Option<Group1CutoutBgKey>,
 }
 
 /// Converts an engine [`Camera`] and viewport pixel height into [`LineViewParams`].
@@ -166,7 +163,7 @@ pub struct LineColorPrepScratch {
     opaque_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
     transparent_bind_groups: HashMap<LineDrawBindGroupKey, (wgpu::BindGroup, u64)>,
     prepass_uniform_bgs: HashMap<u64, (wgpu::BindGroup, u64)>,
-    prepass_cutout_bgs: HashMap<LinePrepassBgKey, (wgpu::BindGroup, u64)>,
+    prepass_cutout_bgs: HashMap<Group1CutoutBgKey, (wgpu::BindGroup, u64)>,
     last_depth_key: Option<LineDepthTargetKey>,
     frame_index: u64,
 }
@@ -430,6 +427,7 @@ pub fn prepare_line_color_draws(
                         textures: resolved_textures,
                         sampler: ctx.pipelines.samplers.get(sampler_mode),
                         uv1_sampler: ctx.pipelines.samplers.get(uv1_sampler_mode),
+                        material_sampler: &ctx.pipelines.samplers.repeat_uv,
                         scene_depth_view: depth_opt,
                         material_uniform_buffer: mat_u_buf,
                     },
@@ -445,9 +443,24 @@ pub fn prepare_line_color_draws(
                 is_lit,
                 pipeline_key.depth_test,
             );
-            let p_key = (item.entity_id, albedo_handle, albedo_rev.1, sampler_mode);
+            let uv1_rev = texture_revision(ctx.textures, item.line.uv1.texture);
+            let p_key = Group1CutoutBgKey {
+                entity_id: item.entity_id,
+                texture: albedo_handle,
+                texture_rev: albedo_rev.1,
+                sampler_mode,
+                uv1_texture: item.line.uv1.texture,
+                uv1_texture_rev: uv1_rev.1,
+                uv1_sampler_mode,
+            };
             if is_cutout {
                 let albedo_view = albedo_handle
+                    .and_then(|h| ctx.textures.get(h))
+                    .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
+                let uv1_view = item
+                    .line
+                    .uv1
+                    .texture
                     .and_then(|h| ctx.textures.get(h))
                     .map_or(&ctx.fallbacks.white_albedo, |t| &t.view);
                 upsert_group1_cutout_bg(
@@ -458,6 +471,8 @@ pub fn prepare_line_color_draws(
                         line_uniform_buffer: line_u_buf,
                         albedo_view,
                         sampler: ctx.pipelines.samplers.get(sampler_mode),
+                        uv1_view,
+                        uv1_sampler: ctx.pipelines.samplers.get(uv1_sampler_mode),
                     },
                     p_key,
                     now,
@@ -542,6 +557,11 @@ pub fn record_opaque_cutout_line_prepass<'a>(
             && let Some(ref l_buf) = entry.lighting_buffer
         {
             pass.set_vertex_buffer(1, l_buf.slice(..));
+            if draw.is_cutout {
+                pass.set_vertex_buffer(2, entry.uv1_buffer.slice(..));
+            }
+        } else if draw.is_cutout {
+            pass.set_vertex_buffer(1, entry.uv1_buffer.slice(..));
         }
         pass.set_index_buffer(entry.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..entry.index_count, 0, 0..1);

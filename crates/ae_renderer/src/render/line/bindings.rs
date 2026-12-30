@@ -48,8 +48,27 @@ pub(crate) fn upsert_group1_uniform_bg(
     }
 }
 
-/// Cache key identifying a `@group(1)` cutout bind group (`entity_id`, albedo, revision, sampler).
-pub(crate) type Group1CutoutBgKey = (u64, Option<AssetHandle>, u64, LineSamplerMode);
+/// Cache key identifying a `@group(1)` cutout bind group across `ShadowDepth` and Z-Prepass.
+///
+/// Tracks revisions and sampler modes for both `uv0` (`line.texture`) and `uv1` (`line.uv1.texture`)
+/// so hot-reloading or replacing either mask texture refreshes cutout silhouettes immediately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Group1CutoutBgKey {
+    /// Owning ECS entity identifier bits.
+    pub entity_id: u64,
+    /// Primary albedo/mask texture handle (`line.texture` falling back to `PbrMaterial`).
+    pub texture: Option<AssetHandle>,
+    /// Asset revision for `texture` (`0` when unset or missing).
+    pub texture_rev: u64,
+    /// Sampler wrap mode for `uv0`.
+    pub sampler_mode: LineSamplerMode,
+    /// Secondary UV1 mask texture handle (`line.uv1.texture`).
+    pub uv1_texture: Option<AssetHandle>,
+    /// Asset revision for `uv1_texture` (`0` when unset or missing).
+    pub uv1_texture_rev: u64,
+    /// Sampler wrap mode for `uv1`.
+    pub uv1_sampler_mode: LineSamplerMode,
+}
 
 /// Inserts or refreshes a cached `@group(1)` cutout bind group (`uniform + albedo + sampler`).
 pub(crate) fn upsert_group1_cutout_bg(
@@ -189,7 +208,7 @@ fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::Bi
         LineDepthMode::SingleSample => "line_draw_bind_group_layout_single",
         LineDepthMode::Multisampled => "line_draw_bind_group_layout_msaa",
     };
-    let mut entries = Vec::with_capacity(11);
+    let mut entries = Vec::with_capacity(12);
     entries.push(uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)); // LineDrawUniform
     entries.push(texture_2d_entry(1)); // line_texture
     entries.push(wgpu::BindGroupLayoutEntry {
@@ -222,6 +241,12 @@ fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::Bi
         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     });
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 11,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    });
 
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
@@ -248,38 +273,61 @@ fn create_shadow_cutout_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
             },
+            texture_2d_entry(3), // line_uv1_texture
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
         ],
     })
 }
 
-/// Dual line samplers guaranteeing `ClampToEdge` on V while toggling `Repeat`/`ClampToEdge` on U.
+/// Ribbon samplers covering `uv0`/`uv1` wrap rules and tiling `PbrMaterial` channel maps.
 pub struct LineSamplers {
     /// `ClampToEdge` on both U and V (`Stretch` without U scroll).
     pub clamp_uv: wgpu::Sampler,
     /// `Repeat` on U, `ClampToEdge` on V (`Tile`, `DistributePerSegment`, or U scroll).
     pub repeat_u_clamp_v: wgpu::Sampler,
+    /// `Repeat` on both U and V for tiling lit PBR normal/MR/emissive/AO maps.
+    pub repeat_uv: wgpu::Sampler,
 }
 
 impl LineSamplers {
-    /// Creates both filtering samplers with linear mip filtering on `device`.
+    /// Creates filtering samplers with linear mip filtering on `device`.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
-        let make = |label: &str, address_mode_u: wgpu::AddressMode| {
-            device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some(label),
-                address_mode_u,
-                address_mode_v: wgpu::AddressMode::ClampToEdge,
-                address_mode_w: wgpu::AddressMode::ClampToEdge,
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                anisotropy_clamp: 4,
-                ..Default::default()
-            })
-        };
+        let make =
+            |label: &str, address_mode_u: wgpu::AddressMode, address_mode_v: wgpu::AddressMode| {
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some(label),
+                    address_mode_u,
+                    address_mode_v,
+                    address_mode_w: wgpu::AddressMode::ClampToEdge,
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                    anisotropy_clamp: 4,
+                    ..Default::default()
+                })
+            };
         Self {
-            clamp_uv: make("Line Sampler ClampUV", wgpu::AddressMode::ClampToEdge),
-            repeat_u_clamp_v: make("Line Sampler RepeatU ClampV", wgpu::AddressMode::Repeat),
+            clamp_uv: make(
+                "Line Sampler ClampUV",
+                wgpu::AddressMode::ClampToEdge,
+                wgpu::AddressMode::ClampToEdge,
+            ),
+            repeat_u_clamp_v: make(
+                "Line Sampler RepeatU ClampV",
+                wgpu::AddressMode::Repeat,
+                wgpu::AddressMode::ClampToEdge,
+            ),
+            repeat_uv: make(
+                "Line Sampler RepeatUV",
+                wgpu::AddressMode::Repeat,
+                wgpu::AddressMode::Repeat,
+            ),
         }
     }
 
@@ -392,6 +440,8 @@ pub struct LineDrawBindGroupDesc<'a> {
     pub sampler: &'a wgpu::Sampler,
     /// Secondary UV1 sampler bound to `@binding(10)`.
     pub uv1_sampler: &'a wgpu::Sampler,
+    /// Repeating PBR channel sampler bound to `@binding(11)`.
+    pub material_sampler: &'a wgpu::Sampler,
     /// Read-only scene depth view (`None` for [`LineDepthMode::Disabled`] `Opaque`/`Cutout`).
     pub scene_depth_view: Option<&'a wgpu::TextureView>,
     /// `PbrMaterialUniform` GPU buffer bound to `@binding(4)`.
@@ -404,7 +454,7 @@ pub fn create_line_draw_bind_group(
     device: &wgpu::Device,
     desc: LineDrawBindGroupDesc<'_>,
 ) -> wgpu::BindGroup {
-    let mut entries = Vec::with_capacity(11);
+    let mut entries = Vec::with_capacity(12);
     entries.push(wgpu::BindGroupEntry {
         binding: 0,
         resource: desc.line_uniform_buffer.as_entire_binding(),
@@ -451,6 +501,10 @@ pub fn create_line_draw_bind_group(
         binding: 10,
         resource: wgpu::BindingResource::Sampler(desc.uv1_sampler),
     });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 11,
+        resource: wgpu::BindingResource::Sampler(desc.material_sampler),
+    });
 
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("line_draw_bind_group"),
@@ -459,7 +513,7 @@ pub fn create_line_draw_bind_group(
     })
 }
 
-/// Input bundle for creating a `@group(1)` bind group used by cutout `ShadowDepth` draws.
+/// Input bundle for creating a `@group(1)` bind group used by cutout `ShadowDepth` and Z-Prepass draws.
 pub struct LineShadowCutoutBindGroupDesc<'a> {
     /// Cutout shadow layout (`LineBindGroupLayouts::shadow_cutout_bgl`).
     pub layout: &'a wgpu::BindGroupLayout,
@@ -469,6 +523,10 @@ pub struct LineShadowCutoutBindGroupDesc<'a> {
     pub albedo_view: &'a wgpu::TextureView,
     /// Filtering sampler matching `LineSamplerMode`.
     pub sampler: &'a wgpu::Sampler,
+    /// Secondary UV1 mask texture view bound to `@binding(3)`.
+    pub uv1_view: &'a wgpu::TextureView,
+    /// Filtering sampler matching `uv1_sampler_mode` bound to `@binding(4)`.
+    pub uv1_sampler: &'a wgpu::Sampler,
 }
 
 /// Creates a `@group(1)` uniform-only bind group for opaque `ShadowDepth` ribbon passes.
@@ -488,7 +546,7 @@ pub fn create_line_shadow_uniform_bind_group(
     })
 }
 
-/// Creates a `@group(1)` bind group for alpha-tested `ShadowDepth` ribbon passes.
+/// Creates a `@group(1)` bind group for alpha-tested `ShadowDepth` and Z-Prepass ribbon passes.
 #[must_use]
 pub fn create_line_shadow_cutout_bind_group(
     device: &wgpu::Device,
@@ -509,6 +567,14 @@ pub fn create_line_shadow_cutout_bind_group(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::Sampler(desc.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(desc.uv1_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(desc.uv1_sampler),
             },
         ],
     })

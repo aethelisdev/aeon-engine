@@ -142,10 +142,13 @@ impl<'a, 'enc> ShadowCascadePass<'a, 'enc> {
     /// Note: This replaces the active render pipeline (and `@group(1)` when `cutout_bind_group`
     /// is `Some`). Invoke it after standard primitive/model draws, or explicitly restore
     /// [`Self::begin_direct_opaque_stage`] / [`Self::begin_cutout_stage`] afterward.
+    /// Records an indexed draw using a caller-supplied pipeline, optional `@group(1)` cutout
+    /// bind group, and optional auxiliary vertex stream bound at slot `1` (e.g. `uv1` mask UVs).
     pub fn draw_indexed_with_pipeline(
         &mut self,
         pipeline: &'a wgpu::RenderPipeline,
         vertex_buffer: wgpu::BufferSlice<'a>,
+        aux_vertex_buffer: Option<wgpu::BufferSlice<'a>>,
         index_buffer: wgpu::BufferSlice<'a>,
         cutout_bind_group: Option<&'a wgpu::BindGroup>,
         index_count: u32,
@@ -158,6 +161,9 @@ impl<'a, 'enc> ShadowCascadePass<'a, 'enc> {
             self.pass.set_bind_group(1, bg, &[]);
         }
         self.pass.set_vertex_buffer(0, vertex_buffer);
+        if let Some(aux) = aux_vertex_buffer {
+            self.pass.set_vertex_buffer(1, aux);
+        }
         self.pass
             .set_index_buffer(index_buffer, wgpu::IndexFormat::Uint32);
         self.pass.draw_indexed(0..index_count, 0, 0..1);

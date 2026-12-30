@@ -224,6 +224,7 @@ fn render_single_quad_and_read_pixel(
             },
             sampler: ctx.cache.samplers.get(LineSamplerMode::ClampUV),
             uv1_sampler: ctx.cache.samplers.get(LineSamplerMode::ClampUV),
+            material_sampler: &ctx.cache.samplers.repeat_uv,
             scene_depth_view: if matches!(key.depth_mode, LineDepthMode::Disabled) {
                 None
             } else {

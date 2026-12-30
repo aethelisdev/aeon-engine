@@ -27,6 +27,8 @@ struct LinePrepassUniform {
 @group(1) @binding(0) var<uniform> line_u: LinePrepassUniform;
 @group(1) @binding(1) var line_texture: texture_2d<f32>;
 @group(1) @binding(2) var line_sampler: sampler;
+@group(1) @binding(3) var line_uv1_texture: texture_2d<f32>;
+@group(1) @binding(4) var line_uv1_sampler: sampler;
 
 struct PrepassVertexInput {
     @location(0) position: vec3<f32>,
@@ -40,12 +42,17 @@ struct PrepassLightingInput {
     @location(5) tangent: vec4<f32>,
 }
 
+struct PrepassUv1Input {
+    @location(6) uv1: vec2<f32>,
+}
+
 struct PrepassUnlitOut {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) sdf_edge: vec2<f32>,
     @location(3) vertex_alpha: f32,
+    @location(4) uv1: vec2<f32>,
 }
 
 struct PrepassLitOut {
@@ -54,6 +61,7 @@ struct PrepassLitOut {
     @location(1) uv: vec2<f32>,
     @location(2) sdf_edge: vec2<f32>,
     @location(3) vertex_alpha: f32,
+    @location(4) uv1: vec2<f32>,
 }
 
 fn prepass_safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
@@ -77,29 +85,57 @@ fn prepass_oct_encode(n: vec3<f32>) -> vec2<f32> {
     return p;
 }
 
-@vertex
-fn vs_line_prepass_unlit(v: PrepassVertexInput) -> PrepassUnlitOut {
+fn build_prepass_unlit_out(v: PrepassVertexInput, uv1: vec2<f32>) -> PrepassUnlitOut {
     var out: PrepassUnlitOut;
     let world_pos = (line_u.model_matrix * vec4<f32>(v.position, 1.0)).xyz;
     out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.world_pos = world_pos;
     out.uv = v.uv;
+    out.uv1 = uv1;
     out.sdf_edge = v.sdf_edge;
     out.vertex_alpha = v.color.a;
     return out;
 }
 
-@vertex
-fn vs_line_prepass_lit(v: PrepassVertexInput, l: PrepassLightingInput) -> PrepassLitOut {
+fn build_prepass_lit_out(
+    v: PrepassVertexInput,
+    l: PrepassLightingInput,
+    uv1: vec2<f32>,
+) -> PrepassLitOut {
     var out: PrepassLitOut;
     let world_pos = (line_u.model_matrix * vec4<f32>(v.position, 1.0)).xyz;
     out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     let n_ws = (line_u.normal_matrix * vec4<f32>(l.normal.xyz, 0.0)).xyz;
     out.world_normal = prepass_safe_normalize(n_ws, vec3<f32>(0.0, 0.0, 1.0));
     out.uv = v.uv;
+    out.uv1 = uv1;
     out.sdf_edge = v.sdf_edge;
     out.vertex_alpha = v.color.a;
     return out;
+}
+
+@vertex
+fn vs_line_prepass_unlit(v: PrepassVertexInput) -> PrepassUnlitOut {
+    return build_prepass_unlit_out(v, vec2<f32>(0.0, 0.0));
+}
+
+@vertex
+fn vs_line_prepass_cutout_unlit(v: PrepassVertexInput, u1: PrepassUv1Input) -> PrepassUnlitOut {
+    return build_prepass_unlit_out(v, u1.uv1);
+}
+
+@vertex
+fn vs_line_prepass_lit(v: PrepassVertexInput, l: PrepassLightingInput) -> PrepassLitOut {
+    return build_prepass_lit_out(v, l, vec2<f32>(0.0, 0.0));
+}
+
+@vertex
+fn vs_line_prepass_cutout_lit(
+    v: PrepassVertexInput,
+    l: PrepassLightingInput,
+    u1: PrepassUv1Input,
+) -> PrepassLitOut {
+    return build_prepass_lit_out(v, l, u1.uv1);
 }
 
 fn prepass_sdf_edge_alpha(sdf_edge: vec2<f32>) -> f32 {
@@ -108,6 +144,17 @@ fn prepass_sdf_edge_alpha(sdf_edge: vec2<f32>) -> f32 {
     let softness = max(line_u.render_params.y, 0.0);
     let aa = max(length(fw) * 0.70710678 * softness, 1e-4);
     return 1.0 - smoothstep(max(1.0 - 2.0 * aa, 0.0), 1.0, dist);
+}
+
+fn prepass_cutout_alpha(uv: vec2<f32>, uv1: vec2<f32>, vertex_alpha: f32, sdf_edge: vec2<f32>) -> f32 {
+    let scrolled_uv =
+        uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
+    let scrolled_uv1 =
+        uv1 * line_u.uv1_transform.xy + line_u.uv1_transform.zw * line_u.render_params.x;
+    let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
+    let uv1_alpha = textureSample(line_uv1_texture, line_uv1_sampler, scrolled_uv1).a;
+    let edge_alpha = prepass_sdf_edge_alpha(sdf_edge);
+    return tex_alpha * uv1_alpha * vertex_alpha * edge_alpha;
 }
 
 @fragment
@@ -132,12 +179,8 @@ fn fs_line_prepass_opaque_lit(
 
 @fragment
 fn fs_line_prepass_cutout_unlit(in: PrepassUnlitOut) -> @location(0) vec4<f32> {
-    let scrolled_uv =
-        in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
-    let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
-    let edge_alpha = prepass_sdf_edge_alpha(in.sdf_edge);
     let cutoff = max(line_u.mode_flags.x, 0.01);
-    if (tex_alpha * in.vertex_alpha * edge_alpha) < cutoff {
+    if prepass_cutout_alpha(in.uv, in.uv1, in.vertex_alpha, in.sdf_edge) < cutoff {
         discard;
     }
     let n = prepass_safe_normalize(
@@ -152,12 +195,8 @@ fn fs_line_prepass_cutout_lit(
     in: PrepassLitOut,
     @builtin(front_facing) is_front: bool,
 ) -> @location(0) vec4<f32> {
-    let scrolled_uv =
-        in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
-    let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
-    let edge_alpha = prepass_sdf_edge_alpha(in.sdf_edge);
     let cutoff = max(line_u.mode_flags.x, 0.01);
-    if (tex_alpha * in.vertex_alpha * edge_alpha) < cutoff {
+    if prepass_cutout_alpha(in.uv, in.uv1, in.vertex_alpha, in.sdf_edge) < cutoff {
         discard;
     }
     let flip = select(-1.0, 1.0, is_front);

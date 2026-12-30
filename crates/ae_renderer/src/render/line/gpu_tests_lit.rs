@@ -109,6 +109,7 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
             },
             sampler: cache.samplers.get(LineSamplerMode::ClampUV),
             uv1_sampler: cache.samplers.get(LineSamplerMode::ClampUV),
+            material_sampler: &cache.samplers.repeat_uv,
             scene_depth_view: None,
             material_uniform_buffer: &mat_u_buf,
         },
@@ -197,6 +198,7 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
             },
             sampler: cache.samplers.get(LineSamplerMode::ClampUV),
             uv1_sampler: cache.samplers.get(LineSamplerMode::ClampUV),
+            material_sampler: &cache.samplers.repeat_uv,
             scene_depth_view: Some(&msaa_depth_view),
             material_uniform_buffer: &mat_u_buf,
         },
@@ -213,6 +215,8 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
             line_uniform_buffer: &line_u_buf,
             albedo_view: &mat_cache.fallbacks().white_albedo,
             sampler: cache.samplers.get(LineSamplerMode::ClampUV),
+            uv1_view: &mat_cache.fallbacks().white_albedo,
+            uv1_sampler: cache.samplers.get(LineSamplerMode::ClampUV),
         },
     );
 
@@ -265,12 +269,18 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
         pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);
 
+        let uv1_shadow_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Line Test Shadow UV1"),
+            contents: bytemuck::cast_slice(&[[0.0_f32, 0.0_f32]; 4]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         pass.set_pipeline(
             cache
                 .get_builtin(lit_cutout_shadow_key)
                 .expect("cutout shadow cached"),
         );
         pass.set_bind_group(1, &cutout_shadow_bg, &[]);
+        pass.set_vertex_buffer(1, uv1_shadow_buf.slice(..));
         pass.draw_indexed(0..6, 0, 0..1);
     }
     begin_test_pass(
