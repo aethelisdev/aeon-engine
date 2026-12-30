@@ -1,14 +1,40 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Ray-segment distance picking, `LineRenderer` entity selection, control-point picking, and
-//! screen-space marquee box selection.
+//! Ray-segment distance picking, `LineRenderer` entity selection, control-point picking,
+//! screen-space unprojection, and marquee box selection.
 
 use ae_ecs::{Entity, World};
-use ae_plugin_api::{GlobalTransform, Hidden, LineRenderer, LineSpace, Position, Rotation, Scale};
-use cgmath::{Matrix4, Point3, Vector3, Vector4};
+use ae_line::spline::catmull_rom_subdivide;
+use ae_plugin_api::{
+    GlobalTransform, Hidden, LineRenderer, LineSpace, LineSubdivision, Position, Rotation, Scale,
+    TransformDirty,
+};
+use ae_transform::glam::Vec3 as GlamVec3;
+use cgmath::{Matrix4, Point3, SquareMatrix, Vector3, Vector4};
 
 use crate::picking::Ray;
+
+#[inline]
+fn vec3_finite(v: [f32; 3]) -> bool {
+    v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
+}
+
+/// Resolves an entity's world matrix while ignoring stale `GlobalTransform` when `TransformDirty`
+/// is present.
+#[inline]
+pub(crate) fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32> {
+    let dirty = world.has::<TransformDirty>(entity);
+    let gt = (!dirty)
+        .then(|| world.get_copied::<GlobalTransform>(entity).ok())
+        .flatten();
+    ae_transform::resolve_world_matrix(
+        gt.as_ref(),
+        world.get_copied::<Position>(entity).ok().as_ref(),
+        world.get_copied::<Rotation>(entity).ok().as_ref(),
+        world.get_copied::<Scale>(entity).ok().as_ref(),
+    )
+}
 
 /// Transforms a point by a `cgmath::Matrix4<f32>`.
 #[inline]
@@ -17,28 +43,35 @@ pub(crate) fn transform_point(m: &Matrix4<f32>, p: [f32; 3]) -> [f32; 3] {
     [v.x, v.y, v.z]
 }
 
+/// Writes world-space coordinates for all control points of `line` into `out` without allocating
+/// once `out` has capacity. Ignores stale `GlobalTransform` when `TransformDirty` is set.
+pub fn world_points_into(
+    world: &World,
+    entity: Entity,
+    line: &LineRenderer,
+    out: &mut Vec<[f32; 3]>,
+) {
+    out.clear();
+    if line.space == LineSpace::World {
+        out.extend_from_slice(&line.points);
+        return;
+    }
+    let m = resolve_fresh_world_matrix(world, entity);
+    out.extend(line.points.iter().map(|&p| transform_point(&m, p)));
+}
+
 /// Computes world-space coordinates for all control points of `line` on `entity`.
 #[must_use]
 pub fn world_points_for_line(world: &World, entity: Entity, line: &LineRenderer) -> Vec<[f32; 3]> {
-    if line.space == LineSpace::World {
-        return line.points.clone();
-    }
-    let m = ae_transform::resolve_world_matrix(
-        world.get_copied::<GlobalTransform>(entity).ok().as_ref(),
-        world.get_copied::<Position>(entity).ok().as_ref(),
-        world.get_copied::<Rotation>(entity).ok().as_ref(),
-        world.get_copied::<Scale>(entity).ok().as_ref(),
-    );
-    line.points
-        .iter()
-        .map(|&p| transform_point(&m, p))
-        .collect()
+    let mut out = Vec::with_capacity(line.points.len());
+    world_points_into(world, entity, line, &mut out);
+    out
 }
 
 /// Computes the closest approach between `ray` (`t ∈ [0, max_dist]`) and segment `[a, b]`.
 ///
-/// Returns `Some((ray_t, distance))`, handling parallel rays and degenerate zero-length segments
-/// safely without `NaN` or division by zero.
+/// Returns `Some((ray_t, distance))`, handling parallel rays, degenerate zero-length segments,
+/// and non-finite inputs safely across all three axes.
 #[must_use]
 pub fn ray_segment_distance(ray: &Ray, a: [f32; 3], b: [f32; 3]) -> Option<(f32, f32)> {
     let ro = Vector3::new(ray.origin.x, ray.origin.y, ray.origin.z);
@@ -46,11 +79,12 @@ pub fn ray_segment_distance(ray: &Ray, a: [f32; 3], b: [f32; 3]) -> Option<(f32,
     let va = Vector3::new(a[0], a[1], a[2]);
     let vb = Vector3::new(b[0], b[1], b[2]);
     let ab = vb - va;
-    if !ro.x.is_finite()
-        || !rd.x.is_finite()
-        || !va.x.is_finite()
-        || !vb.x.is_finite()
+    if !vec3_finite([ro.x, ro.y, ro.z])
+        || !vec3_finite([rd.x, rd.y, rd.z])
+        || !vec3_finite(a)
+        || !vec3_finite(b)
         || !ray.max_dist.is_finite()
+        || ray.max_dist < 0.0
     {
         return None;
     }
@@ -58,7 +92,7 @@ pub fn ray_segment_distance(ray: &Ray, a: [f32; 3], b: [f32; 3]) -> Option<(f32,
     let r = ro - va;
     let seg_len_sq = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
     let rd_len_sq = rd.x * rd.x + rd.y * rd.y + rd.z * rd.z;
-    if rd_len_sq <= 1e-12 {
+    if !seg_len_sq.is_finite() || !rd_len_sq.is_finite() || rd_len_sq <= 1e-12 {
         return None;
     }
     let f = ab.x * r.x + ab.y * r.y + ab.z * r.z;
@@ -84,17 +118,70 @@ pub fn ray_segment_distance(ray: &Ray, a: [f32; 3], b: [f32; 3]) -> Option<(f32,
     let p_seg = va + ab * seg_s;
     let d = p_ray - p_seg;
     let dist = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
-    if dist.is_finite() {
-        Some((ray_t, dist))
+    dist.is_finite().then_some((ray_t, dist))
+}
+
+pub(crate) fn line_effective_pick_radius(
+    world: &World,
+    entity: Entity,
+    line: &LineRenderer,
+    base_radius: f32,
+) -> f32 {
+    let scale_factor = if line.space == LineSpace::Local && line.scale_width_with_transform {
+        world
+            .get_copied::<Scale>(entity)
+            .ok()
+            .map_or(1.0, |s| s.x.abs().max(s.y.abs()).max(s.z.abs()))
     } else {
-        None
+        1.0
+    };
+    let width_half = line.width_multiplier.max(0.0) * 0.5 * scale_factor;
+    if width_half.is_finite() {
+        base_radius.max(width_half)
+    } else {
+        base_radius
+    }
+}
+
+/// Evaluates picking polyline vertices (subdividing `CatmullRom` splines when active) into `out`.
+/// Returns `true` when the caller must wrap the final vertex back to index `0`.
+pub(crate) fn line_pick_polyline_into(
+    world_pts: &[[f32; 3]],
+    line: &LineRenderer,
+    raw_scratch: &mut Vec<GlamVec3>,
+    spine_scratch: &mut Vec<GlamVec3>,
+    out: &mut Vec<[f32; 3]>,
+) -> bool {
+    out.clear();
+    match line.subdivision {
+        LineSubdivision::CatmullRom {
+            subdivisions_per_segment,
+            alpha,
+        } if world_pts.len() >= 2 => {
+            raw_scratch.clear();
+            raw_scratch.extend(world_pts.iter().copied().map(GlamVec3::from_array));
+            catmull_rom_subdivide(
+                raw_scratch,
+                subdivisions_per_segment,
+                alpha,
+                line.closed_loop,
+                spine_scratch,
+            );
+            out.extend(spine_scratch.iter().map(|v| v.to_array()));
+            // `catmull_rom_subdivide` already appends the closing duplicate vertex.
+            false
+        }
+        _ => {
+            out.extend_from_slice(world_pts);
+            line.closed_loop && world_pts.len() >= 3
+        }
     }
 }
 
 /// Picks the closest visible, enabled `LineRenderer` entity intersected by `ray`.
 ///
-/// Considers both `world_pick_radius` and the line's `width_multiplier * 0.5`, and checks the
-/// closing segment when `closed_loop` is enabled.
+/// Considers `CatmullRom` subdivision, `scale_width_with_transform`, `width_multiplier * 0.5`,
+/// and the closing segment when `closed_loop` is enabled.
 #[must_use]
 pub fn pick_line_entity(world: &World, ray: &Ray, world_pick_radius: f32) -> Option<(Entity, f32)> {
     let base_radius = if world_pick_radius.is_finite() {
@@ -103,20 +190,35 @@ pub fn pick_line_entity(world: &World, ray: &Ray, world_pick_radius: f32) -> Opt
         0.15
     };
     let mut best: Option<(Entity, f32)> = None;
+    let mut world_pts = Vec::new();
+    let mut raw_scratch = Vec::new();
+    let mut spine_scratch = Vec::new();
+    let mut pick_pts = Vec::new();
+
     for (ent, line) in world.query::<(Entity, &LineRenderer)>().iter() {
         if !line.enabled || world.has::<Hidden>(ent) || line.points.len() < 2 {
             continue;
         }
-        let radius = base_radius.max(line.width_multiplier.max(0.0) * 0.5);
-        let pts = world_points_for_line(world, ent, line);
-        let seg_count = if line.closed_loop && pts.len() >= 3 {
-            pts.len()
+        let radius = line_effective_pick_radius(world, ent, line, base_radius);
+        world_points_into(world, ent, line, &mut world_pts);
+        let needs_close_wrap = line_pick_polyline_into(
+            &world_pts,
+            line,
+            &mut raw_scratch,
+            &mut spine_scratch,
+            &mut pick_pts,
+        );
+        if pick_pts.len() < 2 {
+            continue;
+        }
+        let seg_count = if needs_close_wrap {
+            pick_pts.len()
         } else {
-            pts.len() - 1
+            pick_pts.len() - 1
         };
         for i in 0..seg_count {
-            let a = pts[i];
-            let b = pts[(i + 1) % pts.len()];
+            let a = pick_pts[i];
+            let b = pick_pts[(i + 1) % pick_pts.len()];
             if let Some((t, dist)) = ray_segment_distance(ray, a, b)
                 && dist <= radius
                 && best.is_none_or(|(_, best_t)| t < best_t)
@@ -129,26 +231,43 @@ pub fn pick_line_entity(world: &World, ray: &Ray, world_pick_radius: f32) -> Opt
 }
 
 /// Picks the nearest control-point index in `world_points` within `pick_radius` of `ray`.
+///
+/// Normalizes projection by `|ray.direction|^2` and rejects non-finite ray inputs cleanly.
 #[must_use]
 pub fn pick_line_point(world_points: &[[f32; 3]], ray: &Ray, pick_radius: f32) -> Option<usize> {
-    if !pick_radius.is_finite() || pick_radius <= 0.0 {
+    if !pick_radius.is_finite()
+        || pick_radius <= 0.0
+        || !ray.max_dist.is_finite()
+        || ray.max_dist < 0.0
+        || !vec3_finite([ray.origin.x, ray.origin.y, ray.origin.z])
+        || !vec3_finite([ray.direction.x, ray.direction.y, ray.direction.z])
+    {
         return None;
     }
+    let rd_len_sq = ray.direction.x * ray.direction.x
+        + ray.direction.y * ray.direction.y
+        + ray.direction.z * ray.direction.z;
+    if !rd_len_sq.is_finite() || rd_len_sq <= 1e-12 {
+        return None;
+    }
+
     let mut best: Option<(usize, f32, f32)> = None;
     for (idx, &p) in world_points.iter().enumerate() {
-        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+        if !vec3_finite(p) {
             continue;
         }
         let center = Point3::new(p[0], p[1], p[2]);
         let oc = center - ray.origin;
-        let t = (oc.x * ray.direction.x + oc.y * ray.direction.y + oc.z * ray.direction.z)
+        let t = ((oc.x * ray.direction.x + oc.y * ray.direction.y + oc.z * ray.direction.z)
+            / rd_len_sq)
             .clamp(0.0, ray.max_dist);
         let closest = ray.origin + ray.direction * t;
         let dx = closest.x - p[0];
         let dy = closest.y - p[1];
         let dz = closest.z - p[2];
         let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-        if dist <= pick_radius
+        if dist.is_finite()
+            && dist <= pick_radius
             && best.is_none_or(|(_, best_dist, best_t)| {
                 dist < best_dist || ((dist - best_dist).abs() < 1e-4 && t < best_t)
             })
@@ -161,18 +280,33 @@ pub fn pick_line_point(world_points: &[[f32; 3]], ray: &Ray, pick_radius: f32) -
 
 /// Projects a 3D world-space point into local viewport pixel coordinates `[0..w, 0..h]`.
 ///
-/// Returns `None` for points behind the camera (`w <= 1e-6`) or degenerate viewports.
+/// Rejects non-finite inputs, degenerate viewports, points behind the camera (`clip.w <= 1e-6`),
+/// and orthographic points outside clip depth `[0.0, clip.w]`.
 #[must_use]
 pub fn project_point_to_screen(
     point: [f32; 3],
     vp: &Matrix4<f32>,
     viewport_size: (f32, f32),
 ) -> Option<[f32; 2]> {
-    if viewport_size.0 <= 1e-4 || viewport_size.1 <= 1e-4 {
+    if !vec3_finite(point)
+        || !viewport_size.0.is_finite()
+        || !viewport_size.1.is_finite()
+        || viewport_size.0 <= 1e-4
+        || viewport_size.1 <= 1e-4
+    {
         return None;
     }
     let clip = *vp * Vector4::new(point[0], point[1], point[2], 1.0);
-    if !clip.w.is_finite() || clip.w <= 1e-6 {
+    if !clip.x.is_finite()
+        || !clip.y.is_finite()
+        || !clip.z.is_finite()
+        || !clip.w.is_finite()
+        || clip.w <= 1e-6
+    {
+        return None;
+    }
+    // Reject points behind near plane or beyond far plane (essential for orthographic cameras).
+    if clip.z < 0.0 || clip.z > clip.w {
         return None;
     }
     let ndc_x = clip.x / clip.w;
@@ -184,6 +318,35 @@ pub fn project_point_to_screen(
         (ndc_x * 0.5 + 0.5) * viewport_size.0,
         (0.5 - ndc_y * 0.5) * viewport_size.1,
     ])
+}
+
+/// Unprojects a local viewport pixel coordinate at clip depth `ndc_z` back into world space.
+#[must_use]
+pub fn unproject_screen_to_world(
+    screen_xy: [f32; 2],
+    ndc_z: f32,
+    vp: &Matrix4<f32>,
+    viewport_size: (f32, f32),
+) -> Option<[f32; 3]> {
+    if !screen_xy[0].is_finite()
+        || !screen_xy[1].is_finite()
+        || !ndc_z.is_finite()
+        || !viewport_size.0.is_finite()
+        || !viewport_size.1.is_finite()
+        || viewport_size.0 <= 1e-4
+        || viewport_size.1 <= 1e-4
+    {
+        return None;
+    }
+    let inv_vp = vp.invert()?;
+    let ndc_x = (screen_xy[0] / viewport_size.0) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (screen_xy[1] / viewport_size.1) * 2.0;
+    let world = inv_vp * Vector4::new(ndc_x, ndc_y, ndc_z, 1.0);
+    if !world.w.is_finite() || world.w.abs() <= 1e-6 {
+        return None;
+    }
+    let p = [world.x / world.w, world.y / world.w, world.z / world.w];
+    vec3_finite(p).then_some(p)
 }
 
 /// Returns sorted control-point indices projecting inside the screen-space box spanned by

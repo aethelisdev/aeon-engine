@@ -192,3 +192,171 @@ fn test_grid_snap_and_surface_raycast_snap_with_ignore_and_malformed_inputs() {
     let hit = raycast_surface_point(&world, &ray, Some(ignored)).expect("hits floor");
     assert!((hit[1] - (-1.5)).abs() < 1e-4);
 }
+
+#[test]
+fn test_regression_audit_fixes_picking_ortho_snap_closed_delete_and_2d_sorting() {
+    use ae_camera::{Camera, ProjectionMode};
+    use ae_plugin_api::{LineSubdivision, SpriteRenderer, TransformDirty};
+    use cgmath::Deg;
+
+    // 1. ray_segment_distance rejects NaN in Y/Z axes and unnormalized ray works in pick_line_point.
+    let valid_ray = Ray {
+        origin: Point3::new(0.0, 0.0, 5.0),
+        direction: Vector3::new(0.0, 0.0, -5.0),
+        max_dist: 20.0,
+    };
+    assert!(ray_segment_distance(&valid_ray, [0.0, f32::NAN, 0.0], [1.0, 0.0, 0.0]).is_none());
+    assert!(ray_segment_distance(&valid_ray, [0.0, 0.0, 0.0], [1.0, 0.0, f32::INFINITY]).is_none());
+    assert_eq!(
+        pick_line_point(&[[0.0, 0.0, 0.0]], &valid_ray, 0.2),
+        Some(0)
+    );
+
+    // 2. Orthographic projection rejects points behind near plane (z < 0) and NaN viewport size.
+    let mut cam = Camera {
+        position: Point3::new(0.0, 0.0, 10.0),
+        target: Point3::new(0.0, 0.0, 0.0),
+        yaw: Deg(-90.0).into(),
+        pitch: Deg(0.0).into(),
+        aspect: 1.0,
+        fovy: 45.0,
+        znear: 1.0,
+        zfar: 50.0,
+        mode: ProjectionMode::Orthographic,
+        ortho_scale: 10.0,
+    };
+    let vp = cam.build_view_projection_matrix();
+    // Engine's Camera::build_projection_matrix uses [-10000, 10000] ortho depth; verify far clip.
+    assert!(super::project_point_to_screen([0.0, 0.0, 20000.0], &vp, (100.0, 100.0)).is_none());
+    let tight_ortho_vp = ae_camera::OrthographicProjection::build_matrix(10.0, 1.0, 1.0, 50.0)
+        * cam.build_view_matrix();
+    assert!(
+        super::project_point_to_screen([0.0, 0.0, 20.0], &tight_ortho_vp, (100.0, 100.0)).is_none()
+    );
+    assert!(super::project_point_to_screen([0.0, 0.0, 0.0], &vp, (f32::NAN, 100.0)).is_none());
+    assert!(super::project_point_to_screen([0.0, 0.0, 0.0], &vp, (100.0, 100.0)).is_some());
+
+    // 3. raycast_surface_point ignores Hidden, LineRenderer, and transformless tag entities.
+    let mut world = World::new();
+    let _tag = world.spawn((ae_plugin_api::Name("Tag".to_owned()),));
+    let _hidden_box = world.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        Hidden,
+        BoundingBox {
+            min: [-1.0; 3],
+            max: [1.0; 3],
+        },
+    ));
+    let _line = world.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        LineRenderer {
+            points: vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            ..Default::default()
+        },
+    ));
+    let down_ray = Ray {
+        origin: Point3::new(0.0, 5.0, 0.0),
+        direction: Vector3::new(0.0, -1.0, 0.0),
+        max_dist: 50.0,
+    };
+    assert!(raycast_surface_point(&world, &down_ray, None).is_none());
+
+    // 4. Local-space grid snap operates in WORLD space, advances history_revision, and closed_loop
+    //    delete keeps >= 3 vertices.
+    let mut editor = EditorState::default();
+    let line_ent = world.spawn((
+        Position::new(0.25, 0.0, 0.0),
+        TransformDirty,
+        LineRenderer {
+            space: LineSpace::Local,
+            closed_loop: true,
+            subdivision: LineSubdivision::CatmullRom {
+                subdivisions_per_segment: 4,
+                alpha: 0.5,
+            },
+            points: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            ..Default::default()
+        },
+    ));
+    let rev_hist_before = editor.history_revision;
+    assert!(move_selected_points_with_undo(
+        &mut world,
+        &mut editor,
+        line_ent,
+        &[0],
+        [0.1, 0.0, 0.0],
+        Some(0.5),
+    ));
+    assert!(editor.history_revision > rev_hist_before);
+    // World 0.25 + 0.0 + 0.1 = 0.35 -> snapped to 0.5 -> local 0.5 - 0.25 = 0.25.
+    assert!((world.get_cloned::<LineRenderer>(line_ent).unwrap().points[0][0] - 0.25).abs() < 1e-4);
+
+    assert_eq!(
+        delete_selected_points_with_undo(&mut world, &mut editor, line_ent, &[0, 1, 2, 3]),
+        1
+    );
+    assert_eq!(
+        world
+            .get_cloned::<LineRenderer>(line_ent)
+            .unwrap()
+            .points
+            .len(),
+        3
+    );
+
+    // 5. 2D picking chooses foreground LineRenderer over background SpriteRenderer.
+    let mut w2d = World::new();
+    let _bg = w2d.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        SpriteRenderer::default()
+            .with_size(6.0, 6.0)
+            .with_sorting(0, 0),
+    ));
+    let fg_line = w2d.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        LineRenderer {
+            space: LineSpace::World,
+            sorting_layer: 2,
+            order_in_layer: 5,
+            points: vec![[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            ..Default::default()
+        },
+    ));
+    cam.aspect = 1.0;
+    assert_eq!(
+        crate::interactions::selection_2d::pick_entity_2d(&cam, &w2d, (800, 800), (400.0, 400.0)),
+        Some(fg_line)
+    );
+
+    // 6. 3D picking prefers world-space LineRenderer over its empty origin (0,0,0).
+    let mut w3d = World::new();
+    let far_line = w3d.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        LineRenderer {
+            space: LineSpace::World,
+            points: vec![[10.0, 0.0, 0.0], [14.0, 0.0, 0.0]],
+            ..Default::default()
+        },
+    ));
+    let mut ed3 = EditorState::default();
+    let inp = ae_input::InputManager::new();
+    let origin_ray = Ray {
+        origin: Point3::new(0.0, 0.0, 5.0),
+        direction: Vector3::new(0.0, 0.0, -1.0),
+        max_dist: 50.0,
+    };
+    crate::interactions::selection::try_select_entity(&mut ed3, &mut w3d, None, &inp, &origin_ray);
+    assert!(ed3.selected_entities.is_empty());
+    let seg_ray = Ray {
+        origin: Point3::new(12.0, 0.0, 5.0),
+        direction: Vector3::new(0.0, 0.0, -1.0),
+        max_dist: 50.0,
+    };
+    crate::interactions::selection::try_select_entity(&mut ed3, &mut w3d, None, &inp, &seg_ray);
+    assert_eq!(ed3.selected_entities, vec![far_line]);
+}

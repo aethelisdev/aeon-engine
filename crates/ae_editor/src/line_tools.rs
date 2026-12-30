@@ -13,11 +13,12 @@ pub mod simplify;
 mod tests;
 
 pub use editing::{
-    append_point_with_undo, delete_selected_points_with_undo, move_selected_points_with_undo,
-    raycast_surface_point, snap_point_grid,
+    append_point_with_undo, commit_drag_points_with_undo, delete_selected_points_with_undo,
+    move_selected_points_with_undo, raycast_surface_point, snap_point_grid,
 };
 pub use picking::{
     pick_line_entity, pick_line_point, project_point_to_screen, ray_segment_distance,
-    select_points_in_screen_box, world_points_for_line,
+    select_points_in_screen_box, unproject_screen_to_world, world_points_for_line,
+    world_points_into,
 };
 pub use simplify::{apply_simplify_with_undo, compute_simplify_removed_indices};

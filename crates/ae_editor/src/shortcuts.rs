@@ -90,7 +90,7 @@ pub fn process_shortcuts(
     }
 
     // --- DELETE SHORTCUT ---
-    if input.is_key_just_pressed(KeyCode::Delete) {
+    if !editor.line_edit_active && input.is_key_just_pressed(KeyCode::Delete) {
         crate::actions::delete_selected(world, editor);
     }
 

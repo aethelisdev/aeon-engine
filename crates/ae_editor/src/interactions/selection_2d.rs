@@ -16,10 +16,73 @@ use crate::editor_state::EditorState;
 use ae_2d_core::SpriteSortKey;
 use ae_input::InputManager;
 use ae_plugin_api::{
-    Collider2D, ColliderShape2D, GlobalTransform, Hidden, Position, Rotation, Scale,
+    Collider2D, ColliderShape2D, GlobalTransform, Hidden, LineRenderer, Position, Rotation, Scale,
     SpriteRenderer, TransformDirty,
 };
 use ae_transform::resolve_world_matrix;
+
+fn dist_to_segment_2d_sq(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let abx = b[0] - a[0];
+    let aby = b[1] - a[1];
+    let len_sq = abx * abx + aby * aby;
+    let t = if len_sq > 1e-12 {
+        (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len_sq).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = p[0] - (a[0] + abx * t);
+    let dy = p[1] - (a[1] + aby * t);
+    dx * dx + dy * dy
+}
+
+#[derive(Default)]
+struct LinePick2DScratch {
+    world_pts: Vec<[f32; 3]>,
+    raw_glam: Vec<ae_transform::glam::Vec3>,
+    spine_glam: Vec<ae_transform::glam::Vec3>,
+    pick_pts: Vec<[f32; 3]>,
+}
+
+fn hit_test_line_2d(
+    world: &ae_ecs::World,
+    ent: ae_ecs::Entity,
+    line: &LineRenderer,
+    world_xy: [f32; 2],
+    base_radius: f32,
+    scratch: &mut LinePick2DScratch,
+) -> bool {
+    if !line.enabled || line.points.len() < 2 {
+        return false;
+    }
+    let radius = crate::line_tools::picking::line_effective_pick_radius(
+        world,
+        ent,
+        line,
+        base_radius.max(0.01),
+    );
+    let radius_sq = radius * radius;
+    crate::line_tools::world_points_into(world, ent, line, &mut scratch.world_pts);
+    let wrap = crate::line_tools::picking::line_pick_polyline_into(
+        &scratch.world_pts,
+        line,
+        &mut scratch.raw_glam,
+        &mut scratch.spine_glam,
+        &mut scratch.pick_pts,
+    );
+    let pts = &scratch.pick_pts;
+    if pts.len() < 2 {
+        return false;
+    }
+    let segs = if wrap { pts.len() } else { pts.len() - 1 };
+    for i in 0..segs {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        if dist_to_segment_2d_sq(world_xy, [a[0], a[1]], [b[0], b[1]]) <= radius_sq {
+            return true;
+        }
+    }
+    false
+}
 
 const MIN_EXTENT_EPSILON: f32 = 1.0e-6;
 const MIN_AFFINE_DET: f32 = 1.0e-10;
@@ -196,6 +259,7 @@ pub fn pick_entity_2d(
 
     let mut best: Option<(HitRank2D, ae_ecs::Entity)> = None;
     let mut sprite_draw_seq = 0usize;
+    let mut line_scratch = LinePick2DScratch::default();
 
     let mut query = world.query::<(
         ae_ecs::Entity,
@@ -205,20 +269,32 @@ pub fn pick_entity_2d(
         Option<&Rotation>,
         Option<&Scale>,
         Option<&SpriteRenderer>,
+        Option<&LineRenderer>,
         Option<&Collider2D>,
         Option<&Hidden>,
     )>();
 
     for (
         query_seq,
-        (ent, gt_opt, dirty_opt, pos_opt, rot_opt, scale_opt, sprite_opt, col2d_opt, hidden_opt),
+        (
+            ent,
+            gt_opt,
+            dirty_opt,
+            pos_opt,
+            rot_opt,
+            scale_opt,
+            sprite_opt,
+            line_opt,
+            col2d_opt,
+            hidden_opt,
+        ),
     ) in query.iter().enumerate()
     {
         if hidden_opt.is_some() {
             continue;
         }
         let gt_valid = gt_opt.filter(|_| dirty_opt.is_none());
-        if pos_opt.is_none() && gt_valid.is_none() {
+        if pos_opt.is_none() && gt_valid.is_none() && line_opt.is_none() {
             continue;
         }
         let model = resolve_world_matrix(gt_valid, pos_opt, rot_opt, scale_opt);
@@ -234,6 +310,38 @@ pub fn pick_entity_2d(
             if hit {
                 Some(HitRank2D::Sprite {
                     sort_key: SpriteSortKey::from_sprite(sprite).0,
+                    draw_seq,
+                })
+            } else if let Some(line) = line_opt
+                && hit_test_line_2d(world, ent, line, world_xy, marker_radius, &mut line_scratch)
+            {
+                Some(HitRank2D::Sprite {
+                    sort_key: SpriteSortKey::from_layer_order_texture(
+                        line.sorting_layer,
+                        line.order_in_layer,
+                        0,
+                    )
+                    .0,
+                    draw_seq,
+                })
+            } else if let Some(col2d) = col2d_opt
+                && hit_test_collider_2d(&model, col2d, world_xy)
+            {
+                Some(HitRank2D::ColliderOnly { query_seq })
+            } else {
+                None
+            }
+        } else if let Some(line) = line_opt {
+            let draw_seq = sprite_draw_seq;
+            sprite_draw_seq += 1;
+            if hit_test_line_2d(world, ent, line, world_xy, marker_radius, &mut line_scratch) {
+                Some(HitRank2D::Sprite {
+                    sort_key: SpriteSortKey::from_layer_order_texture(
+                        line.sorting_layer,
+                        line.order_in_layer,
+                        0,
+                    )
+                    .0,
                     draw_seq,
                 })
             } else if let Some(col2d) = col2d_opt

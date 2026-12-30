@@ -237,14 +237,20 @@ pub fn try_select_entity(
         for &ent in &candidates {
             let mut q = world.query_one::<(
                 Option<&ae_plugin_api::GlobalTransform>,
+                Option<&ae_plugin_api::TransformDirty>,
                 Option<&Position>,
                 Option<&Rotation>,
                 Option<&Scale>,
                 Option<&ae_plugin_api::BoundingBox>,
+                Option<&ae_plugin_api::LineRenderer>,
             )>(ent);
 
-            if let Ok((gt, pos, rot, scale, bbox)) = q.get() {
-                let model = ae_transform::resolve_world_matrix(gt, pos, rot, scale);
+            if let Ok((gt, dirty, pos, rot, scale, bbox, line_opt)) = q.get() {
+                if line_opt.is_some() && bbox.is_none() {
+                    continue;
+                }
+                let gt_valid = gt.filter(|_| dirty.is_none());
+                let model = ae_transform::resolve_world_matrix(gt_valid, pos, rot, scale);
                 let (min, max) = if let Some(b) = bbox {
                     (b.min, b.max)
                 } else {
@@ -263,6 +269,7 @@ pub fn try_select_entity(
         let mut query = world.query::<(
             ae_ecs::Entity,
             Option<&ae_plugin_api::GlobalTransform>,
+            Option<&ae_plugin_api::TransformDirty>,
             Option<&Position>,
             Option<&Rotation>,
             Option<&Scale>,
@@ -270,10 +277,22 @@ pub fn try_select_entity(
             Option<&ae_plugin_api::Collider>,
             Option<&ae_plugin_api::Collider2D>,
             Option<&ae_plugin_api::BoundingBox>,
+            Option<&ae_plugin_api::LineRenderer>,
         )>();
 
-        for (ent, gt, pos, rot, scale, shape_opt, col_opt, col2d_opt, bbox) in query.iter() {
-            let model = ae_transform::resolve_world_matrix(gt, pos, rot, scale);
+        for (ent, gt, dirty, pos, rot, scale, shape_opt, col_opt, col2d_opt, bbox, line_opt) in
+            query.iter()
+        {
+            if line_opt.is_some()
+                && bbox.is_none()
+                && shape_opt.is_none()
+                && col_opt.is_none()
+                && col2d_opt.is_none()
+            {
+                continue;
+            }
+            let gt_valid = gt.filter(|_| dirty.is_none());
+            let model = ae_transform::resolve_world_matrix(gt_valid, pos, rot, scale);
             let (min, max) = if let Some(b) = bbox {
                 (b.min, b.max)
             } else if let Some(shape) = shape_opt {
@@ -325,8 +344,12 @@ pub fn try_select_entity(
     }
 
     // --- 3D VIEWPORT BILLBOARD ICON PICKING ---
-    // Allows selecting Light, Audio, Camera, or empty entities by clicking their 3D billboard icons
+    // Allows selecting Light, Audio, Camera, or empty entities by clicking their 3D billboard icons.
+    // Skip `LineRenderer` entities so empty origins on `LineSpace::World` lines do not steal hits.
     for (ent, _pos) in world.query::<(ae_ecs::Entity, &Position)>().iter() {
+        if world.has::<ae_plugin_api::LineRenderer>(ent) {
+            continue;
+        }
         let Some(world_pos) = ae_transform::world_translation_for_entity(world, ent) else {
             continue;
         };

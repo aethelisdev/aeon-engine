@@ -13,6 +13,7 @@ ae_ecs = { workspace = true }
 ae_gizmos = { workspace = true }
 ae_input = { workspace = true }
 ae_light = { workspace = true }
+ae_line = { workspace = true }
 ae_transform = { workspace = true }
 cgmath = "0.18"
 log = "0.4.33"

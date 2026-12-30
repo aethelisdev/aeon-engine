@@ -74,6 +74,8 @@ pub struct EditorState {
     pub viewport_camera_pan_active: bool,
     /// Whether the user is currently interacting with a transform gizmo.
     pub gizmo_dragging: bool,
+    /// When `true`, an active `LineRenderer` viewport edit mode suppresses entity-level `Delete`.
+    pub line_edit_active: bool,
     /// Snapshots of entity properties captured before a manipulation begins for multi-select.
     pub current_edit_snapshots: HashMap<Entity, EntitySnapshot>,
     /// O(1) Quick lookup for selected entities to avoid O(N*M) during extraction.
@@ -146,6 +148,7 @@ impl Default for EditorState {
             viewport_camera_look_active: false,
             viewport_camera_pan_active: false,
             gizmo_dragging: false,
+            line_edit_active: false,
             current_edit_snapshots: HashMap::new(),
             selected_entities_set: HashSet::new(),
             scene_backup: HashMap::new(),
