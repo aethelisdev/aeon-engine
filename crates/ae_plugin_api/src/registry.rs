@@ -227,6 +227,10 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
     registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);
+    registry.register_with_default::<PersistAcrossScenes>(
+        "PersistAcrossScenes",
+        PersistAcrossScenes::default,
+    );
 }
 
 /// Returns the shared process-wide [`ComponentRegistry`] populated with all core engine components.
