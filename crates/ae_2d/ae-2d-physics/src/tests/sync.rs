@@ -438,3 +438,47 @@ fn test_pending_joints_deferred_resolution_and_fifo_sleep_kinematic_commands() {
     assert!((a_rb.translation().x - 5.0).abs() < 1e-4);
     assert!((a_rb.translation().y - 1.0).abs() < 1e-4);
 }
+
+#[test]
+fn test_remove_despawned_entities_preserves_survivor_and_clears_cross_scene_joint() {
+    let mut ecs = World::new();
+    let settings = Physics2DSettings::default();
+    let mut phys = Physics2DWorld::new(Vec2::new(0.0, -9.81));
+    let target_guid = EntityGuid(404);
+
+    let survivor = ecs.spawn((
+        EntityGuid(403),
+        Position::new(0.0, 0.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D::default(),
+        Collider2D::default(),
+        Joint2D {
+            connected_entity: Some(target_guid),
+            ..Default::default()
+        },
+    ));
+    let target = ecs.spawn((
+        target_guid,
+        Position::new(3.0, 0.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D::default(),
+        Collider2D::default(),
+    ));
+    update_hierarchy_transforms(&mut ecs);
+    phys.sync_ecs(&mut ecs, &settings);
+
+    let s_bits = survivor.to_bits().get();
+    let t_bits = target.to_bits().get();
+    let s_rb = phys.ecs_sync.body_handle(s_bits).expect("survivor body");
+    assert!(phys.ecs_sync.resolved_joints.contains_key(&s_bits));
+    assert_eq!(phys.remove_despawned_entities(&[target]), 1);
+    assert_eq!(phys.remove_despawned_entities(&[target]), 0);
+    assert_eq!(phys.ecs_sync.body_handle(s_bits), Some(s_rb));
+    assert!(phys.ecs_sync.body_handle(t_bits).is_none());
+    assert!(!phys.ecs_sync.entity_to_collider.contains_key(&t_bits));
+    assert!(phys.ecs_sync.entity_to_collider.contains_key(&s_bits));
+    assert!(!phys.ecs_sync.joints.active_joints.contains_key(&s_bits));
+    assert!(!phys.ecs_sync.resolved_joints.contains_key(&s_bits));
+}

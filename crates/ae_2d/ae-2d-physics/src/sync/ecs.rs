@@ -112,6 +112,93 @@ impl Physics2DWorld {
         self.ecs_sync.scratch_moved_colliders.clear();
     }
 
+    fn remove_composite_cache_for(&mut self, bits: u64) -> bool {
+        let Some(mut cache) = self.ecs_sync.composite_caches.remove(&bits) else {
+            return false;
+        };
+        let handles: Vec<ColliderHandle> = cache.chunk_handles().collect();
+        for h in handles {
+            self.ecs_sync.events.emit_despawn_exits_and_remove(
+                &self.collider_set,
+                &self.ecs_sync.collider_to_entity,
+                &self.ecs_sync.body_to_entity,
+                h,
+            );
+            self.hooks.remove_collider(h);
+            self.ecs_sync.collider_to_entity.remove(&h.into_raw_parts());
+        }
+        cache.clear_world(self);
+        self.ecs_sync.scale_cache.remove(bits);
+        true
+    }
+
+    fn remove_body_and_joints_for(&mut self, bits: u64) -> bool {
+        let had_joint = self.ecs_sync.joints.active_joints.contains_key(&bits);
+        self.ecs_sync
+            .joints
+            .remove_joint(&mut self.impulse_joint_set, bits);
+        let removed_incoming = self
+            .ecs_sync
+            .joints
+            .remove_joints_targeting(&mut self.impulse_joint_set, bits);
+        self.ecs_sync.pending_joints.remove(&bits);
+        self.ecs_sync.resolved_joints.remove(&bits);
+        for owner in &removed_incoming {
+            self.ecs_sync.resolved_joints.remove(owner);
+        }
+        remove_dynamic_joints_for_entity(
+            &mut self.ecs_sync.joints,
+            &mut self.impulse_joint_set,
+            &mut self.rigid_body_set,
+            bits,
+        );
+        sorted_map_remove(&mut self.ecs_sync.disabled_mass_guards, bits);
+        sorted_map_remove(&mut self.ecs_sync.authored_additional_mprops, bits);
+        sorted_vec_remove_key(&mut self.ecs_sync.bodies_with_mass_override, bits);
+        sorted_vec_remove_key(&mut self.ecs_sync.invalidated_passive_entities, bits);
+        if let Some(rb_handle) = self.ecs_sync.entity_to_body.remove(&bits) {
+            self.ecs_sync
+                .body_to_entity
+                .remove(&rb_handle.into_raw_parts());
+            self.ecs_sync.pose_tracker.remove_entity(bits);
+            self.ecs_sync.shear_warned_entities.remove(&bits);
+            self.rigid_body_set.remove(
+                rb_handle,
+                &mut self.island_manager,
+                &mut self.collider_set,
+                &mut self.impulse_joint_set,
+                &mut self.multibody_joint_set,
+                &mut self.soft_body_set,
+                true,
+            );
+            true
+        } else {
+            had_joint || !removed_incoming.is_empty()
+        }
+    }
+
+    /// Incrementally removes rigid bodies, colliders, composite caches, authored/dynamic joints
+    /// (including cross-scene joints targeting a despawned entity), contact exit events, and pose
+    /// caches strictly for `despawned` entities without resetting other loaded scenes.
+    ///
+    /// Returns the number of entities for which physics state was removed.
+    pub fn remove_despawned_entities(&mut self, despawned: &[Entity]) -> usize {
+        let mut removed = 0usize;
+        for &entity in despawned {
+            let bits = entity.to_bits().get();
+            let had_col = self.ecs_sync.entity_to_collider.contains_key(&bits);
+            if had_col {
+                self.remove_single_collider(bits);
+            }
+            let had_comp = self.remove_composite_cache_for(bits);
+            let had_body = self.remove_body_and_joints_for(bits);
+            if had_col || had_comp || had_body {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     fn cleanup_removed_entities(&mut self, ecs: &World) {
         let mut to_remove = std::mem::take(&mut self.ecs_sync.scratch_to_remove);
         to_remove.clear();
@@ -142,21 +229,7 @@ impl Physics2DWorld {
             }
         }
         for &bits in &to_remove {
-            if let Some(mut cache) = self.ecs_sync.composite_caches.remove(&bits) {
-                let handles: Vec<ColliderHandle> = cache.chunk_handles().collect();
-                for h in handles {
-                    self.ecs_sync.events.emit_despawn_exits_and_remove(
-                        &self.collider_set,
-                        &self.ecs_sync.collider_to_entity,
-                        &self.ecs_sync.body_to_entity,
-                        h,
-                    );
-                    self.hooks.remove_collider(h);
-                    self.ecs_sync.collider_to_entity.remove(&h.into_raw_parts());
-                }
-                cache.clear_world(self);
-            }
-            self.ecs_sync.scale_cache.remove(bits);
+            self.remove_composite_cache_for(bits);
         }
 
         to_remove.clear();
@@ -168,35 +241,7 @@ impl Physics2DWorld {
             }
         }
         for &bits in &to_remove {
-            self.ecs_sync
-                .joints
-                .remove_joint(&mut self.impulse_joint_set, bits);
-            remove_dynamic_joints_for_entity(
-                &mut self.ecs_sync.joints,
-                &mut self.impulse_joint_set,
-                &mut self.rigid_body_set,
-                bits,
-            );
-            sorted_map_remove(&mut self.ecs_sync.disabled_mass_guards, bits);
-            sorted_map_remove(&mut self.ecs_sync.authored_additional_mprops, bits);
-            sorted_vec_remove_key(&mut self.ecs_sync.bodies_with_mass_override, bits);
-            sorted_vec_remove_key(&mut self.ecs_sync.invalidated_passive_entities, bits);
-            if let Some(rb_handle) = self.ecs_sync.entity_to_body.remove(&bits) {
-                self.ecs_sync
-                    .body_to_entity
-                    .remove(&rb_handle.into_raw_parts());
-                self.ecs_sync.pose_tracker.remove_entity(bits);
-                self.ecs_sync.shear_warned_entities.remove(&bits);
-                self.rigid_body_set.remove(
-                    rb_handle,
-                    &mut self.island_manager,
-                    &mut self.collider_set,
-                    &mut self.impulse_joint_set,
-                    &mut self.multibody_joint_set,
-                    &mut self.soft_body_set,
-                    true,
-                );
-            }
+            self.remove_body_and_joints_for(bits);
         }
         to_remove.clear();
         self.ecs_sync.scratch_to_remove = to_remove;

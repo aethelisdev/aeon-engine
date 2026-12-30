@@ -104,6 +104,26 @@ impl JointSystem2D {
         }
     }
 
+    /// Removes all active authored joints whose secondary `target_entity_bits` matches
+    /// `target_bits` (preventing cross-scene dangling joint handles when a target entity unloads).
+    pub fn remove_joints_targeting(
+        &mut self,
+        impulse_joint_set: &mut ImpulseJointSet,
+        target_bits: u64,
+    ) -> Vec<u64> {
+        let owners: Vec<u64> = self
+            .active_joints
+            .iter()
+            .filter_map(|(&owner, rec)| {
+                (rec.target_entity_bits == Some(target_bits)).then_some(owner)
+            })
+            .collect();
+        for owner in &owners {
+            self.remove_joint(impulse_joint_set, *owner);
+        }
+        owners
+    }
+
     /// Updates a `JointKind2D::Target` joint anchor in place and wakes its attached dynamic body.
     pub fn set_target_anchor_in_place(
         &mut self,
