@@ -481,4 +481,116 @@ fn test_remove_despawned_entities_preserves_survivor_and_clears_cross_scene_join
     assert!(phys.ecs_sync.entity_to_collider.contains_key(&s_bits));
     assert!(!phys.ecs_sync.joints.active_joints.contains_key(&s_bits));
     assert!(!phys.ecs_sync.resolved_joints.contains_key(&s_bits));
+
+    // Simulate scene_scope::clear_dangling_entity_guids marking the surviving joint broken.
+    let _ = ecs.despawn(target);
+    if let Ok(joint) = ecs.get_mut::<Joint2D>(survivor) {
+        joint.connected_entity = None;
+        joint.broken = true;
+    }
+    phys.sync_ecs(&mut ecs, &settings);
+    assert!(
+        !phys.ecs_sync.joints.active_joints.contains_key(&s_bits),
+        "broken joint must NOT re-attach to the (0, 0) world sentinel after target unload"
+    );
+    assert!(!phys.ecs_sync.resolved_joints.contains_key(&s_bits));
+}
+
+#[test]
+fn test_remove_despawned_entities_clears_secondary_caches_without_affecting_survivor() {
+    let mut ecs = World::new();
+    let settings = Physics2DSettings::default();
+    let mut phys = Physics2DWorld::new(Vec2::new(0.0, -9.81));
+
+    let survivor = ecs.spawn((
+        Position::new(0.0, 1.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D {
+            interpolation: InterpolationMode2D::Interpolate,
+            ..Default::default()
+        },
+        Collider2D::default(),
+    ));
+    let target = ecs.spawn((
+        Position::new(4.0, 1.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D {
+            interpolation: InterpolationMode2D::Interpolate,
+            ..Default::default()
+        },
+        Collider2D::default(),
+    ));
+    update_hierarchy_transforms(&mut ecs);
+    phys.sync_ecs(&mut ecs, &settings);
+
+    let s_bits = survivor.to_bits().get();
+    let t_bits = target.to_bits().get();
+    phys.ecs_sync.joints.manually_broken.insert(t_bits);
+    phys.ecs_sync.joints.manually_broken.insert(s_bits);
+    let sample_kin = crate::joints::PreStepBodyKinematics2D {
+        linvel: Vec2::ZERO,
+        angvel: 0.0,
+        user_force: Vec2::ZERO,
+        user_torque: 0.0,
+        attached_joint_count: 1,
+    };
+    phys.ecs_sync
+        .joints
+        .pre_step_body_kinematics
+        .push((t_bits, sample_kin));
+    phys.ecs_sync
+        .joints
+        .pre_step_body_kinematics
+        .push((s_bits, sample_kin));
+    phys.ecs_sync
+        .kcc_platform_states
+        .insert(t_bits, Default::default());
+    phys.ecs_sync
+        .kcc_platform_states
+        .insert(s_bits, Default::default());
+    let sample_pose = crate::sync::pose_tracker::InterpBodyPose2D::stationary(Vec2::ZERO, 0.0);
+    phys.ecs_sync
+        .pose_tracker
+        .interp_poses
+        .insert(t_bits, sample_pose);
+    phys.ecs_sync
+        .pose_tracker
+        .interp_poses
+        .insert(s_bits, sample_pose);
+
+    assert_eq!(phys.remove_despawned_entities(&[target]), 1);
+    assert!(!phys.ecs_sync.joints.manually_broken.contains(&t_bits));
+    assert!(phys.ecs_sync.joints.manually_broken.contains(&s_bits));
+    assert!(
+        !phys
+            .ecs_sync
+            .joints
+            .pre_step_body_kinematics
+            .iter()
+            .any(|(k, _)| *k == t_bits)
+    );
+    assert!(
+        phys.ecs_sync
+            .joints
+            .pre_step_body_kinematics
+            .iter()
+            .any(|(k, _)| *k == s_bits)
+    );
+    assert!(!phys.ecs_sync.kcc_platform_states.contains_key(&t_bits));
+    assert!(phys.ecs_sync.kcc_platform_states.contains_key(&s_bits));
+    assert!(
+        !phys
+            .ecs_sync
+            .pose_tracker
+            .interp_poses
+            .contains_key(&t_bits)
+    );
+    assert!(
+        phys.ecs_sync
+            .pose_tracker
+            .interp_poses
+            .contains_key(&s_bits)
+    );
 }

@@ -129,6 +129,7 @@ impl Physics2DWorld {
         }
         cache.clear_world(self);
         self.ecs_sync.scale_cache.remove(bits);
+        self.ecs_sync.pose_tracker.remove_entity(bits);
         true
     }
 
@@ -143,6 +144,12 @@ impl Physics2DWorld {
             .remove_joints_targeting(&mut self.impulse_joint_set, bits);
         self.ecs_sync.pending_joints.remove(&bits);
         self.ecs_sync.resolved_joints.remove(&bits);
+        self.ecs_sync.joints.manually_broken.remove(&bits);
+        self.ecs_sync
+            .joints
+            .pre_step_body_kinematics
+            .retain(|(k, _)| *k != bits);
+        self.ecs_sync.kcc_platform_states.remove(&bits);
         for owner in &removed_incoming {
             self.ecs_sync.resolved_joints.remove(owner);
         }
