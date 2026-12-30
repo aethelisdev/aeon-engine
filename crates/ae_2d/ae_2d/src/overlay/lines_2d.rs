@@ -13,10 +13,10 @@ use ae_2d_render::{
 use ae_camera::Camera;
 use ae_ecs::World;
 use ae_line::{
-    LineProjection, LineScratchBuffer, LineVertex, LineViewParams, can_use_gpu_local_transform,
-    tessellate_line_renderer,
+    LineProjection, LineScratchBuffer, LineVertex, LineViewParams,
+    can_use_gpu_local_transform_aligned, tessellate_line_renderer,
 };
-use ae_plugin_api::{Hidden, LineAlignment, LineRenderMode, LineRenderer, LineWidthMode};
+use ae_plugin_api::{Hidden, LineAlignment, LineRenderMode, LineRenderer};
 use ae_renderer::asset::{AssetHandle, AssetStorage};
 use ae_renderer::render::TextureAsset;
 use ae_transform::get_world_matrix;
@@ -177,13 +177,12 @@ fn mat4_to_bits(m: Mat4) -> [u32; 16] {
     out
 }
 
-/// Returns `true` when a 2D ribbon is independent of camera view and viewport pixel scale.
+/// Returns `true` when a 2D ribbon is independent of camera view, pixel scale, and adaptive
+/// screen-space subdivision error.
 #[inline]
 #[must_use]
-pub const fn is_static_cacheable_2d(line: &LineRenderer) -> bool {
-    !matches!(line.alignment, LineAlignment::View)
-        && matches!(line.width_mode, LineWidthMode::World)
-        && line.min_screen_width_px <= 0.0
+pub fn is_static_cacheable_2d(line: &LineRenderer) -> bool {
+    line.is_static_cacheable()
 }
 
 #[inline]
@@ -283,7 +282,12 @@ pub const fn is_renderable_2d_line(line: &LineRenderer, hidden: bool) -> bool {
 #[must_use]
 pub fn split_line_2d_transform(line: &LineRenderer, world_matrix: Mat4) -> (Mat4, Mat4) {
     let use_gpu_local = !matches!(line.alignment, LineAlignment::View)
-        && can_use_gpu_local_transform(line.space, world_matrix, line.scale_width_with_transform);
+        && can_use_gpu_local_transform_aligned(
+            line.space,
+            line.alignment,
+            world_matrix,
+            line.scale_width_with_transform,
+        );
     if use_gpu_local {
         (Mat4::IDENTITY, world_matrix)
     } else {

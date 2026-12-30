@@ -4,6 +4,7 @@
 use super::*;
 use crate::overlay::Sprite2DSystem;
 use ae_camera::ProjectionMode;
+use ae_plugin_api::LineWidthMode;
 use ae_plugin_api::{LineShadowMode, LineSpace, Position, Scale};
 
 fn ortho_cam(ortho_scale: f32) -> Camera {
