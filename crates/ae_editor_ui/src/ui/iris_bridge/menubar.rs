@@ -9,8 +9,8 @@
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::iris_bridge::icons::{
-    ICON_FILE_NEW, ICON_INFO_PANEL, ICON_PACKAGE, ICON_POWER, ICON_REDO, ICON_SAVE, ICON_SLIDERS,
-    ICON_UNDO,
+    ICON_CLOSE, ICON_FILE_NEW, ICON_INFO_PANEL, ICON_PACKAGE, ICON_PAUSE, ICON_PLAY, ICON_POWER,
+    ICON_REDO, ICON_SAVE, ICON_SLIDERS, ICON_STEP_FORWARD, ICON_STOP, ICON_UNDO,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
@@ -301,7 +301,8 @@ fn attach_right_controls(
 ) -> MenuBarDescriptor<EngineUiAction> {
     (if is_editing {
         attach_compile_badge(descriptor, scripting_status.is_script_compiling).with_command_button(
-            "▶ Play",
+            Some(UiIcon::Atlas(ICON_PLAY)),
+            "Play",
             Color::hex("#228b22"),
             Color::WHITE,
             EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Play),
@@ -309,19 +310,22 @@ fn attach_right_controls(
     } else if scripting_status.is_play_paused {
         attach_compile_badge(descriptor, scripting_status.is_script_compiling)
             .with_command_button(
-                "▶ Resume",
+                Some(UiIcon::Atlas(ICON_PLAY)),
+                "Resume",
                 Color::hex("#228b22"),
                 Color::WHITE,
                 EngineUiAction::SetPlayPaused(false),
             )
             .with_command_button(
-                "⏭ Step",
+                Some(UiIcon::Atlas(ICON_STEP_FORWARD)),
+                "Step",
                 Color::hex("#2563EB"),
                 Color::WHITE,
                 EngineUiAction::StepPlayFrame,
             )
             .with_command_button(
-                "⏹ Stop",
+                Some(UiIcon::Atlas(ICON_STOP)),
+                "Stop",
                 Color::hex("#dc2626"),
                 Color::WHITE,
                 EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
@@ -329,21 +333,28 @@ fn attach_right_controls(
     } else {
         attach_compile_badge(descriptor, scripting_status.is_script_compiling)
             .with_command_button(
-                "⏸ Pause",
+                Some(UiIcon::Atlas(ICON_PAUSE)),
+                "Pause",
                 Color::hex("#D97706"),
                 Color::WHITE,
                 EngineUiAction::SetPlayPaused(true),
             )
             .with_command_button(
-                "⏹ Stop",
+                Some(UiIcon::Atlas(ICON_STOP)),
+                "Stop",
                 Color::hex("#dc2626"),
                 Color::WHITE,
                 EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
             )
     })
-    .with_window_control("—", false, WINDOW_CONTROL_TAG_MINIMIZE)
-    .with_window_control("□", false, WINDOW_CONTROL_TAG_MAXIMIZE)
-    .with_window_control("✕", true, WINDOW_CONTROL_TAG_CLOSE)
+    .with_window_control(None, "—", false, WINDOW_CONTROL_TAG_MINIMIZE)
+    .with_window_control(None, "□", false, WINDOW_CONTROL_TAG_MAXIMIZE)
+    .with_window_control(
+        Some(UiIcon::Atlas(ICON_CLOSE)),
+        "",
+        true,
+        WINDOW_CONTROL_TAG_CLOSE,
+    )
 }
 
 #[cfg(test)]
@@ -738,21 +749,16 @@ mod tests {
                 .any(|(_, n)| n.text.as_deref() == Some("⟳ Compiling...") && !n.interactive),
             "Compiling badge must appear as non-interactive label"
         );
+        assert!(tree.iter().any(|(_, n)| n.text.as_deref() == Some("Pause")));
         assert!(
-            tree.iter()
-                .any(|(_, n)| n.text.as_deref() == Some("⏸ Pause"))
-        );
-        assert!(
-            !tree
-                .iter()
-                .any(|(_, n)| n.text.as_deref() == Some("⏭ Step")),
+            !tree.iter().any(|(_, n)| n.text.as_deref() == Some("Step")),
             "Step button must remain hidden while Play is unpaused"
         );
 
         // 2. Play mode paused -> clicking Step emits EngineUiAction::StepPlayFrame.
         tree.clear();
         let root = tree.create_root().expect("Root node creation must succeed");
-        let step_tag = UiTag::from_str("menubar.right").child("⏭ Step").raw();
+        let step_tag = UiTag::from_str("menubar.right").child("Step").raw();
         tree.event_state.frame_clicked_tag = Some(step_tag);
         {
             let mut scope = UiScope::new(&mut tree, root);
@@ -780,8 +786,13 @@ mod tests {
         );
         assert!(
             tree.iter()
-                .any(|(_, n)| n.text.as_deref() == Some("▶ Resume"))
+                .any(|(_, n)| n.text.as_deref() == Some("Resume"))
         );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.texture_uv == Some(ICON_STEP_FORWARD))
+        );
+        assert!(tree.iter().any(|(_, n)| n.texture_uv == Some(ICON_CLOSE)));
         let emitted: Vec<_> = action_bus.drain().collect();
         assert!(
             emitted

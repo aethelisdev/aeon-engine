@@ -355,6 +355,8 @@ pub enum MenuRightItemDescriptor<A = ()> {
     },
     /// Styled colored action button (e.g., Play/Stop button in green/red).
     ActionButton {
+        /// Optional leading icon (`Glyph` or `Atlas`) rendered before the label.
+        icon: Option<UiIcon>,
         /// Text label displayed inside the button.
         label: String,
         /// Button background color.
@@ -368,7 +370,9 @@ pub enum MenuRightItemDescriptor<A = ()> {
     },
     /// Desktop window control button (minimize, maximize, close).
     WindowControl {
-        /// Control symbol (e.g., `"—"`, `"□"`, `"✕"`).
+        /// Optional icon (`Glyph` or `Atlas`) rendered instead of text.
+        icon: Option<UiIcon>,
+        /// Control symbol fallback (e.g., `"—"`, `"□"`, `"✕"`).
         label: String,
         /// Whether this control closes the window (activates red hover highlight).
         is_close: bool,

@@ -105,11 +105,12 @@ impl<A> MenuBarDescriptor<A> {
         self
     }
 
-    /// Appends a right-aligned typed command button via fluent chaining.
+    /// Appends a right-aligned typed command button with an optional leading [`UiIcon`].
     #[inline]
     #[must_use]
     pub fn with_command_button(
         mut self,
+        icon: Option<UiIcon>,
         label: impl Into<String>,
         bg: Color,
         text: Color,
@@ -119,6 +120,7 @@ impl<A> MenuBarDescriptor<A> {
         let tag = UiTag::from_str("menubar.right").child(&label);
         self.right_items
             .push(MenuRightItemDescriptor::ActionButton {
+                icon,
                 label,
                 bg,
                 text,
@@ -133,6 +135,7 @@ impl<A> MenuBarDescriptor<A> {
     #[must_use]
     pub fn with_action_button(
         mut self,
+        icon: Option<UiIcon>,
         label: impl Into<String>,
         bg: Color,
         text: Color,
@@ -141,6 +144,7 @@ impl<A> MenuBarDescriptor<A> {
     ) -> Self {
         self.right_items
             .push(MenuRightItemDescriptor::ActionButton {
+                icon,
                 label: label.into(),
                 bg,
                 text,
@@ -150,17 +154,19 @@ impl<A> MenuBarDescriptor<A> {
         self
     }
 
-    /// Appends a right-aligned window management control button via fluent chaining.
+    /// Appends a right-aligned window management control button with an optional [`UiIcon`].
     #[inline]
     #[must_use]
     pub fn with_window_control(
         mut self,
+        icon: Option<UiIcon>,
         label: impl Into<String>,
         is_close: bool,
         tag: impl Into<UiTag>,
     ) -> Self {
         self.right_items
             .push(MenuRightItemDescriptor::WindowControl {
+                icon,
                 label: label.into(),
                 is_close,
                 tag: tag.into(),
@@ -367,6 +373,7 @@ fn emit_right_item<A: Clone>(
             right.status_badge_tagged(effective_tag.raw(), label, *bg, *text);
         }
         MenuRightItemDescriptor::ActionButton {
+            icon,
             label,
             bg,
             text,
@@ -385,9 +392,10 @@ fn emit_right_item<A: Clone>(
                 },
                 None => MenuClickOutcome::TagOnly(effective_tag),
             };
-            right.action_button_tagged(effective_tag.raw(), label, *bg, *text, payload);
+            right.action_button_tagged(effective_tag.raw(), *icon, label, *bg, *text, payload);
         }
         MenuRightItemDescriptor::WindowControl {
+            icon,
             label,
             is_close,
             tag,
@@ -399,6 +407,7 @@ fn emit_right_item<A: Clone>(
             };
             right.window_button_tagged(
                 effective_tag.raw(),
+                *icon,
                 label,
                 *is_close,
                 MenuClickOutcome::TagOnly(effective_tag),

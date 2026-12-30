@@ -8,7 +8,7 @@
 
 use super::core::UiScope;
 use crate::declarative::types::hash_label_with_seed;
-use irisui_core::{AlignItems, Color, Insets, Style, WidgetRole};
+use irisui_core::{AlignItems, Color, Insets, Style, UiIcon, WidgetRole};
 
 /// Standard height in logical pixels for top application menu bars.
 pub const MENUBAR_DEFAULT_HEIGHT: f32 = 28.0;
@@ -173,34 +173,41 @@ impl<'a, 'b, A> MenuBarRightScope<'a, 'b, A> {
         self.scope.menu_status_badge_tagged(label, tag, bg, text);
     }
 
-    /// Emits an prominent action button on the right side of the menu bar with an explicit 64-bit semantic tag.
+    /// Emits a prominent action button on the right side of the menu bar with an explicit tag and optional [`UiIcon`].
     pub fn action_button_tagged(
         &mut self,
         tag: u64,
+        icon: Option<UiIcon>,
         label: &str,
         bg: Color,
         text: Color,
         action: A,
     ) {
-        let resp = self.scope.menu_action_button_tagged(label, tag, bg, text);
+        let resp = self
+            .scope
+            .menu_action_button_tagged(icon, label, tag, bg, text);
         if resp.clicked() {
             *self.selected_action = Some(action);
             *self.new_active_menu_tag = Some(None);
         }
     }
 
-    /// Emits an industrial desktop window control button (e.g. Minimize, Maximize/Restore, Close).
-    ///
-    /// Close buttons apply an elevated danger hover tint (`#E81123`), while standard controls
-    /// apply subtle toolbar hover lightening.
+    /// Emits a desktop window control button (Minimize, Maximize/Restore, Close).
     pub fn window_button(&mut self, label: &str, is_close: bool, action: A) {
         let tag = hash_label_with_seed(0x5749_4E44, label);
-        self.window_button_tagged(tag, label, is_close, action);
+        self.window_button_tagged(tag, None, label, is_close, action);
     }
 
-    /// Emits an industrial desktop window control button with an explicit 64-bit semantic interaction tag.
-    pub fn window_button_tagged(&mut self, tag: u64, label: &str, is_close: bool, action: A) {
-        let resp = self.scope.menu_window_button(tag, label, is_close);
+    /// Emits a desktop window control button with an explicit tag and optional [`UiIcon`].
+    pub fn window_button_tagged(
+        &mut self,
+        tag: u64,
+        icon: Option<UiIcon>,
+        label: &str,
+        is_close: bool,
+        action: A,
+    ) {
+        let resp = self.scope.menu_window_button(tag, icon, label, is_close);
         if resp.clicked() {
             *self.selected_action = Some(action);
             *self.new_active_menu_tag = Some(None);
@@ -227,7 +234,7 @@ pub struct MenuBarScope<'a, 'b, A> {
 impl<'a, 'b, A> MenuBarScope<'a, 'b, A> {
     /// Declares a top-level cascading menu item (e.g., "File", "Edit", "View").
     ///
-    /// Manages hover highlighting, open/closed toggling on click,  hover-switch
+    /// Manages hover highlighting, open/closed toggling on click, hover-switch
     /// when another menu is already open, and renders child dropdown popups on [`irisui_core::UiLayer::Popup`].
     pub fn menu<F>(&mut self, title: &str, add_items: F)
     where

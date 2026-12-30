@@ -212,12 +212,18 @@ fn test_menubar_descriptor_render_and_divider() {
                 .with_command("Save Scene", ()),
         )
         .with_command_button(
-            "▶ Play",
+            Some(irisui_core::UiIcon::Glyph("▶")),
+            "Play",
             irisui_core::Color::hex("#228b22"),
             irisui_core::Color::WHITE,
             (),
         )
-        .with_window_control("✕", true, irisui_core::UiTag::from_str("window.close"));
+        .with_window_control(
+            Some(irisui_core::UiIcon::Glyph("✕")),
+            "",
+            true,
+            irisui_core::UiTag::from_str("window.close"),
+        );
 
     let action = menubar.render(&mut scope, 1920.0);
     assert_eq!(
@@ -340,6 +346,7 @@ fn test_menu_bar_descriptor_render_into_direct_action_emission() {
         .with_height(36.0)
         .with_menu(file_section)
         .with_action_button(
+            None,
             "□",
             irisui_core::Color::TRANSPARENT,
             irisui_core::Color::WHITE,

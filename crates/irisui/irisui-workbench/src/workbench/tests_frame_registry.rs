@@ -660,7 +660,7 @@ fn test_floating_row_surface_panel_preserves_horizontal_layout_and_scroll_paddin
                         "General & Interface",
                         "Global engine settings, display scaling, theme, and viewport synchronization.",
                     );
-                    col.collapsing_section("sec_scale", "Display & UI Scale", true, |sec| {
+                    col.collapsing_section("sec_scale", None, "Display & UI Scale", true, |sec| {
                         sec.text("Adjust interface scale");
                     });
                 });

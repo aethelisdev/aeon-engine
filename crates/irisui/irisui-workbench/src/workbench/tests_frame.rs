@@ -393,7 +393,7 @@ fn test_empty_descriptor_chrome_does_not_occlude_external_menubar() {
         |i| i,
         |scope, _c, size| {
             crate::descriptors::MenuBarDescriptor::<()>::new()
-                .with_action_button("Play", Color::GREEN, Color::WHITE, PLAY_TAG, None)
+                .with_action_button(None, "Play", Color::GREEN, Color::WHITE, PLAY_TAG, None)
                 .render(scope, size.width);
             crate::descriptors::StatusBarDescriptor::new().render(scope, size.width, size.height);
         },

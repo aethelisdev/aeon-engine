@@ -10,7 +10,7 @@ use super::super::core::UiScope;
 use super::super::menu_bar::MENU_ITEM_PAD_H;
 use crate::declarative::types::WidgetResponse;
 use irisui_core::{
-    AlignItems, Color, Insets, JustifyContent, Style, TextAlign, WidgetCursor, WidgetRole,
+    AlignItems, Color, Insets, JustifyContent, Style, TextAlign, UiIcon, WidgetCursor, WidgetRole,
 };
 
 impl<'a> UiScope<'a> {
@@ -122,18 +122,12 @@ impl<'a> UiScope<'a> {
     ) -> WidgetResponse {
         let label_str = label.into();
         let tag = self.tag_for(&label_str);
-        self.menu_action_button_tagged(label_str, tag, bg_color, text_color)
+        self.menu_action_button_tagged(None, label_str, tag, bg_color, text_color)
     }
-
-    /// Emits a prominent top menu action button with an explicit semantic interaction tag.
-    ///
-    /// # Arguments
-    /// * `label` - Caption text on the action button.
-    /// * `tag` - Explicit semantic identifier constant inspected during execution dispatch.
-    /// * `bg_color` - Base idle background color.
-    /// * `text_color` - Label text color.
+    /// Emits a styled right-aligned menubar action button with an optional leading [`UiIcon`].
     pub fn menu_action_button_tagged(
         &mut self,
+        icon: Option<UiIcon>,
         label: impl Into<String>,
         tag: u64,
         bg_color: Color,
@@ -148,20 +142,22 @@ impl<'a> UiScope<'a> {
         }
         let _ = self.tree.add_child(self.parent, node_id);
         let (clicked, hovered, _) = self.check_interaction(node_id);
-
         let hover_bg = Color::lerp(bg_color, Color::WHITE, 0.18);
-
         if let Some(node) = self.tree.get_mut(node_id) {
             node.interactive = true;
             node.cursor = Some(WidgetCursor::Pointer);
-            node.set_text(label_str);
             node.font_size = 11.0;
             node.line_height = 13.0;
             node.text_align = TextAlign::Center;
             node.text_color = text_color;
             node.hover_text_color = Some(Color::WHITE);
+            if icon.is_none() {
+                node.set_text(&label_str);
+            }
             node.set_style(
                 Style::new()
+                    .flex_row()
+                    .gap(5.0)
                     .height(24.0)
                     .padding_insets(Insets::new(3.0, 12.0, 3.0, 12.0))
                     .background(bg_color)
@@ -170,6 +166,18 @@ impl<'a> UiScope<'a> {
                     .align_items(AlignItems::Center)
                     .justify_content(JustifyContent::Center)
                     .flex_shrink(0.0),
+            );
+        }
+        if let Some(ui_icon) = icon {
+            let mut inner = self.child_scope(node_id);
+            inner.ui_icon(ui_icon, text_color, 12.0);
+            inner.label_styled_passive(
+                "MenuBarActionText",
+                label_str,
+                11.0,
+                text_color,
+                TextAlign::Left,
+                Style::new(),
             );
         }
         WidgetResponse::new(node_id, clicked, hovered, false)
@@ -213,18 +221,11 @@ impl<'a> UiScope<'a> {
         let _ = self.tree.add_child(self.parent, node_id);
     }
 
-    /// Emits an industrial desktop window control button (Minimize, Maximize, Close).
-    ///
-    /// Close buttons apply an elevated danger hover tint, while standard controls
-    /// apply subtle toolbar hover lightening derived from theme tokens.
-    ///
-    /// # Arguments
-    /// * `tag` - Interaction tag identifier for hit-testing and event tracking.
-    /// * `label` - Text glyph on the control button (e.g. `—`, `□`, `✕`).
-    /// * `is_close` - Whether this button represents the window close action.
+    /// Emits a desktop window control button with an optional [`UiIcon`].
     pub fn menu_window_button(
         &mut self,
         tag: u64,
+        icon: Option<UiIcon>,
         label: impl Into<String>,
         is_close: bool,
     ) -> WidgetResponse {
@@ -241,18 +242,18 @@ impl<'a> UiScope<'a> {
         }
         let _ = self.tree.add_child(self.parent, node_id);
         let (clicked, hovered, _) = self.check_interaction(node_id);
-
         let theme = self.theme();
         let hover_bg = if is_close {
             theme.danger
         } else {
             theme.button_hover_bg
         };
-
         if let Some(node) = self.tree.get_mut(node_id) {
             node.interactive = true;
             node.cursor = Some(WidgetCursor::Pointer);
-            node.set_text(label_str);
+            if icon.is_none() {
+                node.set_text(label_str);
+            }
             node.font_size = 11.0;
             node.line_height = 13.0;
             node.text_align = TextAlign::Center;
@@ -269,6 +270,10 @@ impl<'a> UiScope<'a> {
                     .justify_content(JustifyContent::Center)
                     .flex_shrink(0.0),
             );
+        }
+        if let Some(ui_icon) = icon {
+            self.child_scope(node_id)
+                .ui_icon(ui_icon, theme.text_secondary, 12.0);
         }
         WidgetResponse::new(node_id, clicked, hovered, false)
     }
