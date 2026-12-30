@@ -616,5 +616,9 @@ mod tests {
         assert_eq!(physics.entity_to_body[&e_keep], keep_handle);
         assert!(physics.rigid_body_set.get(keep_handle).is_some());
         assert!(!physics.entity_to_collider_scale.contains_key(&e_drop));
+        assert_eq!(physics.remove_despawned_entities(&[]), 0);
+
+        let e_unknown = world.spawn((Position::zero(),));
+        assert_eq!(physics.remove_despawned_entities(&[e_unknown]), 0);
     }
 }
