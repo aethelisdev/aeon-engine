@@ -17,7 +17,7 @@ impl HostStateBuffer {
     /// Queues `LineScriptCommand::SetEnabled` for a valid entity.
     pub fn queue_line_set_enabled(&mut self, entity_bits: u64, enabled: bool) {
         if Entity::from_bits(entity_bits).is_some() {
-            self.push_ext_cmd(LineScriptCommand::SetEnabled {
+            self.push_ext_cmd_direct(LineScriptCommand::SetEnabled {
                 entity_bits,
                 enabled,
             });
@@ -46,7 +46,7 @@ impl HostStateBuffer {
         if !validate_line_points_3d(&points, MAX_LINE_POINTS_PER_CALL) {
             return 0;
         }
-        self.push_ext_cmd(LineScriptCommand::SetPoints {
+        self.push_ext_cmd_direct(LineScriptCommand::SetPoints {
             entity_bits,
             points,
         });
@@ -73,7 +73,7 @@ impl HostStateBuffer {
         if !validate_line_points_2d(&points, z, MAX_LINE_POINTS_PER_CALL) {
             return 0;
         }
-        self.push_ext_cmd(LineScriptCommand::SetPoints2D {
+        self.push_ext_cmd_direct(LineScriptCommand::SetPoints2D {
             entity_bits,
             points,
             z,
@@ -87,7 +87,7 @@ impl HostStateBuffer {
             return;
         }
         if let Some(clean) = sanitize_line_point(point) {
-            self.push_ext_cmd(LineScriptCommand::SetPoint {
+            self.push_ext_cmd_direct(LineScriptCommand::SetPoint {
                 entity_bits,
                 index: index as usize,
                 point: clean,
@@ -100,7 +100,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_some()
             && let Some(clean) = sanitize_line_width(width)
         {
-            self.push_ext_cmd(LineScriptCommand::SetWidthMultiplier {
+            self.push_ext_cmd_direct(LineScriptCommand::SetWidthMultiplier {
                 entity_bits,
                 width: clean,
             });
@@ -112,7 +112,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_some()
             && let Some(clean) = sanitize_line_uv_scroll(scroll)
         {
-            self.push_ext_cmd(LineScriptCommand::SetUvScroll {
+            self.push_ext_cmd_direct(LineScriptCommand::SetUvScroll {
                 entity_bits,
                 scroll: clean,
             });
@@ -124,7 +124,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_some()
             && let Some(clean) = sanitize_line_emissive(intensity)
         {
-            self.push_ext_cmd(LineScriptCommand::SetEmissiveIntensity {
+            self.push_ext_cmd_direct(LineScriptCommand::SetEmissiveIntensity {
                 entity_bits,
                 intensity: clean,
             });
@@ -134,7 +134,7 @@ impl HostStateBuffer {
     /// Queues `LineScriptCommand::SetClosedLoop`.
     pub fn queue_line_set_closed_loop(&mut self, entity_bits: u64, closed: bool) {
         if Entity::from_bits(entity_bits).is_some() {
-            self.push_ext_cmd(LineScriptCommand::SetClosedLoop {
+            self.push_ext_cmd_direct(LineScriptCommand::SetClosedLoop {
                 entity_bits,
                 closed,
             });
@@ -144,7 +144,7 @@ impl HostStateBuffer {
     /// Queues `LineScriptCommand::SetSorting`.
     pub fn queue_line_set_sorting(&mut self, entity_bits: u64, layer: i32, order: i32) {
         if Entity::from_bits(entity_bits).is_some() {
-            self.push_ext_cmd(LineScriptCommand::SetSorting {
+            self.push_ext_cmd_direct(LineScriptCommand::SetSorting {
                 entity_bits,
                 sorting_layer: Some(layer),
                 order_in_layer: Some(order),
@@ -157,7 +157,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_some()
             && Entity::from_bits(target_entity_bits).is_some()
         {
-            self.push_ext_cmd(LineScriptCommand::BakeToModel {
+            self.push_ext_cmd_direct(LineScriptCommand::BakeToModel {
                 entity_bits,
                 target_entity_bits,
             });
@@ -169,7 +169,7 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_some()
             && let Some(clean) = sanitize_line_tolerance(tolerance)
         {
-            self.push_ext_cmd(LineScriptCommand::BakeToCollider2D {
+            self.push_ext_cmd_direct(LineScriptCommand::BakeToCollider2D {
                 entity_bits,
                 tolerance: clean,
             });

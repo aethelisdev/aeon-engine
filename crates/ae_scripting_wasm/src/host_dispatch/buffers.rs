@@ -210,6 +210,16 @@ impl HostStateBuffer {
         }
     }
 
+    /// Pushes an extension command that does not require symbol remapping without boxing on the
+    /// direct single-thread execution path.
+    pub(super) fn push_ext_cmd_direct<T: ExtensionCommand>(&mut self, cmd: T) {
+        if self.sharded {
+            self.shard.push_ext_command(Box::new(cmd));
+        } else {
+            self.ext_commands.push(cmd);
+        }
+    }
+
     fn push_debug_shape(&mut self, shape: ScriptDebugShape) {
         if self.sharded {
             self.shard.push_debug_shape(shape);

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Safe-Rust benchmark measuring `queue_line_set_points_2d` host FFI copy & queue latency for
+//! Safe-Rust benchmark measuring `queue_line_set_points_2d` host FFI copy, queue push
+//! (direct unboxed on non-sharded ticks), and ECS `LineRenderer` flush for
 //! 50 dynamic ropes × 24 2D control points per frame.
 
 use std::hint::black_box;
 use std::io::Write;
 use std::time::Instant;
 
-use ae_ecs::World;
+use ae_ecs::{Entity, World};
+use ae_plugin_api::LineRenderer;
 use ae_scripting::LineScriptCommand;
 use ae_scripting_wasm::HostStateBuffer;
 
@@ -17,10 +19,33 @@ const POINTS_PER_ROPE: usize = 24;
 const WARMUP_ITERS: usize = 10;
 const MEASURE_ITERS: usize = 100;
 
+fn flush_set_points_2d(world: &mut World, cmds: Vec<LineScriptCommand>) -> usize {
+    let mut applied = 0_usize;
+    for cmd in cmds {
+        if let LineScriptCommand::SetPoints2D {
+            entity_bits,
+            points,
+            z,
+        } = cmd
+            && let Some(entity) = Entity::from_bits(entity_bits)
+            && let Ok(line) = world.get_mut::<LineRenderer>(entity)
+        {
+            line.points.clear();
+            line.points.reserve(points.len());
+            for [x, y] in points {
+                line.points.push([x, y, z]);
+            }
+            line.bump_revision();
+            applied += 1;
+        }
+    }
+    applied
+}
+
 fn main() {
     let mut world = World::new();
     let entity_bits: Vec<u64> = (0..ROPES)
-        .map(|_| world.spawn(()).to_bits().get())
+        .map(|_| world.spawn((LineRenderer::default(),)).to_bits().get())
         .collect();
     let pts: Vec<[f32; 2]> = (0..POINTS_PER_ROPE)
         .map(|i| [i as f32 * 0.25, (i as f32 * 0.3).sin()])
@@ -38,24 +63,25 @@ fn main() {
                 0.0,
             ));
         }
-        black_box(host.ext_commands.drain::<LineScriptCommand>());
+        let cmds = host.ext_commands.drain::<LineScriptCommand>();
+        black_box(flush_set_points_2d(&mut world, cmds));
     }
 
     let mut samples = Vec::with_capacity(MEASURE_ITERS);
-    let mut total_ok = 0_usize;
+    let mut last_applied = 0_usize;
     for _ in 0..MEASURE_ITERS {
         let start = Instant::now();
         for &bits in &entity_bits {
-            total_ok += host.queue_line_set_points_2d(
+            black_box(host.queue_line_set_points_2d(
                 black_box(guest_bytes),
                 bits,
                 0,
                 POINTS_PER_ROPE as i32,
                 0.0,
-            ) as usize;
+            ));
         }
-        let drained = black_box(host.ext_commands.drain::<LineScriptCommand>());
-        total_ok += drained.len();
+        let cmds = host.ext_commands.drain::<LineScriptCommand>();
+        last_applied = black_box(flush_set_points_2d(&mut world, cmds));
         samples.push(start.elapsed().as_secs_f64() * 1_000.0);
     }
 
@@ -71,11 +97,21 @@ fn main() {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(
         out,
-        "| {:44} | {:6.3} ms | {:6.3} ms | {:6.3} ms | {} (ok={}) |",
-        "50 ropes x 24 pts (WASM set_points_2d)", avg_ms, p95, 0.08, status, total_ok
+        "=== ae_scripting_wasm LineRenderer FFI + Flush Benchmark ==="
     );
     let _ = writeln!(
         out,
-        "Note: queue_line_set_points_2d allocates 1 Vec<[f32;2]> + 1 Box<dyn ExtensionCommand> per call (disclosed per Rule 13)."
+        "| {:46} | {:9} | {:9} | {:9} | {:10} |",
+        "Scenario", "Avg", "P95", "Budget", "Status",
+    );
+    let _ = writeln!(out, "| :--- | :---: | :---: | :---: | :--- |");
+    let _ = writeln!(
+        out,
+        "| {:46} | {:6.3} ms | {:6.3} ms | {:6.3} ms | {} (n={}) |",
+        "50 ropes x 24 pts (FFI copy + ECS flush)", avg_ms, p95, 0.08, status, last_applied
+    );
+    let _ = writeln!(
+        out,
+        "Alloc note: 0 Box allocs on direct path (push_ext_cmd_direct); 1 Vec<[f32;2]>/call remains in read_guest_pod_vec (disclosed per Rule 13)."
     );
 }
