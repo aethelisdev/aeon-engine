@@ -7,8 +7,8 @@
 //! and 3D sessions never carry 2D physics debug snapshots or 2D handles.
 
 use ae_gizmos::{
-    DebugLineVertex, Gizmo2D, Physics2DGizmoTool, RootMotionTrailPoint, RootMotionWarpGizmoMarker,
-    TransformGizmo,
+    DebugLineVertex, Gizmo2D, LineEditTool, Physics2DGizmoTool, RootMotionTrailPoint,
+    RootMotionWarpGizmoMarker, TransformGizmo,
 };
 use ae_gizmos_render::{BillboardSystem, DebugRenderer, Gizmo2DRenderer, GizmoRenderer};
 
@@ -66,6 +66,8 @@ pub struct EditorGizmos {
     debug_depth: Option<wgpu::TextureFormat>,
     /// MSAA sample count currently bound by `debug`'s pipeline (`1` for 2D, `scene_msaa` for 3D).
     debug_msaa: u32,
+    /// Interactive `LineRenderer` viewport authoring state (multi-select, append, simplify preview).
+    pub line_edit: LineEditTool,
     /// Reusable scratch buffer storing per-frame dynamic debug/gizmo lines.
     pub debug_lines_scratch: Vec<DebugLineVertex>,
 }
@@ -110,6 +112,7 @@ impl EditorGizmos {
             debug_format,
             debug_depth,
             debug_msaa,
+            line_edit: LineEditTool::new(),
             debug_lines_scratch: Vec::new(),
         }
     }

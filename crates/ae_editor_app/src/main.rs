@@ -19,6 +19,7 @@ pub mod mcp_viewport_bridge;
 #[cfg(feature = "mcp")]
 pub mod mcp_world_bridge;
 pub mod render_pass;
+pub mod render_pass_line;
 pub mod render_pass_root_motion;
 pub mod scripting;
 pub mod secondary_windows_host;

@@ -59,6 +59,7 @@ impl EditorSession {
             .as_2d()
             .is_some_and(|g| g.physics_2d_handles.is_dragging())
             && self.editor.gizmo_dragging;
+        self.handle_line_edit_cursor_moved();
         let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
         ae_editor::interactions::handle_cursor_moved(
             &mut self.editor,
@@ -250,6 +251,9 @@ impl EditorSession {
                 .window
                 .detached_viewport_scale
                 .unwrap_or_else(|| self.ui.scale_factor());
+            if self.handle_line_edit_mouse_click(button, state) {
+                return;
+            }
             let is_detached = self.window.detached_viewport_scale.is_some();
             let ui_ref = &self.ui;
             let is_point_over_ui = move |pos| !is_detached && ui_ref.wants_pointer_at(pos);

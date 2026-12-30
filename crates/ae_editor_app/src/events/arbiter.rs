@@ -357,6 +357,9 @@ impl InputArbiter {
                 || session.window.mode == EngineMode::Play
                 || !session.ui.wants_keyboard_input())
         {
+            if session.handle_line_edit_key(key, state) {
+                return;
+            }
             session.core.input.process_key_event(key, state);
             if session.window.mode == EngineMode::Play && state == ElementState::Pressed {
                 if ae_app::simulation_host::ui::capture_listening_keybinds(

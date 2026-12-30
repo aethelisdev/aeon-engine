@@ -5,6 +5,7 @@
 
 pub mod arbiter;
 pub mod handlers;
+pub mod line_edit;
 #[cfg(test)]
 pub mod tests;
 

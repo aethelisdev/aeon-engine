@@ -163,6 +163,7 @@ impl EditorSession {
             if is_2d {
                 self.populate_2d_physics_debug_and_handles(include_colliders);
             }
+            self.populate_line_edit_overlay(include_colliders);
             self.gizmos.debug.collect_lines_with_scripts(
                 ae_gizmos_render::DebugCollectParams {
                     device: &self.render.render_state.device,
