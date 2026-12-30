@@ -43,6 +43,7 @@ fn test_gpu_local_transform_eligibility_and_aabb_projection() {
     let moved = Mat4::from_translation(Vec3::new(10.0, 2.0, -5.0));
     let uniform = Mat4::from_scale(Vec3::splat(3.0));
     let non_uniform = Mat4::from_scale(Vec3::new(3.0, 1.0, 1.0));
+    let mirrored = Mat4::from_scale(Vec3::splat(-1.0));
     let singular = Mat4::from_scale(Vec3::new(0.0, f32::NAN, 1.0));
 
     assert!(!can_use_gpu_local_transform(LineSpace::World, moved, true));
@@ -51,6 +52,11 @@ fn test_gpu_local_transform_eligibility_and_aabb_projection() {
         LineSpace::Local,
         uniform,
         false
+    ));
+    assert!(!can_use_gpu_local_transform(
+        LineSpace::Local,
+        mirrored,
+        true
     ));
     assert!(!can_use_gpu_local_transform(
         LineSpace::Local,

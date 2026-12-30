@@ -45,8 +45,16 @@ pub fn can_use_gpu_local_transform(
     world_matrix: Mat4,
     scale_width_with_transform: bool,
 ) -> bool {
-    matches!(space, LineSpace::Local)
-        && (scale_width_with_transform || !has_non_uniform_scale(world_matrix))
+    if !matches!(space, LineSpace::Local) {
+        return false;
+    }
+    let det = glam::Mat3::from_mat4(world_matrix).determinant();
+    if !det.is_finite() || det <= 0.0 {
+        // Mirrored (det < 0) or singular matrices fall back to CPU world-space baking so
+        // ribbon winding, normals, and tangent handedness stay exact.
+        return false;
+    }
+    scale_width_with_transform || !has_non_uniform_scale(world_matrix)
 }
 
 /// Transforms a local-space [`LineAabb`] into a conservative world-space bounding box by
