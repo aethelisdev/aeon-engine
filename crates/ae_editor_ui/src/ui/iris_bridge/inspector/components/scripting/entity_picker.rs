@@ -31,7 +31,10 @@ fn finalize_entity_guid_options(
     (cur_idx, mut labels, mut guids, found): (usize, Vec<String>, Vec<EntityGuid>, bool),
 ) -> (usize, Vec<String>, Vec<EntityGuid>) {
     if !found && current != EntityGuid::NIL {
-        labels.push(format!("Missing ({:08X})", current.as_u128() as u32));
+        labels.push(format!(
+            "Missing #{:04X}",
+            (current.as_u128() as u32) & 0xFFFF
+        ));
         guids.push(current);
         (guids.len() - 1, labels, guids)
     } else {

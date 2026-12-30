@@ -86,12 +86,13 @@ fn draw_render_mode_fields(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
         &mut line.shadow_mode,
         mapping::idx_to_shadow,
     );
-    fields::prop_f32(
-        scope,
-        "Shadow Bias",
-        &mut line.shadow_bias,
-        0.0..=0.1,
-        0.0005,
+    scope.add(
+        NumericDrag::new("Shadow Bias", &mut line.shadow_bias)
+            .range(0.0..=0.1)
+            .speed(0.0005)
+            .decimals(4)
+            .label_width(crate::ui::iris_bridge::inspector::types::DEFAULT_INSPECTOR_LABEL_WIDTH)
+            .box_width(fields::INSPECTOR_CONTROL_WIDTH),
     );
     fields::prop_bool(scope, "Recv Shadows", &mut line.receive_shadows);
 }
@@ -255,7 +256,7 @@ fn draw_texture_and_sorting(
     draw_asset_handle_slot(
         scope,
         entity,
-        "Custom Shader",
+        "Shader",
         LineAssetSlot::CustomShader,
         &mut line.custom_shader,
         action_bus,

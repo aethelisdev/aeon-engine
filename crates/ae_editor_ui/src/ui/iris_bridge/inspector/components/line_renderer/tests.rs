@@ -160,7 +160,7 @@ fn test_line_renderer_preserves_single_probe_slots_and_stop_hdr_alpha_fields() {
     assert!(texts.iter().any(|t| t == "Stop HDR"));
     assert!(texts.iter().any(|t| t == "Stop Alpha"));
     assert!(texts.iter().any(|t| t == "Texture"));
-    assert!(texts.iter().any(|t| t == "Custom Shader"));
+    assert!(texts.iter().any(|t| t == "Shader"));
     assert!(texts.iter().any(|t| t == "Mat Source"));
     assert!(texts.iter().any(|t| t == "Probe Entity"));
     assert!(
