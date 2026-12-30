@@ -20,33 +20,74 @@ fn splitter_style() -> Style {
         .hover_background(Color::rgba(0.16, 0.72, 0.66, 0.85))
 }
 
-/// Applies horizontal pointer drag delta onto `width`, clamping within `[MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH]`.
+/// Applies horizontal pointer drag delta onto `width`, clamping within `[min_width, max_width]`.
 #[must_use]
-pub(crate) fn apply_pane_resize_delta(width: f32, delta_x: f32, grow_on_left_drag: bool) -> f32 {
+pub(crate) fn apply_pane_resize_delta_clamped(
+    width: f32,
+    delta_x: f32,
+    grow_on_left_drag: bool,
+    min_width: f32,
+    max_width: f32,
+) -> f32 {
     if !width.is_finite() || !delta_x.is_finite() {
         return if width.is_finite() {
-            width.clamp(MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH)
+            width.clamp(min_width, max_width)
         } else {
-            MIN_SIDE_PANE_WIDTH
+            min_width
         };
     }
     if grow_on_left_drag {
-        (width - delta_x).clamp(MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH)
+        (width - delta_x).clamp(min_width, max_width)
     } else {
-        (width + delta_x).clamp(MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH)
+        (width + delta_x).clamp(min_width, max_width)
     }
+}
+
+/// Applies horizontal pointer drag delta onto `width`, clamping within `[MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH]`.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn apply_pane_resize_delta(width: f32, delta_x: f32, grow_on_left_drag: bool) -> f32 {
+    apply_pane_resize_delta_clamped(
+        width,
+        delta_x,
+        grow_on_left_drag,
+        MIN_SIDE_PANE_WIDTH,
+        MAX_SIDE_PANE_WIDTH,
+    )
+}
+
+/// Configuration for a shared 6px draggable vertical pane splitter.
+pub(crate) struct PaneSplitterSpec {
+    /// Debug widget name placed in the UI tree.
+    pub(crate) name: &'static str,
+    /// Persistent semantic tag tracking pointer capture across rebuilds.
+    pub(crate) tag: u64,
+    /// Minimum allowed pane width in logical pixels.
+    pub(crate) min_width: f32,
+    /// Maximum allowed pane width in logical pixels.
+    pub(crate) max_width: f32,
+    /// When `true`, dragging left increases width (right-hand side panes).
+    pub(crate) grow_on_left_drag: bool,
+    /// Dock panel invalidated when drag delta changes pane width.
+    pub(crate) panel_id: PanelId,
 }
 
 fn handle_splitter_interaction(
     interaction: (bool, bool, Option<Point>),
     width: &mut f32,
-    grow_on_left_drag: bool,
+    spec: &PaneSplitterSpec,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     interaction.2.into_iter().for_each(|delta| {
         if delta.x.abs() > f32::EPSILON && delta.x.is_finite() {
-            *width = apply_pane_resize_delta(*width, delta.x, grow_on_left_drag);
-            notifier.tag_redraw(PanelId::UiDesigner);
+            *width = apply_pane_resize_delta_clamped(
+                *width,
+                delta.x,
+                spec.grow_on_left_drag,
+                spec.min_width,
+                spec.max_width,
+            );
+            notifier.tag_redraw(spec.panel_id);
         }
     });
 }
@@ -55,18 +96,35 @@ fn apply_splitter_from_id(
     id: WidgetId,
     scope: &UiScope<'_>,
     width: &mut f32,
-    grow_on_left_drag: bool,
+    spec: &PaneSplitterSpec,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    handle_splitter_interaction(
-        scope.check_interaction(id),
+    handle_splitter_interaction(scope.check_interaction(id), width, spec, notifier);
+}
+
+/// Emits a 6px `ColResize` drag bar resizing one adjacent side pane for any dock panel.
+pub(crate) fn emit_vertical_pane_splitter_for_panel(
+    scope: &mut UiScope<'_>,
+    spec: PaneSplitterSpec,
+    width: &mut f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    apply_splitter_from_id(
+        scope.canvas_named(
+            spec.name,
+            splitter_style(),
+            WidgetRole::Default,
+            spec.tag,
+            Some(WidgetCursor::ColResize),
+        ),
+        scope,
         width,
-        grow_on_left_drag,
+        &spec,
         notifier,
     );
 }
 
-/// Emits a 6px `ColResize` drag bar resizing one adjacent side pane declaratively.
+/// Emits a 6px `ColResize` drag bar resizing one adjacent UI Designer side pane declaratively.
 pub(crate) fn emit_vertical_pane_splitter(
     scope: &mut UiScope<'_>,
     tag: u64,
@@ -74,17 +132,17 @@ pub(crate) fn emit_vertical_pane_splitter(
     grow_on_left_drag: bool,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    apply_splitter_from_id(
-        scope.canvas_named(
-            "UiDesignerPaneSplitter",
-            splitter_style(),
-            WidgetRole::Default,
-            tag,
-            Some(WidgetCursor::ColResize),
-        ),
+    emit_vertical_pane_splitter_for_panel(
         scope,
+        PaneSplitterSpec {
+            name: "UiDesignerPaneSplitter",
+            tag,
+            min_width: MIN_SIDE_PANE_WIDTH,
+            max_width: MAX_SIDE_PANE_WIDTH,
+            grow_on_left_drag,
+            panel_id: PanelId::UiDesigner,
+        },
         width,
-        grow_on_left_drag,
         notifier,
     );
 }
