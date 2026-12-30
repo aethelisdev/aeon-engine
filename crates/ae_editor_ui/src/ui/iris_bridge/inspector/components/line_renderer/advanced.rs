@@ -3,20 +3,27 @@
 
 //! Pure declarative Inspector controls for advanced 3D `LineRenderer` geometry:
 //! cross-sections (`Planar`, `MultiPlane`, `Tube`, `CustomProfile` inline vertices), signed
-//! twist curve endpoints, per-point attribute inline editors, and independent `uv1` controls.
+//! `twist_curve` `CurveEditor`, per-point attribute inline editors (`width_scale`, `twist_rad`,
+//! and HDR/RGBA `color`), and independent `uv1` controls with asset picker slots.
 //!
 //! Strictly adheres to Rule 1.6 (zero imperative `let` statements) and Rule 5.3 (`<= 16` spaces).
 
-use ae_plugin_api::{
-    LineCrossSection, LinePointAttributes, LineRenderer, LineTextureMode, WidthKey,
-};
+use ae_plugin_api::{LineCrossSection, LinePointAttributes, LineRenderer, LineTextureMode};
 use irisui::core::StackString;
 use irisui::prelude::*;
+use irisui::workbench::ActionBus;
 
-use super::card::{draw_slot_row, draw_u8_field, fmt_asset_handle};
+use super::card::{draw_asset_handle_slot, draw_u8_field};
+use super::editors::{
+    apply_curve_keys_to, collect_curve_keys_from, draw_curve_widget, draw_hdr_rgba_fields,
+    draw_truncation_notice,
+};
 use super::mapping;
 use crate::ui::iris_bridge::inspector::fields;
+use crate::ui::line_renderer_types::{LineAssetSlot, LineRendererEditorState};
+use crate::ui::types::EngineUiAction;
 
+const TAG_LINE_TWIST_CURVE: u64 = UiTag::from_str("ae.inspector.line.twist_curve").raw();
 const MAX_INLINE_PROFILE_ROWS: usize = 16;
 const MAX_INLINE_ATTR_ROWS: usize = 16;
 
@@ -46,94 +53,128 @@ pub(crate) fn draw_cross_section_fields(scope: &mut UiScope<'_>, line: &mut Line
         LineCrossSection::Tube { sides } => {
             draw_u8_field(scope, "Tube Sides", sides, 3..=32);
         }
-        LineCrossSection::CustomProfile(pts) => draw_custom_profile_editor(scope, pts),
+        LineCrossSection::CustomProfile(_) => draw_custom_profile_editor(scope, line),
     }
 }
 
-fn draw_custom_profile_editor(scope: &mut UiScope<'_>, pts: &mut Vec<[f32; 2]>) {
+fn draw_custom_profile_editor(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
     scope
         .row_with()
         .gap(4.0)
         .align_items(AlignItems::Center)
-        .show(|row| draw_profile_toolbar(row, pts));
-    for idx in 0..pts.len().min(MAX_INLINE_PROFILE_ROWS) {
+        .show(|row| draw_profile_toolbar(row, line));
+    match &mut line.cross_section {
+        LineCrossSection::CustomProfile(pts) => draw_profile_vertex_rows(scope, pts),
+        LineCrossSection::Planar
+        | LineCrossSection::MultiPlane { .. }
+        | LineCrossSection::Tube { .. } => {}
+    }
+}
+
+fn draw_profile_vertex_rows(scope: &mut UiScope<'_>, pts: &mut [[f32; 2]]) {
+    for (idx, pt) in pts.iter_mut().enumerate().take(MAX_INLINE_PROFILE_ROWS) {
         fields::prop_vec2(
             scope,
             fmt_indexed_label("V", idx).as_str(),
-            &mut pts[idx],
+            pt,
             ["S", "N"],
             0.02,
         );
     }
+    scope.when(pts.len() > MAX_INLINE_PROFILE_ROWS, |s| {
+        draw_truncation_notice(s, "LineProfileTruncated", "Showing first 16 verts");
+    });
 }
 
-fn draw_profile_toolbar(row: &mut UiScope<'_>, pts: &mut Vec<[f32; 2]>) {
+fn push_profile_vertex(line: &mut LineRenderer) {
+    match &mut line.cross_section {
+        LineCrossSection::CustomProfile(pts) => {
+            pts.push([0.0, 0.5]);
+            line.bump_revision();
+        }
+        LineCrossSection::Planar
+        | LineCrossSection::MultiPlane { .. }
+        | LineCrossSection::Tube { .. } => {}
+    }
+}
+
+fn pop_profile_vertex(line: &mut LineRenderer) {
+    match &mut line.cross_section {
+        LineCrossSection::CustomProfile(pts) => {
+            if pts.pop().is_some() {
+                line.bump_revision();
+            }
+        }
+        LineCrossSection::Planar
+        | LineCrossSection::MultiPlane { .. }
+        | LineCrossSection::Tube { .. } => {}
+    }
+}
+
+fn profile_vertex_count(line: &LineRenderer) -> usize {
+    match &line.cross_section {
+        LineCrossSection::CustomProfile(pts) => pts.len(),
+        _ => 0,
+    }
+}
+
+fn draw_profile_toolbar(row: &mut UiScope<'_>, line: &mut LineRenderer) {
     row.label_styled_passive(
         "LineProfileCount",
-        fmt_count_label("Verts", pts.len()).as_str(),
+        fmt_count_label("Verts", profile_vertex_count(line)).as_str(),
         10.5,
         row.theme().text_muted,
         TextAlign::Left,
         Style::new().height(18.0),
     );
-    row.small_button("+ Vert##line_prof_add").on_click(|| {
-        pts.push([0.0, 0.5]);
-    });
-    row.small_button("- Vert##line_prof_pop").on_click(|| {
-        pts.pop();
-    });
+    row.small_button("+ Vert##line_prof_add")
+        .on_click(|| push_profile_vertex(line));
+    row.small_button("- Vert##line_prof_pop")
+        .on_click(|| pop_profile_vertex(line));
 }
 
-/// Draws `"Twist & Point Attrs"` controls for signed twist endpoints and per-point overrides.
-pub(crate) fn draw_twist_and_attrs_section(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+/// Draws `"Twist & Point Attrs"` with a full signed [`CurveEditor`] for `twist_curve` and
+/// inline per-point `width_scale`, `twist_rad`, and HDR/RGBA `color` controls.
+pub(crate) fn draw_twist_and_attrs_section(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    line: &mut LineRenderer,
+    ui_state: &mut LineRendererEditorState,
+) {
     fields::sub_foldout(
         scope,
         "line_twist_attrs",
         "Twist & Point Attrs",
         false,
         |s| {
-            ensure_twist_endpoints(s, line);
+            draw_twist_curve_editor(s, entity, line, ui_state);
             draw_point_attr_section(s, line);
         },
     );
 }
 
-fn set_twist_start(line: &mut LineRenderer, next: f32) {
-    if line.twist_curve.keys.is_empty() {
-        line.twist_curve
-            .keys
-            .extend_from_slice(&[WidthKey::new(0.0, next), WidthKey::new(1.0, next)]);
-    } else {
-        line.twist_curve.keys[0].t = 0.0;
-        line.twist_curve.keys[0].value = next;
-    }
-    line.twist_curve.sanitize();
-    line.bump_revision();
-}
-
-fn set_twist_end(line: &mut LineRenderer, next: f32) {
-    if line.twist_curve.keys.len() < 2 {
-        line.twist_curve.keys.push(WidthKey::new(1.0, next));
-    } else {
-        line.twist_curve.keys.last_mut().into_iter().for_each(|k| {
-            k.t = 1.0;
-            k.value = next;
-        });
-    }
-    line.twist_curve.sanitize();
-    line.bump_revision();
-}
-
-fn ensure_twist_endpoints(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+fn draw_twist_curve_editor(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    line: &mut LineRenderer,
+    ui_state: &mut LineRendererEditorState,
+) {
     scope.edit_snapshot(
-        &line.twist_curve.sample(0.0),
-        |s, draft| fields::prop_f32(s, "Twist Start", draft, -12.56..=12.56, 0.05),
-        |_, next| set_twist_start(line, next),
-    );
-    scope.edit_snapshot(
-        &line.twist_curve.sample(1.0),
-        |s, draft| fields::prop_f32(s, "Twist End", draft, -12.56..=12.56, 0.05),
-        |_, next| set_twist_end(line, next),
+        &collect_curve_keys_from(&line.twist_curve.keys),
+        |s, draft| {
+            draw_curve_widget(
+                s,
+                TAG_LINE_TWIST_CURVE ^ entity.to_bits().get(),
+                (-12.56, 12.56),
+                draft,
+                &mut ui_state.twist_curve_state,
+            );
+        },
+        |_, updated| {
+            apply_curve_keys_to(&mut line.twist_curve.keys, updated);
+            line.twist_curve.sanitize();
+            line.bump_revision();
+        },
     );
 }
 
@@ -146,6 +187,9 @@ fn draw_point_attr_section(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
     for idx in 0..line.point_attributes.len().min(MAX_INLINE_ATTR_ROWS) {
         draw_single_point_attr(scope, idx, &mut line.point_attributes[idx]);
     }
+    scope.when(line.point_attributes.len() > MAX_INLINE_ATTR_ROWS, |s| {
+        draw_truncation_notice(s, "LineAttrsTruncated", "Showing first 16 attrs");
+    });
 }
 
 fn draw_point_attr_toolbar(row: &mut UiScope<'_>, line: &mut LineRenderer) {
@@ -163,30 +207,40 @@ fn draw_point_attr_toolbar(row: &mut UiScope<'_>, line: &mut LineRenderer) {
         line.bump_revision();
     });
     row.small_button("Clear##line_attr_clear").on_click(|| {
-        line.point_attributes.clear();
-        line.bump_revision();
+        if !line.point_attributes.is_empty() {
+            line.point_attributes.clear();
+            line.bump_revision();
+        }
     });
 }
 
 fn draw_single_point_attr(scope: &mut UiScope<'_>, idx: usize, attr: &mut LinePointAttributes) {
-    fields::prop_f32(
-        scope,
-        fmt_indexed_label("W", idx).as_str(),
-        &mut attr.width_scale,
-        0.0..=16.0,
-        0.05,
-    );
-    fields::prop_f32(
-        scope,
-        fmt_indexed_label("Tw", idx).as_str(),
-        &mut attr.twist_rad,
-        -12.56..=12.56,
-        0.05,
-    );
+    scope.with_id(idx, |s| {
+        fields::prop_f32(
+            s,
+            fmt_indexed_label("W", idx).as_str(),
+            &mut attr.width_scale,
+            0.0..=16.0,
+            0.05,
+        );
+        fields::prop_f32(
+            s,
+            fmt_indexed_label("Tw", idx).as_str(),
+            &mut attr.twist_rad,
+            -12.56..=12.56,
+            0.05,
+        );
+        draw_hdr_rgba_fields(s, fmt_indexed_label("C", idx).as_str(), &mut attr.color);
+    });
 }
 
 /// Draws `"UV1 Channel"` controls for independent secondary UV mapping, scale, scroll, and texture.
-pub(crate) fn draw_uv1_section(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+pub(crate) fn draw_uv1_section(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    line: &mut LineRenderer,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     fields::sub_foldout(scope, "line_uv1_channel", "UV1 Channel", false, |s| {
         fields::prop_combobox(
             s,
@@ -205,12 +259,13 @@ pub(crate) fn draw_uv1_section(scope: &mut UiScope<'_>, line: &mut LineRenderer)
             0.02,
         );
         fields::prop_vec2(s, "UV1 Scroll", &mut line.uv1.uv_scroll, ["U", "V"], 0.02);
-        draw_slot_row(
+        draw_asset_handle_slot(
             s,
+            entity,
             "UV1 Texture",
-            "Clear##line_uv1_tex_clear",
+            LineAssetSlot::Uv1Texture,
             &mut line.uv1.texture,
-            fmt_asset_handle,
+            action_bus,
         );
     });
 }

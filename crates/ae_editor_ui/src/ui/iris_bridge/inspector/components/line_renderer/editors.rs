@@ -16,6 +16,9 @@ const TAG_LINE_COLOR_GRADIENT: u64 = UiTag::from_str("ae.inspector.line.color_gr
 const MAX_INLINE_POINT_ROWS: usize = 16;
 
 /// Binds responsive [`CurveEditor`] with presets onto `line.width_curve` and bumps revision on edit.
+///
+/// Dynamically expands the upper visual bound when any key exceeds `2.0` so tall curves never
+/// clip inside the canvas.
 pub(crate) fn draw_width_curve_editor(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
@@ -23,37 +26,64 @@ pub(crate) fn draw_width_curve_editor(
     ui_state: &mut LineRendererEditorState,
 ) {
     scope.edit_snapshot(
-        &collect_curve_keys(line),
-        |s, draft| draw_curve_widget(s, entity, draft, ui_state),
-        |_, updated| apply_curve_keys(line, updated),
-    );
-}
-
-fn draw_curve_widget(
-    scope: &mut UiScope<'_>,
-    entity: ae_ecs::Entity,
-    draft: &mut Vec<CurveEditorKey>,
-    ui_state: &mut LineRendererEditorState,
-) {
-    scope.add(
-        CurveEditor::new(draft, &mut ui_state.curve_state)
-            .fill_width(96.0)
-            .value_range(0.0, 2.0)
-            .tag(TAG_LINE_WIDTH_CURVE ^ entity.to_bits().get()),
+        &collect_curve_keys_from(&line.width_curve.keys),
+        |s, draft| {
+            draw_curve_widget(
+                s,
+                TAG_LINE_WIDTH_CURVE ^ entity.to_bits().get(),
+                width_curve_upper_bound(draft),
+                draft,
+                &mut ui_state.curve_state,
+            );
+        },
+        |_, updated| {
+            apply_curve_keys_to(&mut line.width_curve.keys, updated);
+            line.width_curve.sanitize();
+            line.bump_revision();
+        },
     );
 }
 
 #[inline]
-fn collect_curve_keys(line: &LineRenderer) -> Vec<CurveEditorKey> {
-    line.width_curve
-        .keys
-        .iter()
+#[must_use]
+fn width_curve_upper_bound(keys: &[CurveEditorKey]) -> (f32, f32) {
+    (
+        0.0,
+        keys.iter()
+            .map(|k| k.value)
+            .filter(|v| v.is_finite())
+            .fold(2.0_f32, f32::max)
+            .max(2.0),
+    )
+}
+
+/// Renders a reusable [`CurveEditor`] bound onto a keyframe slice with custom `tag` and `range`.
+pub(crate) fn draw_curve_widget(
+    scope: &mut UiScope<'_>,
+    tag: u64,
+    range: (f32, f32),
+    draft: &mut Vec<CurveEditorKey>,
+    state: &mut CurveEditorState,
+) {
+    scope.add(
+        CurveEditor::new(draft, state)
+            .fill_width(96.0)
+            .value_range(range.0, range.1)
+            .tag(tag),
+    );
+}
+
+/// Converts [`WidthKey`] entries into widget [`CurveEditorKey`] values.
+#[inline]
+pub(crate) fn collect_curve_keys_from(keys: &[WidthKey]) -> Vec<CurveEditorKey> {
+    keys.iter()
         .map(|k| CurveEditorKey::with_tangents(k.t, k.value, k.in_tangent, k.out_tangent))
         .collect()
 }
 
-fn apply_curve_keys(line: &mut LineRenderer, updated: Vec<CurveEditorKey>) {
-    line.width_curve.keys = updated
+/// Writes edited [`CurveEditorKey`] values back into a [`WidthKey`] vector.
+pub(crate) fn apply_curve_keys_to(target: &mut Vec<WidthKey>, updated: Vec<CurveEditorKey>) {
+    *target = updated
         .into_iter()
         .map(|k| WidthKey {
             t: k.t,
@@ -62,8 +92,6 @@ fn apply_curve_keys(line: &mut LineRenderer, updated: Vec<CurveEditorKey>) {
             out_tangent: k.out_tangent,
         })
         .collect();
-    line.width_curve.sanitize();
-    line.bump_revision();
 }
 
 /// Binds responsive [`GradientEditor`] onto `line.color_gradient` and renders sRGB-aligned color,
@@ -128,20 +156,44 @@ fn draw_selected_gradient_stop(
 }
 
 fn draw_stop_color_hdr_alpha(scope: &mut UiScope<'_>, stop: &mut ColorStop) {
-    edit_stop_srgb_base(scope, stop, linear_peak(stop.color));
-    scope.edit_snapshot(
-        &linear_peak(stop.color),
-        |s, draft| fields::prop_f32(s, "Stop HDR", draft, 0.0..=20.0, 0.05),
-        |old_peak, new_peak| scale_stop_peak(stop, *old_peak, new_peak),
-    );
-    fields::prop_f32(scope, "Stop Alpha", &mut stop.color[3], 0.0..=1.0, 0.01);
+    draw_hdr_rgba_fields(scope, "Stop", &mut stop.color);
 }
 
-fn edit_stop_srgb_base(scope: &mut UiScope<'_>, stop: &mut ColorStop, peak: f32) {
+/// Renders sRGB-aligned base color picker (preserving popup alpha edits), HDR intensity gain,
+/// and direct alpha slider for a linear HDR RGBA color value.
+pub(crate) fn draw_hdr_rgba_fields(scope: &mut UiScope<'_>, prefix: &str, rgba: &mut [f32; 4]) {
+    edit_rgba_srgb_base(scope, prefix, rgba, linear_peak(*rgba));
     scope.edit_snapshot(
-        &linear_to_srgb_arr(stop.color, peak.max(1.0)),
-        |s, draft| fields::prop_color_rgba(s, "Stop Color", draft),
-        |_, next| apply_srgb_base_to_linear(stop, next, peak.max(1.0)),
+        &linear_peak(*rgba),
+        |s, draft| {
+            fields::prop_f32(
+                s,
+                format_hdr_label(prefix, "HDR").as_str(),
+                draft,
+                0.0..=20.0,
+                0.05,
+            );
+        },
+        |old_peak, new_peak| scale_rgba_peak(rgba, *old_peak, new_peak),
+    );
+    fields::prop_f32(
+        scope,
+        format_hdr_label(prefix, "Alpha").as_str(),
+        &mut rgba[3],
+        0.0..=1.0,
+        0.01,
+    );
+}
+
+fn format_hdr_label(prefix: &str, suffix: &str) -> StackString<24> {
+    StackString::from_args(format_args!("{prefix} {suffix}"))
+}
+
+fn edit_rgba_srgb_base(scope: &mut UiScope<'_>, prefix: &str, rgba: &mut [f32; 4], peak: f32) {
+    scope.edit_snapshot(
+        &linear_to_srgb_arr(*rgba, peak.max(1.0)),
+        |s, draft| fields::prop_color_rgba(s, format_hdr_label(prefix, "Color").as_str(), draft),
+        |_, next| apply_srgb_base_to_linear(rgba, next, peak.max(1.0)),
     );
 }
 
@@ -173,31 +225,44 @@ fn linear_to_srgb_arr(c: [f32; 4], scale: f32) -> [f32; 4] {
     ]
 }
 
-fn apply_srgb_base_to_linear(stop: &mut ColorStop, srgb: [f32; 4], scale: f32) {
-    stop.color[0] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+fn apply_srgb_base_to_linear(rgba: &mut [f32; 4], srgb: [f32; 4], scale: f32) {
+    rgba[0] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
         .to_linear()
         .r
         * scale;
-    stop.color[1] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+    rgba[1] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
         .to_linear()
         .g
         * scale;
-    stop.color[2] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
+    rgba[2] = Color::rgba(srgb[0], srgb[1], srgb[2], srgb[3])
         .to_linear()
         .b
         * scale;
+    rgba[3] = srgb[3].clamp(0.0, 1.0);
 }
 
-fn scale_stop_peak(stop: &mut ColorStop, old_peak: f32, new_peak: f32) {
+fn scale_rgba_peak(rgba: &mut [f32; 4], old_peak: f32, new_peak: f32) {
     if old_peak > 1e-5 {
-        stop.color[0] = (stop.color[0] / old_peak * new_peak).max(0.0);
-        stop.color[1] = (stop.color[1] / old_peak * new_peak).max(0.0);
-        stop.color[2] = (stop.color[2] / old_peak * new_peak).max(0.0);
+        rgba[0] = (rgba[0] / old_peak * new_peak).max(0.0);
+        rgba[1] = (rgba[1] / old_peak * new_peak).max(0.0);
+        rgba[2] = (rgba[2] / old_peak * new_peak).max(0.0);
     } else {
-        stop.color[0] = new_peak.max(0.0);
-        stop.color[1] = new_peak.max(0.0);
-        stop.color[2] = new_peak.max(0.0);
+        rgba[0] = new_peak.max(0.0);
+        rgba[1] = new_peak.max(0.0);
+        rgba[2] = new_peak.max(0.0);
     }
+}
+
+/// Renders a muted truncation warning when an inline list exceeds its display cap.
+pub(crate) fn draw_truncation_notice(scope: &mut UiScope<'_>, id: &str, text: &str) {
+    scope.label_styled_passive(
+        id,
+        text,
+        10.5,
+        scope.theme().text_muted,
+        TextAlign::Left,
+        Style::new().height(16.0),
+    );
 }
 
 /// Renders compact control-point readout, `+ Point` / `- Pop` / `Clear`, and inline XYZ editors
@@ -210,14 +275,7 @@ pub(crate) fn draw_points_controls(scope: &mut UiScope<'_>, line: &mut LineRende
         .take(MAX_INLINE_POINT_ROWS)
         .for_each(|(idx, pt)| draw_point_row(scope, idx, pt));
     scope.when(line.points.len() > MAX_INLINE_POINT_ROWS, |s| {
-        s.label_styled_passive(
-            "LinePointsTruncated",
-            "Showing first 16 pts",
-            10.5,
-            s.theme().text_muted,
-            TextAlign::Left,
-            Style::new().height(16.0),
-        );
+        draw_truncation_notice(s, "LinePointsTruncated", "Showing first 16 pts");
     });
 }
 

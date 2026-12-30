@@ -16,11 +16,12 @@ use irisui::workbench::ActionBus;
 
 use super::editors::{draw_color_gradient_editor, draw_points_controls, draw_width_curve_editor};
 use super::mapping;
-use crate::ui::iris_bridge::icons::ICON_LINE_RENDERER;
+use crate::ui::iris_bridge::icons::{ICON_FOLDER, ICON_LINE_RENDERER};
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section_with_bus;
+use crate::ui::iris_bridge::inspector::components::scripting::draw_entity_guid_selector;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
-use crate::ui::line_renderer_types::{LineRendererEditorState, LineUiAction};
+use crate::ui::line_renderer_types::{LineAssetSlot, LineRendererEditorState, LineUiAction};
 use crate::ui::types::EngineUiAction;
 
 const DEFAULT_BAKE_COLLIDER_TOLERANCE: f32 = 0.05;
@@ -181,71 +182,85 @@ pub(crate) fn draw_u8_field(
     );
 }
 
-pub(crate) fn draw_slot_row<T: Copy>(
+/// Renders a native pickable asset slot row bound onto an optional [`ae_plugin_api::AssetHandle`].
+///
+/// Clicking Pick emits [`LineUiAction::PickAssetSlot`] onto `action_bus`; clicking Clear resets
+/// `slot` to `None`.
+pub(crate) fn draw_asset_handle_slot(
     scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
     label: &str,
-    clear_tag: &'static str,
-    slot: &mut Option<T>,
-    fmt_fn: fn(T) -> StackString<32>,
+    slot_kind: LineAssetSlot,
+    slot: &mut Option<ae_plugin_api::AssetHandle>,
+    action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    scope.property_row_styled(label, Some(105.0), |col| {
-        col.row_with()
-            .gap(4.0)
-            .align_items(AlignItems::Center)
-            .show(|row| draw_slot_row_inner(row, clear_tag, slot, fmt_fn));
-    });
+    scope
+        .asset_slot_row(
+            AssetSlotConfig::untagged(
+                label,
+                slot.map(fmt_asset_handle)
+                    .as_ref()
+                    .map_or("", StackString::as_str),
+                "Select asset...",
+            )
+            .with_icon(ICON_FOLDER)
+            .with_clearable(slot.is_some()),
+        )
+        .on_pick(|| {
+            action_bus.emit(EngineUiAction::Line(LineUiAction::PickAssetSlot {
+                entity,
+                slot: slot_kind,
+            }));
+        })
+        .on_clear(|| {
+            *slot = None;
+        });
 }
 
-fn draw_slot_row_inner<T: Copy>(
-    row: &mut UiScope<'_>,
-    clear_tag: &'static str,
-    slot: &mut Option<T>,
-    fmt_fn: fn(T) -> StackString<32>,
-) {
-    row.label_styled_passive(
-        "LineSlotValue",
-        slot.map_or_else(|| StackString::from_args(format_args!("None")), fmt_fn)
-            .as_str(),
-        10.5,
-        row.theme().text_muted,
-        TextAlign::Left,
-        Style::new().height(18.0),
-    );
-    row.when(slot.is_some(), |r| {
-        r.button(clear_tag).on_click(|| *slot = None);
-    });
-}
-
+/// Formats an [`ae_plugin_api::AssetHandle`] compactly for slot readouts.
 pub(crate) fn fmt_asset_handle(h: ae_plugin_api::AssetHandle) -> StackString<32> {
     StackString::from_args(format_args!("Asset #{}", h.as_ffi_u32()))
 }
 
-fn fmt_entity_guid(g: EntityGuid) -> StackString<32> {
-    StackString::from_args(format_args!("{:08x}", (g.0 & 0xFFFF_FFFF) as u32))
+fn draw_optional_entity_guid_selector(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    label: &str,
+    slot: &mut Option<EntityGuid>,
+) {
+    draw_entity_guid_selector(
+        scope,
+        world,
+        label,
+        slot.unwrap_or(EntityGuid::NIL),
+        |next| *slot = (next != EntityGuid::NIL).then_some(next),
+    );
 }
 
-fn draw_texture_and_sorting(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
-    draw_slot_row(
+fn draw_texture_and_sorting(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    line: &mut LineRenderer,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    draw_asset_handle_slot(
         scope,
+        entity,
         "Texture",
-        "Clear##line_clr_tex",
+        LineAssetSlot::Texture,
         &mut line.texture,
-        fmt_asset_handle,
+        action_bus,
     );
-    draw_slot_row(
+    draw_asset_handle_slot(
         scope,
+        entity,
         "Custom Shader",
-        "Clear##line_clr_shd",
+        LineAssetSlot::CustomShader,
         &mut line.custom_shader,
-        fmt_asset_handle,
+        action_bus,
     );
-    draw_slot_row(
-        scope,
-        "Mat Source",
-        "Clear##line_clr_mat",
-        &mut line.material_source,
-        fmt_entity_guid,
-    );
+    draw_optional_entity_guid_selector(scope, world, "Mat Source", &mut line.material_source);
     fields::prop_bool(scope, "Tex Premul", &mut line.texture_is_premultiplied);
     fields::prop_vec2(
         scope,
@@ -290,7 +305,11 @@ fn draw_texture_mode_params(scope: &mut UiScope<'_>, mode: &mut LineTextureMode)
     }
 }
 
-fn draw_depth_and_mask_fields(scope: &mut UiScope<'_>, line: &mut LineRenderer) {
+fn draw_depth_and_mask_fields(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    line: &mut LineRenderer,
+) {
     fields::prop_f32(
         scope,
         "Edge Soft Px",
@@ -326,7 +345,7 @@ fn draw_depth_and_mask_fields(scope: &mut UiScope<'_>, line: &mut LineRenderer) 
         line.reflection_probe_mode,
         &mut line.reflection_probe_mode,
     );
-    draw_probe_guid_readout(scope, line.reflection_probe_mode);
+    draw_probe_guid_selector(scope, world, &mut line.reflection_probe_mode);
 }
 
 fn draw_probe_mode_combo(
@@ -344,18 +363,15 @@ fn draw_probe_mode_combo(
     );
 }
 
-fn draw_probe_guid_readout(scope: &mut UiScope<'_>, mode: LineReflectionProbeMode) {
+fn draw_probe_guid_selector(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    mode: &mut LineReflectionProbeMode,
+) {
     match mode {
         LineReflectionProbeMode::Single(guid) => {
-            scope.property_row_styled("Probe GUID", Some(105.0), |col| {
-                col.label_styled_passive(
-                    "LineProbeGuid",
-                    fmt_entity_guid(guid).as_str(),
-                    10.5,
-                    col.theme().text_muted,
-                    TextAlign::Left,
-                    Style::new().height(18.0),
-                );
+            draw_entity_guid_selector(scope, world, "Probe Entity", *guid, |next| {
+                *guid = next;
             });
         }
         LineReflectionProbeMode::Off | LineReflectionProbeMode::BlendProbes => {}
@@ -489,19 +505,26 @@ fn draw_simplify_controls(
             Some(crate::ui::iris_bridge::inspector::DEFAULT_INSPECTOR_LABEL_WIDTH),
             Some(fields::INSPECTOR_CONTROL_WIDTH),
         )
-        .on_change(|next| {
-            if ui_state.simplify_preview {
-                action_bus.emit(EngineUiAction::Line(LineUiAction::SetSimplifyPreview {
-                    entity,
-                    tolerance: Some(next),
-                }));
-            }
-        });
+        .on_change(|next| emit_simplify_preview_change(action_bus, entity, ui_state, next));
     scope
         .row_with()
         .gap(4.0)
         .align_items(AlignItems::Center)
         .show(|row| draw_simplify_buttons(row, entity, ui_state, action_bus));
+}
+
+fn emit_simplify_preview_change(
+    action_bus: &mut ActionBus<EngineUiAction>,
+    entity: ae_ecs::Entity,
+    ui_state: &LineRendererEditorState,
+    next: f32,
+) {
+    if ui_state.simplify_preview {
+        action_bus.emit(EngineUiAction::Line(LineUiAction::SetSimplifyPreview {
+            entity,
+            tolerance: Some(next),
+        }));
+    }
 }
 
 fn draw_simplify_buttons(
@@ -571,6 +594,7 @@ fn draw_bake_buttons(
 
 fn draw_line_renderer_body(
     card: &mut UiScope<'_>,
+    world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     line: &mut LineRenderer,
     ui_state: &mut LineRendererEditorState,
@@ -625,8 +649,8 @@ fn draw_line_renderer_body(
         0.05,
     );
     draw_points_controls(card, line);
-    super::advanced::draw_twist_and_attrs_section(card, line);
-    super::advanced::draw_uv1_section(card, line);
+    super::advanced::draw_twist_and_attrs_section(card, entity, line, ui_state);
+    super::advanced::draw_uv1_section(card, entity, line, action_bus);
     fields::sub_foldout(card, "line_width_curve", "Width Curve", true, |s| {
         draw_width_curve_editor(s, entity, line, ui_state);
     });
@@ -646,10 +670,10 @@ fn draw_line_renderer_body(
         draw_corner_cap_subdivision(s, line);
     });
     fields::sub_foldout(card, "line_tex_sort", "Texture & Sorting", false, |s| {
-        draw_texture_and_sorting(s, line);
+        draw_texture_and_sorting(s, world, entity, line, action_bus);
     });
     fields::sub_foldout(card, "line_depth_mask", "Depth & Mask", false, |s| {
-        draw_depth_and_mask_fields(s, line);
+        draw_depth_and_mask_fields(s, world, line);
     });
     draw_viewport_edit_controls(card, entity, ui_state, action_bus);
     draw_bake_actions(card, entity, action_bus);
@@ -678,7 +702,7 @@ pub fn draw_line_renderer_card_with_state(
         .atlas_icon(ICON_LINE_RENDERER),
         action_bus,
         |card, bus, draft| {
-            draw_line_renderer_body(card, entity, draft, ui_state, bus);
+            draw_line_renderer_body(card, world, entity, draft, ui_state, bus);
         },
     );
 }

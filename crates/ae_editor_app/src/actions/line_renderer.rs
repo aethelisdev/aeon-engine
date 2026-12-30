@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use ae_app::simulation_host::line::{cgmath_to_glam, default_bake_view};
 use ae_editor::undo_redo::{Command, Property};
+use ae_editor_ui::ui::line_renderer_types::LineAssetSlot;
 use ae_editor_ui::ui::{LineUiAction, PanelId};
 use ae_plugin_api::{EntityGuid, LineRenderer};
 use ae_scene::{
@@ -212,6 +213,68 @@ pub(crate) fn handle_line_action(engine: &mut EditorSession, action: LineUiActio
             } else {
                 (false, false)
             }
+        }
+        LineUiAction::PickAssetSlot { entity, slot } => pick_line_asset_slot(engine, entity, slot),
+    }
+}
+
+fn pick_line_asset_slot(
+    engine: &mut EditorSession,
+    entity: ae_ecs::Entity,
+    slot: LineAssetSlot,
+) -> (bool, bool) {
+    let (title, exts): (&str, &[&str]) = match slot {
+        LineAssetSlot::Texture | LineAssetSlot::Uv1Texture => (
+            "Select Line Texture",
+            &["png", "jpg", "jpeg", "tga", "bmp", "webp"],
+        ),
+        LineAssetSlot::CustomShader => ("Select Custom Line Shader", &["wgsl"]),
+    };
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter("Supported Assets", exts)
+        .pick_file()
+    else {
+        return (false, false);
+    };
+    let Some(path_str) = path.to_str() else {
+        return (false, false);
+    };
+    let loaded: Result<ae_plugin_api::AssetHandle, String> = match slot {
+        LineAssetSlot::Texture | LineAssetSlot::Uv1Texture => Ok(engine
+            .render
+            .render_state
+            .load_texture(&mut engine.render.asset_manager, path_str)),
+        LineAssetSlot::CustomShader => engine
+            .render
+            .render_state
+            .load_shader(&mut engine.render.asset_manager, path_str),
+    };
+    match loaded {
+        Ok(handle) => {
+            let old_bytes = capture_component_bytes(engine, entity, "LineRenderer");
+            if let Ok(mut line) = engine.core.world.get_cloned::<LineRenderer>(entity) {
+                match slot {
+                    LineAssetSlot::Texture => line.texture = Some(handle),
+                    LineAssetSlot::CustomShader => line.custom_shader = Some(handle),
+                    LineAssetSlot::Uv1Texture => line.uv1.texture = Some(handle),
+                }
+                let _ = engine.core.world.insert_one(entity, line);
+                record_component_presence_undo(engine, entity, "LineRenderer", old_bytes);
+                engine
+                    .ui
+                    .set_status_message(format!("Bound asset to {slot:?}"), Color::GREEN);
+                engine.ui.tag_panel_redraw(PanelId::Inspector);
+                engine.ui.tag_panel_redraw(PanelId::Viewport);
+                return (true, true);
+            }
+            (false, false)
+        }
+        Err(err) => {
+            engine
+                .ui
+                .set_status_message(format!("Asset load failed: {err}"), Color::RED);
+            (false, false)
         }
     }
 }

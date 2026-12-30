@@ -126,13 +126,17 @@ fn test_line_renderer_preserves_single_probe_slots_and_stop_hdr_alpha_fields() {
     );
 
     let mut world = World::new();
-    let ent = world.spawn((LineRenderer {
-        texture: Some(AssetHandle::default()),
-        custom_shader: Some(AssetHandle::default()),
-        material_source: Some(guid),
-        reflection_probe_mode: LineReflectionProbeMode::Single(guid),
-        ..Default::default()
-    },));
+    let ent = world.spawn((
+        guid,
+        ae_plugin_api::Name("Probe".to_owned()),
+        LineRenderer {
+            texture: Some(AssetHandle::default()),
+            custom_shader: Some(AssetHandle::default()),
+            material_source: Some(guid),
+            reflection_probe_mode: LineReflectionProbeMode::Single(guid),
+            ..Default::default()
+        },
+    ));
     let mut bus = ActionBus::<EngineUiAction>::new();
     let mut state = LineRendererEditorState::default();
     state.gradient_state.selected_stop = Some(0);
@@ -158,9 +162,13 @@ fn test_line_renderer_preserves_single_probe_slots_and_stop_hdr_alpha_fields() {
     assert!(texts.iter().any(|t| t == "Texture"));
     assert!(texts.iter().any(|t| t == "Custom Shader"));
     assert!(texts.iter().any(|t| t == "Mat Source"));
-    let expected_slot = format!("Asset #{}", AssetHandle::default().as_ffi_u32());
-    assert!(texts.iter().any(|t| t == &expected_slot));
-    assert!(texts.iter().any(|t| t == "12345678"));
+    assert!(texts.iter().any(|t| t == "Probe Entity"));
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains(&format!("Asset #{}", AssetHandle::default().as_ffi_u32())))
+    );
+    assert!(texts.iter().any(|t| t.contains("12345678")));
 }
 
 #[test]
@@ -257,11 +265,45 @@ fn test_line_renderer_advanced_cross_section_twist_attrs_uv1_and_adaptive_contro
     assert!(texts.iter().any(|t| t == "Verts: 2"));
     assert!(texts.iter().any(|t| t == "V0"));
     assert!(texts.iter().any(|t| t == "Twist & Point Attrs"));
-    assert!(texts.iter().any(|t| t == "Twist Start"));
     assert!(texts.iter().any(|t| t == "W0"));
     assert!(texts.iter().any(|t| t == "Tw0"));
+    assert!(texts.iter().any(|t| t == "C0 Color"));
+    assert!(texts.iter().any(|t| t == "C0 HDR"));
+    assert!(texts.iter().any(|t| t == "C0 Alpha"));
     assert!(texts.iter().any(|t| t == "UV1 Channel"));
     assert!(texts.iter().any(|t| t == "UV1 Texture"));
     assert!(texts.iter().any(|t| t == "UV1 Tile"));
     assert!(texts.iter().any(|t| t == "Max Angle"));
+    assert!(
+        tree.iter()
+            .filter(|(_, n)| n.name.as_deref() == Some("CurveEditorCanvas"))
+            .count()
+            >= 2,
+        "both width_curve and twist_curve must mount CurveEditor canvases"
+    );
+}
+
+#[test]
+fn test_line_renderer_truncation_notices_for_profile_and_point_attrs() {
+    use ae_plugin_api::{LineCrossSection, LinePointAttributes};
+
+    let mut world = World::new();
+    let ent = world.spawn((LineRenderer {
+        points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        cross_section: LineCrossSection::CustomProfile(vec![[0.0, 0.0]; 18]),
+        point_attributes: vec![LinePointAttributes::default(); 18],
+        ..Default::default()
+    },));
+    let mut bus = ActionBus::<EngineUiAction>::new();
+    let mut state = LineRendererEditorState::default();
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let foldout_salt = 0x464F_4C44_4F55_5400_u64;
+    tree.event_state.frame_clicked_tag =
+        Some(UiScope::action_tag("line_twist_attrs") ^ foldout_salt);
+    let mut scope = UiScope::new(&mut tree, root);
+    draw_line_renderer_card_with_state(&mut scope, &world, ent, &mut state, &mut bus);
+    let texts = collect_node_texts(&tree);
+    assert!(texts.iter().any(|t| t == "Showing first 16 verts"));
+    assert!(texts.iter().any(|t| t == "Showing first 16 attrs"));
 }

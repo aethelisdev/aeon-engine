@@ -9,6 +9,17 @@
 use ae_gizmos::LineEditMode;
 use irisui::widgets::declarative::widget::{CurveEditorState, GradientEditorState};
 
+/// Identifies which [`ae_plugin_api::LineRenderer`] asset slot an Inspector picker targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineAssetSlot {
+    /// Primary albedo/mask texture (`LineRenderer::texture`).
+    Texture,
+    /// Optional custom WGSL shader (`LineRenderer::custom_shader`).
+    CustomShader,
+    /// Secondary independent UV1 texture (`LineRenderer::uv1.texture`).
+    Uv1Texture,
+}
+
 /// Discrete editor host actions emitted by the `LineRenderer` Inspector card.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LineUiAction {
@@ -50,6 +61,13 @@ pub enum LineUiAction {
     },
     /// Deletes currently selected control points on `entity` with Undo/Redo.
     DeleteSelectedPoints(ae_ecs::Entity),
+    /// Opens a native file dialog to pick and bind a texture or WGSL shader asset slot.
+    PickAssetSlot {
+        /// Target `LineRenderer` entity.
+        entity: ae_ecs::Entity,
+        /// Target slot to populate.
+        slot: LineAssetSlot,
+    },
 }
 
 /// Persistent UI selection and authoring toolbar state for the `LineRenderer` Inspector card.
@@ -57,6 +75,8 @@ pub enum LineUiAction {
 pub struct LineRendererEditorState {
     /// Active keyframe selection and drag tracking state for `width_curve`.
     pub curve_state: CurveEditorState,
+    /// Active keyframe selection and drag tracking state for `twist_curve`.
+    pub twist_curve_state: CurveEditorState,
     /// Active stop selection and drag tracking state for `color_gradient`.
     pub gradient_state: GradientEditorState,
     /// Mirrored viewport authoring mode (`Off`, `SelectPoints`, `ContinuousAppend`).
@@ -75,6 +95,7 @@ impl Default for LineRendererEditorState {
     fn default() -> Self {
         Self {
             curve_state: CurveEditorState::default(),
+            twist_curve_state: CurveEditorState::default(),
             gradient_state: GradientEditorState::default(),
             edit_mode: LineEditMode::Off,
             snap_to_grid: false,
