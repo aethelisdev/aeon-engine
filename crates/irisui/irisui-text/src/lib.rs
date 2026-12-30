@@ -24,8 +24,9 @@ pub use caret::{
     DEFAULT_CARET_WIDTH, calculate_caret_rect,
 };
 pub use collector::{
-    TextCollectionOptions, TextVolatilityFilter, collect_split_text_sections_with_options,
-    collect_text_sections, collect_text_sections_with_options,
+    TextCollectionOptions, TextVolatilityFilter, collect_split_text_sections_by_layer_with_options,
+    collect_split_text_sections_with_options, collect_text_sections,
+    collect_text_sections_by_layer_with_options, collect_text_sections_with_options,
 };
 pub use hit_test::{
     hit_test_from_cached_advances, hit_test_from_cached_clusters, index_for_position_in_system,
@@ -59,10 +60,11 @@ pub mod prelude {
         CaretBlinkTimer, CaretBlinkUpdate, CaretDescriptor, DEFAULT_CARET_BLINK_INTERVAL_MS,
         DEFAULT_CARET_WIDTH, LayeredTextRenderer, TextCollectionOptions, TextMeasurer,
         TextRenderer, TextSection, TextShapeParams, TextSystem, TextVolatilityFilter,
-        calculate_caret_rect, collect_split_text_sections_with_options, collect_text_sections,
-        collect_text_sections_with_options, hit_test_from_cached_advances,
-        hit_test_from_cached_clusters, index_for_position_in_system, measure_text_advance,
-        set_default_text_family, truncate_with_ellipsis,
+        calculate_caret_rect, collect_split_text_sections_by_layer_with_options,
+        collect_split_text_sections_with_options, collect_text_sections,
+        collect_text_sections_by_layer_with_options, collect_text_sections_with_options,
+        hit_test_from_cached_advances, hit_test_from_cached_clusters, index_for_position_in_system,
+        measure_text_advance, set_default_text_family, truncate_with_ellipsis,
     };
 }
 

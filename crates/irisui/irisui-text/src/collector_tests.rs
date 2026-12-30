@@ -376,3 +376,52 @@ fn test_collect_split_and_volatility_filtered_text_sections() {
     );
     assert_eq!(filter_volatile.len(), 2);
 }
+
+#[test]
+fn test_collect_text_by_layer_preserves_partial_overlap_without_cpu_clipping() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().unwrap();
+    if let Some(node) = tree.get_mut(root) {
+        node.computed_rect = Rect::new(0.0, 0.0, 800.0, 600.0);
+    }
+
+    // Content header spanning x=[20, 320], partially straddled by Popup x=[160, 440]
+    let header_label = tree.create_node();
+    if let Some(node) = tree.get_mut(header_label) {
+        node.computed_rect = Rect::new(20.0, 100.0, 300.0, 22.0);
+        node.text = Some("Hot-Reload & Developer Tooling".to_owned());
+        node.layer = UiLayer::Content;
+    }
+    tree.add_child(root, header_label).unwrap();
+
+    let popup = tree.create_node();
+    if let Some(node) = tree.get_mut(popup) {
+        node.computed_rect = Rect::new(160.0, 80.0, 280.0, 80.0);
+        node.layer = UiLayer::Popup;
+        node.role = WidgetRole::DropdownPopup;
+        node.style.background_color = Color::BLACK;
+    }
+    tree.add_child(root, popup).unwrap();
+
+    let popup_item = tree.create_node();
+    if let Some(node) = tree.get_mut(popup_item) {
+        node.computed_rect = Rect::new(168.0, 96.0, 260.0, 22.0);
+        node.text = Some("Auto (Wasmtime Desktop / Wasmi Mobile)".to_owned());
+        node.layer = UiLayer::Popup;
+    }
+    tree.add_child(popup, popup_item).unwrap();
+
+    let layers =
+        collect_text_sections_by_layer_with_options(&tree, &TextCollectionOptions::default());
+    assert_eq!(layers[UiLayer::Content.index()].len(), 1);
+    assert_eq!(
+        layers[UiLayer::Content.index()][0].text,
+        "Hot-Reload & Developer Tooling"
+    );
+    assert_eq!(layers[UiLayer::Content.index()][0].clip_bounds, None);
+    assert_eq!(layers[UiLayer::Popup.index()].len(), 1);
+    assert_eq!(
+        layers[UiLayer::Popup.index()][0].text,
+        "Auto (Wasmtime Desktop / Wasmi Mobile)"
+    );
+}

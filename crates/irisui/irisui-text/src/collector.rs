@@ -182,6 +182,20 @@ pub fn collect_text_sections_with_options<'a>(
     tree: &'a UiTree,
     options: &TextCollectionOptions,
 ) -> Vec<TextSection<'a>> {
+    flatten_layer_buckets(
+        collect_text_sections_by_layer_with_options(tree, options),
+        None,
+    )
+}
+
+/// Collects shaped text sections partitioned into one bucket per [`UiLayer`] index (`0..6`).
+///
+/// Preserves layer separation so the GPU renderer can interleave each layer's quads and text
+/// in strict back-to-front Z-order without relying on approximate CPU clipping.
+pub fn collect_text_sections_by_layer_with_options<'a>(
+    tree: &'a UiTree,
+    options: &TextCollectionOptions,
+) -> [Vec<TextSection<'a>>; 6] {
     let mut single_layers: [Vec<TextSection<'a>>; 6] = Default::default();
     collect_partitioned_layers(
         tree,
@@ -192,7 +206,8 @@ pub fn collect_text_sections_with_options<'a>(
             volatile_layers: None,
         },
     );
-    flatten_layer_buckets(single_layers, options.layer_range)
+    apply_layer_range(&mut single_layers, options.layer_range);
+    single_layers
 }
 
 /// Collects both static and volatile text sections in a single tree traversal with shared
@@ -201,6 +216,20 @@ pub fn collect_split_text_sections_with_options<'a>(
     tree: &'a UiTree,
     options: &TextCollectionOptions,
 ) -> (Vec<TextSection<'a>>, Vec<TextSection<'a>>) {
+    let (static_layers, volatile_layers) =
+        collect_split_text_sections_by_layer_with_options(tree, options);
+    (
+        flatten_layer_buckets(static_layers, None),
+        flatten_layer_buckets(volatile_layers, None),
+    )
+}
+
+/// Collects both static and volatile text sections partitioned by [`UiLayer`] index (`0..6`)
+/// in a single tree traversal.
+pub fn collect_split_text_sections_by_layer_with_options<'a>(
+    tree: &'a UiTree,
+    options: &TextCollectionOptions,
+) -> ([Vec<TextSection<'a>>; 6], [Vec<TextSection<'a>>; 6]) {
     let mut static_layers: [Vec<TextSection<'a>>; 6] = Default::default();
     let mut volatile_layers: [Vec<TextSection<'a>>; 6] = Default::default();
     collect_partitioned_layers(
@@ -212,10 +241,23 @@ pub fn collect_split_text_sections_with_options<'a>(
             volatile_layers: Some(&mut volatile_layers),
         },
     );
-    (
-        flatten_layer_buckets(static_layers, options.layer_range),
-        flatten_layer_buckets(volatile_layers, options.layer_range),
-    )
+    apply_layer_range(&mut static_layers, options.layer_range);
+    apply_layer_range(&mut volatile_layers, options.layer_range);
+    (static_layers, volatile_layers)
+}
+
+fn apply_layer_range<'a>(
+    buckets: &mut [Vec<TextSection<'a>>; 6],
+    layer_range: Option<(UiLayer, UiLayer)>,
+) {
+    let Some((min_layer, max_layer)) = layer_range else {
+        return;
+    };
+    for (layer_idx, layer) in buckets.iter_mut().enumerate() {
+        if layer_idx < min_layer.index() || layer_idx > max_layer.index() {
+            layer.clear();
+        }
+    }
 }
 
 fn collect_partitioned_layers<'a>(
@@ -432,7 +474,7 @@ fn collect_node_text<'a>(
         };
 
         if !is_clipped_out {
-            let mut effective_clip = child_clip;
+            let effective_clip = child_clip;
 
             // Approximate visual horizontal footprint of the text
             let text_char_count = text.chars().count() as f32;
@@ -483,7 +525,8 @@ fn collect_node_text<'a>(
                     continue;
                 }
 
-                // If the entire text bounding footprint falls within the opaque occluder, cull it completely
+                // If the entire text bounding footprint falls within the opaque occluder, cull it completely.
+                // Partial cross-layer overlaps are handled accurately by GPU interleaved layer rendering.
                 if text_min_x >= occluder.rect.x
                     && text_max_x <= occluder.rect.right()
                     && text_center_y >= occluder.rect.y
@@ -491,37 +534,6 @@ fn collect_node_text<'a>(
                 {
                     is_fully_occluded = true;
                     break;
-                }
-
-                // If text is vertically within the occluder and partially covered horizontally, scissor-clip it
-                let text_vertically_covered = node.computed_rect.y >= occluder.rect.y
-                    && node.computed_rect.bottom() <= occluder.rect.bottom();
-                if text_vertically_covered {
-                    if text_min_x < occluder.rect.x && text_max_x > occluder.rect.x {
-                        let clip_sub = Rect::new(
-                            0.0,
-                            node.computed_rect.y,
-                            occluder.rect.x,
-                            node.computed_rect.height,
-                        );
-                        effective_clip = match effective_clip {
-                            Some(c) => Some(c.intersect(clip_sub)),
-                            None => Some(clip_sub),
-                        };
-                    } else if text_min_x < occluder.rect.right()
-                        && text_max_x > occluder.rect.right()
-                    {
-                        let clip_sub = Rect::new(
-                            occluder.rect.right(),
-                            node.computed_rect.y,
-                            100_000.0,
-                            node.computed_rect.height,
-                        );
-                        effective_clip = match effective_clip {
-                            Some(c) => Some(c.intersect(clip_sub)),
-                            None => Some(clip_sub),
-                        };
-                    }
                 }
             }
 
