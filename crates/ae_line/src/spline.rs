@@ -160,6 +160,117 @@ pub fn simplify_polyline(points: &[[f32; 3]], tolerance: f32) -> Vec<[f32; 3]> {
         .collect()
 }
 
+fn mark_rdp_keep(pts: &[Vec3], start: usize, end: usize, tol_sq: f32, keep: &mut [bool]) {
+    let mut stack = Vec::with_capacity(64);
+    stack.push((start, end));
+    while let Some((lo, hi)) = stack.pop() {
+        if hi <= lo + 1 {
+            continue;
+        }
+        let a = pts[lo];
+        let b = pts[hi];
+        let mut max_dist_sq = -1.0_f32;
+        let mut max_idx = lo;
+        for (offset, p) in pts[(lo + 1)..hi].iter().enumerate() {
+            if !p.is_finite() {
+                continue;
+            }
+            let d_sq = point_segment_distance_sq(*p, a, b);
+            if d_sq > max_dist_sq {
+                max_dist_sq = d_sq;
+                max_idx = lo + 1 + offset;
+            }
+        }
+        if max_dist_sq > tol_sq && max_idx > lo && max_idx < hi {
+            keep[max_idx] = true;
+            stack.push((lo, max_idx));
+            stack.push((max_idx, hi));
+        }
+    }
+}
+
+/// Computes sorted original indices that iterative 3D Ramer-Douglas-Peucker simplification removes
+/// at `tolerance` world units.
+///
+/// Always filters non-finite vertices safely (flagging them for removal instead of corrupting
+/// neighbor distances). For `closed_loop == true`, seeds the split at the farthest finite pair
+/// relative to index `0` to eliminate endpoint seam bias and guarantees at least 3 finite
+/// vertices survive when available.
+#[must_use]
+pub fn simplify_polyline_removed_indices(
+    points: &[[f32; 3]],
+    closed_loop: bool,
+    tolerance: f32,
+) -> Vec<usize> {
+    if !tolerance.is_finite() || tolerance <= 0.0 || points.len() <= 2 {
+        return Vec::new();
+    }
+    let finite_indices: Vec<usize> = points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| Vec3::from_array(*p).is_finite().then_some(i))
+        .collect();
+    let m = finite_indices.len();
+    if m <= 2 {
+        return Vec::new();
+    }
+    let finite_pts: Vec<Vec3> = finite_indices
+        .iter()
+        .map(|&i| Vec3::from_array(points[i]))
+        .collect();
+    let tol_sq = tolerance * tolerance;
+    let mut keep_compact = vec![false; m];
+
+    if closed_loop && m >= 3 {
+        let mut far_idx = 1usize;
+        let mut far_sq = -1.0_f32;
+        for (idx, p) in finite_pts.iter().enumerate().skip(1) {
+            let d = finite_pts[0].distance_squared(*p);
+            if d > far_sq {
+                far_sq = d;
+                far_idx = idx;
+            }
+        }
+        keep_compact[0] = true;
+        keep_compact[far_idx] = true;
+        mark_rdp_keep(&finite_pts, 0, far_idx, tol_sq, &mut keep_compact);
+        mark_rdp_keep(&finite_pts, far_idx, m - 1, tol_sq, &mut keep_compact);
+        if keep_compact.iter().filter(|&&k| k).count() < 3 {
+            let mut best_third = None;
+            let mut best_sq = -1.0_f32;
+            for (idx, p) in finite_pts.iter().enumerate() {
+                if keep_compact[idx] {
+                    continue;
+                }
+                let d_sq = point_segment_distance_sq(*p, finite_pts[0], finite_pts[far_idx]);
+                if d_sq > best_sq {
+                    best_sq = d_sq;
+                    best_third = Some(idx);
+                }
+            }
+            if let Some(third) = best_third {
+                keep_compact[third] = true;
+            }
+        }
+    } else {
+        keep_compact[0] = true;
+        keep_compact[m - 1] = true;
+        mark_rdp_keep(&finite_pts, 0, m - 1, tol_sq, &mut keep_compact);
+    }
+
+    let mut keep_orig = vec![false; points.len()];
+    for (compact_i, &kept) in keep_compact.iter().enumerate() {
+        if kept {
+            keep_orig[finite_indices[compact_i]] = true;
+        }
+    }
+    keep_orig
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, k)| (!k).then_some(i))
+        .collect()
+}
+
 #[inline]
 fn point_segment_distance_sq(p: Vec3, a: Vec3, b: Vec3) -> f32 {
     let ab = b - a;

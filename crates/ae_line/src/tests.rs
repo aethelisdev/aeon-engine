@@ -750,3 +750,39 @@ fn test_hairpin_bevel_round_width_bake_dedup_and_texture_modes() {
         }
     }
 }
+
+#[test]
+fn test_simplify_polyline_removed_indices_closed_loop_nan_and_deep_iterative() {
+    use crate::spline::simplify_polyline_removed_indices;
+
+    // Non-finite endpoint is removed without destroying valid interior vertices.
+    let with_nan = [
+        [f32::NAN, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [2.0, 0.0, 0.0],
+    ];
+    assert_eq!(
+        simplify_polyline_removed_indices(&with_nan, false, 0.1),
+        vec![0]
+    );
+
+    // Closed loop keeps >= 3 finite vertices even under very large tolerance.
+    let quad = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ];
+    assert_eq!(
+        simplify_polyline_removed_indices(&quad, true, 100.0).len(),
+        1
+    );
+
+    // Deep collinear polyline (5,000 points) runs iteratively without stack overflow.
+    let deep: Vec<[f32; 3]> = (0..5000).map(|i| [i as f32, 0.0, 0.0]).collect();
+    assert_eq!(
+        simplify_polyline_removed_indices(&deep, false, 0.1).len(),
+        4998
+    );
+}
