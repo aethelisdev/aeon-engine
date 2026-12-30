@@ -393,10 +393,13 @@ impl LineMeshCache {
                 desc.view,
                 &mut self.scratch,
             );
-            let mut reused = self
-                .active_static_key
-                .insert(desc.entity_id, key)
-                .and_then(|old_key| self.static_entries.remove(&old_key));
+            let prev_static = self.active_static_key.insert(desc.entity_id, key);
+            if prev_static.is_none() {
+                // Switching dynamic -> static: reclaim any prior per-view dynamic slots immediately.
+                self.dynamic_entries
+                    .retain(|&(id, _), _| id != desc.entity_id);
+            }
+            let mut reused = prev_static.and_then(|old_key| self.static_entries.remove(&old_key));
             if reused.is_none() {
                 reused = self.static_entries.remove(&key);
             }
@@ -482,19 +485,15 @@ impl LineMeshCache {
         self.stats.evicted_entries += removed as u32;
     }
 
-    /// Sanity helper returning the byte capacity used by `LineVertex`/`LineLightingVertex` types.
+    /// Returns `true` when views `a` and `b` hold distinct underlying GPU `wgpu::Buffer` handles.
     #[cfg(test)]
     #[must_use]
     pub fn has_distinct_buffers(&self, entity_id: u64, a: LineViewId, b: LineViewId) -> bool {
-        let _ = (
-            core::mem::size_of::<ae_line::LineVertex>(),
-            core::mem::size_of::<ae_line::LineLightingVertex>(),
-        );
         match (
             self.dynamic_entries.get(&(entity_id, a)),
             self.dynamic_entries.get(&(entity_id, b)),
         ) {
-            (Some(ea), Some(eb)) => !core::ptr::eq(&ea.vertex_buffer, &eb.vertex_buffer),
+            (Some(ea), Some(eb)) => ea.vertex_buffer != eb.vertex_buffer,
             _ => false,
         }
     }

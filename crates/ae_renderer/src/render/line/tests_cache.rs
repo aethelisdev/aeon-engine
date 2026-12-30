@@ -102,6 +102,24 @@ fn test_shadow_mode_color_and_view_param_contracts() {
 }
 
 #[test]
+fn test_extract_lines_skips_hidden_and_resolves_local_trs() {
+    let mut world = ae_ecs::World::new();
+    let mut visible = LineRenderer::default();
+    visible.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    let hidden = visible.clone();
+    let _e_vis = world.spawn((visible, ae_plugin_api::Position::new(5.0, 2.0, -3.0)));
+    let _e_hid = world.spawn((hidden, ae_plugin_api::Hidden));
+
+    let mut extracted = Vec::new();
+    extract_lines_from_world(&world, &mut extracted);
+    assert_eq!(extracted.len(), 1);
+    assert_eq!(
+        extracted[0].world_matrix.w_axis.truncate(),
+        Vec3::new(5.0, 2.0, -3.0)
+    );
+}
+
+#[test]
 fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() {
     let Some((device, queue)) = try_create_test_device() else {
         return;
@@ -298,7 +316,59 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
     });
     queue.submit([encoder.finish()]);
 
-    // 4. Advancing frames without touching entity 1/2 evicts them via prune_stale.
+    // 4. Static -> dynamic -> static transition reclaims prior bucket immediately.
+    let mut flip = LineRenderer::default();
+    flip.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    flip.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    let _ = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 77,
+            view_id: LineViewId::Main,
+            line: &flip,
+            world_matrix: Mat4::IDENTITY,
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    flip.set_alignment(LineAlignment::View);
+    let _ = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 77,
+            view_id: LineViewId::Main,
+            line: &flip,
+            world_matrix: Mat4::IDENTITY,
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    assert!(cache.get_entry(77, LineViewId::Main).is_some());
+    flip.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    let _ = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 77,
+            view_id: LineViewId::Main,
+            line: &flip,
+            world_matrix: Mat4::IDENTITY,
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    assert!(cache.get_entry(77, LineViewId::Main).is_some());
+
+    // 5. Advancing frames without touching caches evicts stale mesh AND cutout shadow entries.
+    assert_eq!(scratch.cutout_cache_counts(), (1, 1));
+    scratch.clear_draws();
+    scratch.clear_draws();
+    scratch.clear_draws();
+    scratch.prune_stale(1);
+    assert_eq!(scratch.cutout_cache_counts(), (0, 0));
+
     cache.begin_frame();
     cache.begin_frame();
     cache.begin_frame();

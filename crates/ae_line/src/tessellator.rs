@@ -23,9 +23,9 @@ use ae_plugin_api::{
 };
 use glam::Mat4;
 
-/// Builds a borrowed [`LineRibbonInput`] from an ECS [`LineRenderer`] with optional lighting override.
+/// Builds a borrowed [`LineRibbonInput`] directly from an ECS [`LineRenderer`] component and
+/// `world_matrix`, optionally overriding `lighting_mode` (e.g. forcing `Lit` during model baking).
 #[inline]
-/// Builds a [`LineRibbonInput`] directly from an ECS [`LineRenderer`] component and view matrix.
 #[must_use]
 pub fn ribbon_input_from_component(
     line: &LineRenderer,

@@ -40,7 +40,57 @@ pub(crate) struct ShadowPassParams<'a> {
     pub material_overrides: &'a [PbrMaterial],
 }
 
+/// Bundled input for [`Render3DState::prepare_line_shadows`].
+pub(crate) struct PrepareLineShadowsDesc<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    pub asset_manager: &'a crate::asset::AssetManager,
+    pub scene: &'a crate::render::types::RenderScene,
+    pub shadow_enabled: bool,
+    pub shadow_cascades: u32,
+    pub shadow_res: u32,
+    pub shading_mode: super::forward::ForwardShadingMode,
+    pub delta_time: f32,
+}
+
 impl Render3DState {
+    /// Updates ribbon shadow buffers using the authoritative `self.uniforms.light_uniform.direction`
+    /// and evicts idle GPU caches cleanly when rendering in `Lit` shading mode.
+    pub(crate) fn prepare_line_shadows(&mut self, desc: PrepareLineShadowsDesc<'_>) {
+        if desc.shading_mode != super::forward::ForwardShadingMode::Lit {
+            return;
+        }
+        if desc.delta_time.is_finite() && desc.delta_time > 0.0 {
+            self.line_elapsed_time += desc.delta_time;
+        }
+        self.line_cache.begin_frame();
+        if desc.shadow_enabled && !desc.scene.lines.is_empty() {
+            let sun_dir = glam::Vec3::from_array(self.uniforms.light_uniform.direction);
+            let mut prep_ctx = crate::render::line::LineShadowPrepContext {
+                device: desc.device,
+                queue: desc.queue,
+                mesh_cache: &mut self.line_cache,
+                pipelines: &mut self.line_pipelines,
+                shaders: &desc.asset_manager.shaders,
+                textures: &desc.asset_manager.textures,
+                fallbacks: self.material_cache.fallbacks(),
+                light_dir_to_sun: sun_dir,
+                cascade_count: desc.shadow_cascades,
+                shadow_resolution: desc.shadow_res,
+                elapsed_time: self.line_elapsed_time,
+            };
+            crate::render::line::prepare_line_shadow_draws(
+                &mut prep_ctx,
+                &desc.scene.lines,
+                &mut self.line_shadow_scratch,
+            );
+        } else {
+            self.line_shadow_scratch.clear_draws();
+        }
+        self.line_cache.prune_stale(120);
+        self.line_shadow_scratch.prune_stale(120);
+    }
+
     /// Executes all active directional shadow cascade passes against current scene geometry.
     pub(crate) fn execute_shadow_passes(
         &self,
@@ -114,16 +164,9 @@ impl Render3DState {
             shadow_cascades,
             has_casters,
             |cascade_pass| {
-                crate::render::line::record_line_shadow_draws_for_cascade(
-                    cascade_pass,
-                    &self.line_cache,
-                    &self.line_pipelines,
-                    &asset_manager.textures,
-                    &self.line_shadow_scratch,
-                );
-                if offsets.all_instances_count == 0 && !has_indirect {
-                    return;
-                }
+                // Record standard opaque + cutout geometry first so line shadow pipelines never
+                // clobber `direct_pipeline` or `@group(1)` when `indirect` is absent.
+                let draw_direct = offsets.all_instances_count > 0;
                 if let Some(ind) = indirect
                     && ind.has_any()
                 {
@@ -160,130 +203,141 @@ impl Render3DState {
                             );
                         }
                     }
-                    if offsets.all_instances_count == 0 {
-                        return;
-                    }
-                    cascade_pass.begin_direct_opaque_stage();
-                }
-
-                for (count, start, vb, vert_count) in prim_draws {
-                    if count > 0 {
-                        cascade_pass.draw_vertices(
-                            vb.slice(..),
-                            inst_buf.slice((start * INSTANCE_SIZE) as u64..),
-                            0..vert_count,
-                            0..count as u32,
-                        );
+                    if draw_direct {
+                        cascade_pass.begin_direct_opaque_stage();
                     }
                 }
 
-                for batch in model_batches {
-                    if batch.instance_count == 0 {
-                        continue;
+                if draw_direct {
+                    for (count, start, vb, vert_count) in prim_draws {
+                        if count > 0 {
+                            cascade_pass.draw_vertices(
+                                vb.slice(..),
+                                inst_buf.slice((start * INSTANCE_SIZE) as u64..),
+                                0..vert_count,
+                                0..count as u32,
+                            );
+                        }
                     }
-                    let Some(model) = asset_manager.models.get(batch.handle) else {
-                        continue;
-                    };
-                    let count = batch.instance_count as u32;
-                    let inst_slice = inst_buf.slice((batch.buffer_offset * INSTANCE_SIZE) as u64..);
-                    if model.submeshes.is_empty() {
-                        cascade_pass.draw_indexed(
-                            model.vertex_buffer.slice(..),
-                            model.index_buffer.slice(..),
-                            inst_slice,
-                            0..model.num_indices,
-                            0..count,
-                        );
-                    } else {
-                        for submesh in &model.submeshes {
-                            if submesh.alpha_mode == SubmeshAlphaMode::Opaque {
-                                cascade_pass.draw_indexed(
-                                    model.vertex_buffer.slice(..),
-                                    model.index_buffer.slice(..),
-                                    inst_slice,
-                                    submesh.start_index
-                                        ..(submesh.start_index + submesh.index_count),
-                                    0..count,
-                                );
+
+                    for batch in model_batches {
+                        if batch.instance_count == 0 {
+                            continue;
+                        }
+                        let Some(model) = asset_manager.models.get(batch.handle) else {
+                            continue;
+                        };
+                        let count = batch.instance_count as u32;
+                        let inst_slice =
+                            inst_buf.slice((batch.buffer_offset * INSTANCE_SIZE) as u64..);
+                        if model.submeshes.is_empty() {
+                            cascade_pass.draw_indexed(
+                                model.vertex_buffer.slice(..),
+                                model.index_buffer.slice(..),
+                                inst_slice,
+                                0..model.num_indices,
+                                0..count,
+                            );
+                        } else {
+                            for submesh in &model.submeshes {
+                                if submesh.alpha_mode == SubmeshAlphaMode::Opaque {
+                                    cascade_pass.draw_indexed(
+                                        model.vertex_buffer.slice(..),
+                                        model.index_buffer.slice(..),
+                                        inst_slice,
+                                        submesh.start_index
+                                            ..(submesh.start_index + submesh.index_count),
+                                        0..count,
+                                    );
+                                }
                             }
                         }
                     }
-                }
 
-                let has_any_cutout = model_batches.iter().any(|batch| {
-                    batch.instance_count > 0
-                        && asset_manager.models.get(batch.handle).is_some_and(|model| {
-                            model
+                    let has_any_cutout = model_batches.iter().any(|batch| {
+                        batch.instance_count > 0
+                            && asset_manager.models.get(batch.handle).is_some_and(|model| {
+                                model
+                                    .submeshes
+                                    .iter()
+                                    .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
+                            })
+                    });
+                    if has_any_cutout {
+                        cascade_pass.begin_cutout_stage();
+                        for batch in model_batches {
+                            if batch.instance_count == 0 {
+                                continue;
+                            }
+                            let Some(model) = asset_manager.models.get(batch.handle) else {
+                                continue;
+                            };
+                            if !model
                                 .submeshes
                                 .iter()
                                 .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
-                        })
-                });
-                if !has_any_cutout {
-                    return;
-                }
+                            {
+                                continue;
+                            }
+                            let insts = &model_instances
+                                [batch.instance_start..batch.instance_start + batch.instance_count];
+                            let mut cur = 0;
+                            while cur < insts.len() {
+                                let start = cur;
+                                let override_tex = insts[cur].texture;
+                                let mat_id = insts[cur].material_id;
+                                while cur < insts.len()
+                                    && insts[cur].texture == override_tex
+                                    && insts[cur].material_id == mat_id
+                                {
+                                    cur += 1;
+                                }
+                                let count = (cur - start) as u32;
+                                let inst_slice = inst_buf.slice(
+                                    ((batch.buffer_offset + start) * INSTANCE_SIZE) as u64..,
+                                );
+                                let mat_override =
+                                    resolve_material_override(material_overrides, mat_id);
 
-                cascade_pass.begin_cutout_stage();
-                for batch in model_batches {
-                    if batch.instance_count == 0 {
-                        continue;
-                    }
-                    let Some(model) = asset_manager.models.get(batch.handle) else {
-                        continue;
-                    };
-                    if !model
-                        .submeshes
-                        .iter()
-                        .any(|s| s.alpha_mode == SubmeshAlphaMode::Mask)
-                    {
-                        continue;
-                    }
-                    let insts = &model_instances
-                        [batch.instance_start..batch.instance_start + batch.instance_count];
-                    let mut cur = 0;
-                    while cur < insts.len() {
-                        let start = cur;
-                        let override_tex = insts[cur].texture;
-                        let mat_id = insts[cur].material_id;
-                        while cur < insts.len()
-                            && insts[cur].texture == override_tex
-                            && insts[cur].material_id == mat_id
-                        {
-                            cur += 1;
-                        }
-                        let count = (cur - start) as u32;
-                        let inst_slice = inst_buf
-                            .slice(((batch.buffer_offset + start) * INSTANCE_SIZE) as u64..);
-                        let mat_override = resolve_material_override(material_overrides, mat_id);
-
-                        for submesh in &model.submeshes {
-                            if submesh.alpha_mode == SubmeshAlphaMode::Mask {
-                                let (uniform, slots) = resolve_surface_material_spec(
-                                    Some(model),
-                                    Some(submesh),
-                                    override_tex,
-                                    mat_override,
-                                    &asset_manager.textures,
-                                );
-                                let cache_id = self.material_cache.resolve_id(
-                                    &uniform,
-                                    &slots,
-                                    &asset_manager.textures,
-                                );
-                                cascade_pass
-                                    .set_cutout_material(self.material_cache.bind_group(cache_id));
-                                cascade_pass.draw_indexed(
-                                    model.vertex_buffer.slice(..),
-                                    model.index_buffer.slice(..),
-                                    inst_slice,
-                                    submesh.start_index
-                                        ..(submesh.start_index + submesh.index_count),
-                                    0..count,
-                                );
+                                for submesh in &model.submeshes {
+                                    if submesh.alpha_mode == SubmeshAlphaMode::Mask {
+                                        let (uniform, slots) = resolve_surface_material_spec(
+                                            Some(model),
+                                            Some(submesh),
+                                            override_tex,
+                                            mat_override,
+                                            &asset_manager.textures,
+                                        );
+                                        let cache_id = self.material_cache.resolve_id(
+                                            &uniform,
+                                            &slots,
+                                            &asset_manager.textures,
+                                        );
+                                        cascade_pass.set_cutout_material(
+                                            self.material_cache.bind_group(cache_id),
+                                        );
+                                        cascade_pass.draw_indexed(
+                                            model.vertex_buffer.slice(..),
+                                            model.index_buffer.slice(..),
+                                            inst_slice,
+                                            submesh.start_index
+                                                ..(submesh.start_index + submesh.index_count),
+                                            0..count,
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
                 }
+
+                crate::render::line::record_line_shadow_draws_for_cascade(
+                    cascade_pass,
+                    &self.line_cache,
+                    &self.line_pipelines,
+                    &asset_manager.textures,
+                    &self.line_shadow_scratch,
+                );
             },
         );
     }

@@ -129,7 +129,8 @@ fn extract_and_register_asset_binding(
             let tex = line
                 .texture
                 .and_then(|tid| asset_manager.textures.get(tid))
-                .map(|asset| asset.source_path.clone());
+                .map(|asset| asset.source_path.clone())
+                .filter(|p| !p.is_empty());
             let sh = line
                 .custom_shader
                 .and_then(|sid| asset_manager.shaders.get(sid))
