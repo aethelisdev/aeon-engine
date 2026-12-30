@@ -26,6 +26,27 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+const INSP_LABEL_W: f32 = 96.0;
+const INSP_BOX_W: f32 = 80.0;
+
+#[inline]
+fn insp_f32(
+    scope: &mut UiScope<'_>,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    speed: f32,
+) -> irisui::widgets::declarative::widget::ScalarResponse {
+    scope.prop_f32_styled(
+        label,
+        value,
+        range,
+        speed,
+        Some(INSP_LABEL_W),
+        Some(INSP_BOX_W),
+    )
+}
+
 const TRANSITION_BLEND_LABELS: [&str; 2] = ["Crossfade", "Inertialization"];
 const CURVE_LABELS: [&str; 2] = ["Linear", "EaseInOut"];
 const INTERRUPTION_LABELS: [&str; 5] = [
@@ -279,11 +300,11 @@ fn render_nodes_inspector(
                         "Name",
                         &mut st.controller.state_machines[m_idx].states[s_idx].name,
                     );
-                    s.property_slider(
+                    insp_f32(
+                        s,
                         "Speed",
                         &mut st.controller.state_machines[m_idx].states[s_idx].speed,
-                        0.0,
-                        4.0,
+                        0.0..=4.0,
                         0.02,
                     );
                     s.prop_bool(
@@ -501,18 +522,18 @@ fn render_transition_inspector(
                         "Has Exit Time",
                         &mut st.controller.state_machines[m_idx].transitions[tr_idx].has_exit_time,
                     );
-                    s.property_slider(
+                    insp_f32(
+                        s,
                         "Exit Time",
                         &mut st.controller.state_machines[m_idx].transitions[tr_idx].exit_time,
-                        0.0,
-                        1.0,
+                        0.0..=1.0,
                         0.01,
                     );
-                    s.property_slider(
+                    insp_f32(
+                        s,
                         "Duration (s)",
                         &mut st.controller.state_machines[m_idx].transitions[tr_idx].duration,
-                        0.0,
-                        2.0,
+                        0.0..=2.0,
                         0.01,
                     );
                     s.prop_i32(
@@ -698,13 +719,13 @@ fn render_conditions_editor(
                                     .mode = index_to_condition_mode(op_idx);
                             },
                         );
-                        s.property_slider(
+                        insp_f32(
+                            s,
                             "Threshold",
                             &mut st.controller.state_machines[m_idx].transitions[tr_idx].conditions
                                 [c_idx]
                                 .threshold,
-                            -100.0,
-                            100.0,
+                            -100.0..=100.0,
                             0.05,
                         );
                     },
@@ -726,20 +747,25 @@ fn render_edit_scrub_card(
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     scope.subheading("Edit-Mode Scene Scrubber");
-    scope
-        .property_slider("Preview Time", &mut state.edit_scrub_time, 0.0, 2.5, 0.01)
-        .on_change(|| {
-            emit_action_opt(
-                action_bus,
-                live_entity.map(|ent| {
-                    EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
-                        entity: ent,
-                        time_secs: state.edit_scrub_time.max(0.0),
-                    })
-                }),
-            );
-            notifier.tag_redraw(PanelId::Animator);
-        });
+    insp_f32(
+        scope,
+        "Preview Time",
+        &mut state.edit_scrub_time,
+        0.0..=2.5,
+        0.01,
+    )
+    .on_change(|_| {
+        emit_action_opt(
+            action_bus,
+            live_entity.map(|ent| {
+                EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
+                    entity: ent,
+                    time_secs: state.edit_scrub_time.max(0.0),
+                })
+            }),
+        );
+        notifier.tag_redraw(PanelId::Animator);
+    });
 }
 
 fn cycle_condition_param(

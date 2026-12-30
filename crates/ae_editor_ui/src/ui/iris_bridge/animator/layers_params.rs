@@ -20,7 +20,58 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+const LAYER_LABEL_W: f32 = 80.0;
+const PARAM_CTRL_W: f32 = 80.0;
 const BLEND_MODE_OPTIONS: [&str; 3] = ["Override", "Additive (Local)", "Additive (Mesh)"];
+
+fn section_card_style(theme: Theme) -> Style {
+    Style::new()
+        .flex_col()
+        .gap(8.0)
+        .padding(10.0)
+        .border_radius(6.0)
+        .background(theme.card_bg)
+        .border(1.0, theme.card_border)
+}
+
+fn param_row_style(stripe: bool) -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .gap(6.0)
+        .min_height(26.0)
+        .padding_insets(Insets::new(2.0, 6.0, 2.0, 6.0))
+        .border_radius(4.0)
+        .background(if stripe {
+            Color::rgba(1.0, 1.0, 1.0, 0.03)
+        } else {
+            Color::TRANSPARENT
+        })
+}
+
+fn param_type_badge(scope: &mut UiScope<'_>, code: &'static str, color: Color) {
+    scope.container(
+        Style::new()
+            .width(16.0)
+            .height(16.0)
+            .flex_shrink(0.0)
+            .align_items(AlignItems::Center)
+            .justify_content(JustifyContent::Center)
+            .border_radius(3.0)
+            .background(Color::rgba(color.r, color.g, color.b, 0.16))
+            .border(1.0, Color::rgba(color.r, color.g, color.b, 0.45)),
+        |b| {
+            b.label_styled_passive(
+                "ParamTypeCode",
+                code,
+                9.5,
+                color,
+                TextAlign::Center,
+                Style::new(),
+            );
+        },
+    );
+}
 
 #[inline]
 const fn layer_blend_index(mode: LayerBlendMode) -> usize {
@@ -69,20 +120,24 @@ pub fn build_layers_params_sidebar(
                 ScrollAreaView::new("AnimatorLeftScroll")
                     .scroll_key(indexed_tag("animator.sidebar.scroll", 1))
                     .show_scrolled(side, |col| {
-                        render_layers_section(col, state, action_bus, notifier);
-                        col.divider_themed();
-                        render_parameters_section(
-                            col,
-                            state,
-                            live_entity,
-                            live_anim,
-                            is_editing,
-                            action_bus,
-                            notifier,
-                        );
+                        col.container(section_card_style(col.theme()), |card| {
+                            render_layers_section(card, state, action_bus, notifier);
+                        });
+                        col.container(section_card_style(col.theme()), |card| {
+                            render_parameters_section(
+                                card,
+                                state,
+                                live_entity,
+                                live_anim,
+                                is_editing,
+                                action_bus,
+                                notifier,
+                            );
+                        });
                         col.when(!state.diagnostics.is_empty(), |diag_col| {
-                            diag_col.divider_themed();
-                            render_diagnostics_section(diag_col, state);
+                            diag_col.container(section_card_style(diag_col.theme()), |card| {
+                                render_diagnostics_section(card, state);
+                            });
                         });
                     });
             },
@@ -136,27 +191,43 @@ fn render_layers_section(
     scope.when(
         state.selected_layer_idx < state.controller.layers.len(),
         |s| {
+            s.divider_themed();
             s.on_any_change_with(
                 state,
                 |inner, st| {
-                    inner.prop_text(
-                        "Layer Name",
+                    inner.prop_text_with_options(
+                        "Name",
                         &mut st.controller.layers[st.selected_layer_idx].name,
+                        PropertyTextOptions::new()
+                            .with_label_width(LAYER_LABEL_W)
+                            .with_placeholder("Layer name..."),
                     );
-                    inner.property_slider(
+                    inner.prop_f32_styled(
                         "Weight",
                         &mut st.controller.layers[st.selected_layer_idx].default_weight,
-                        0.0,
-                        1.0,
+                        0.0..=1.0,
                         0.01,
+                        Some(LAYER_LABEL_W),
+                        Some(72.0),
                     );
-                    inner.prop_combobox_select(
-                        "Blend Mode",
-                        layer_blend_index(st.controller.layers[st.selected_layer_idx].blend_mode),
-                        &BLEND_MODE_OPTIONS,
-                        |new_idx| {
-                            st.controller.layers[st.selected_layer_idx].blend_mode =
-                                index_to_layer_blend(new_idx);
+                    inner.segmented_bar(&[(
+                        st.controller.layers[st.selected_layer_idx]
+                            .default_weight
+                            .clamp(0.0, 1.0),
+                        inner.theme().accent,
+                    )]);
+                    inner.enum_combobox(
+                        ComboBoxMapConfig::new(
+                            "Blend",
+                            layer_blend_index(
+                                st.controller.layers[st.selected_layer_idx].blend_mode,
+                            ),
+                            &BLEND_MODE_OPTIONS,
+                        )
+                        .with_layout(ComboRowLayout::new(LAYER_LABEL_W, 148.0)),
+                        index_to_layer_blend,
+                        |next_mode| {
+                            st.controller.layers[st.selected_layer_idx].blend_mode = next_mode;
                         },
                     );
                     render_layer_mask_picker(inner, st);
@@ -177,7 +248,13 @@ fn render_layers_section(
 
 fn render_layer_mask_picker(scope: &mut UiScope<'_>, state: &mut AnimatorPanelState) {
     scope.row(|r| {
-        r.label_fixed("Joint Mask", 11.0, Color::WHITE, 84.0, TextAlign::Left);
+        r.label_fixed(
+            "Mask",
+            11.0,
+            r.theme().text_muted,
+            LAYER_LABEL_W,
+            TextAlign::Left,
+        );
         r.add(
             ToolbarButton::new(
                 state.controller.layers[state.selected_layer_idx]
@@ -206,37 +283,53 @@ fn render_parameters_section(
     scope.row(|r| {
         r.heading("Parameters");
         r.empty_box(Style::new().flex_grow(1.0));
-        r.add(ToolbarButton::new("+F").tag(indexed_tag("animator.param.add_f", 1)))
-            .on_click(|| {
-                state.push_generated_param(ParameterDefault::Float {
-                    default: 0.0,
-                    damp_time: 0.05,
-                });
-                state.recompile();
-                emit_controller_sync(state, action_bus);
-                notifier.tag_redraw(PanelId::Animator);
+        r.add(
+            ToolbarButton::new("+F")
+                .tag(indexed_tag("animator.param.add_f", 1))
+                .tooltip("Add Float Parameter"),
+        )
+        .on_click(|| {
+            state.push_generated_param(ParameterDefault::Float {
+                default: 0.0,
+                damp_time: 0.05,
             });
-        r.add(ToolbarButton::new("+B").tag(indexed_tag("animator.param.add_b", 1)))
-            .on_click(|| {
-                state.push_generated_param(ParameterDefault::Bool(false));
-                state.recompile();
-                emit_controller_sync(state, action_bus);
-                notifier.tag_redraw(PanelId::Animator);
-            });
-        r.add(ToolbarButton::new("+I").tag(indexed_tag("animator.param.add_i", 1)))
-            .on_click(|| {
-                state.push_generated_param(ParameterDefault::Int(0));
-                state.recompile();
-                emit_controller_sync(state, action_bus);
-                notifier.tag_redraw(PanelId::Animator);
-            });
-        r.add(ToolbarButton::new("+T").tag(indexed_tag("animator.param.add_t", 1)))
-            .on_click(|| {
-                state.push_generated_param(ParameterDefault::Trigger);
-                state.recompile();
-                emit_controller_sync(state, action_bus);
-                notifier.tag_redraw(PanelId::Animator);
-            });
+            state.recompile();
+            emit_controller_sync(state, action_bus);
+            notifier.tag_redraw(PanelId::Animator);
+        });
+        r.add(
+            ToolbarButton::new("+B")
+                .tag(indexed_tag("animator.param.add_b", 1))
+                .tooltip("Add Bool Parameter"),
+        )
+        .on_click(|| {
+            state.push_generated_param(ParameterDefault::Bool(false));
+            state.recompile();
+            emit_controller_sync(state, action_bus);
+            notifier.tag_redraw(PanelId::Animator);
+        });
+        r.add(
+            ToolbarButton::new("+I")
+                .tag(indexed_tag("animator.param.add_i", 1))
+                .tooltip("Add Int Parameter"),
+        )
+        .on_click(|| {
+            state.push_generated_param(ParameterDefault::Int(0));
+            state.recompile();
+            emit_controller_sync(state, action_bus);
+            notifier.tag_redraw(PanelId::Animator);
+        });
+        r.add(
+            ToolbarButton::new("+T")
+                .tag(indexed_tag("animator.param.add_t", 1))
+                .tooltip("Add Trigger Parameter"),
+        )
+        .on_click(|| {
+            state.push_generated_param(ParameterDefault::Trigger);
+            state.recompile();
+            emit_controller_sync(state, action_bus);
+            notifier.tag_redraw(PanelId::Animator);
+        });
     });
 
     scope.when(state.controller.parameters.is_empty(), |s| {
@@ -305,16 +398,20 @@ fn render_single_parameter_row(
             );
         }
         ParameterDefault::Trigger => {
-            scope.row(|r| {
-                r.label_fixed(
+            scope.container(param_row_style(idx % 2 == 1), |r| {
+                param_type_badge(r, "T", r.theme().warning);
+                r.label_styled_passive(
+                    "ParamName",
                     state.controller.parameters[idx].name.as_str(),
                     11.0,
                     r.theme().text_primary,
-                    110.0,
                     TextAlign::Left,
+                    Style::new().flex_grow(1.0).min_width(0.0),
                 );
                 r.add(
-                    Button::new("Fire Trigger")
+                    Button::new("Fire")
+                        .small()
+                        .width(PARAM_CTRL_W - 4.0)
                         .fill(Color::rgba(
                             r.theme().warning.r,
                             r.theme().warning.g,
@@ -413,33 +510,47 @@ fn render_bool_param(
     val: bool,
     ctx: &mut ParamUiCtx<'_>,
 ) {
-    scope.row(|r| {
-        r.label_fixed(
+    scope.container(param_row_style(idx % 2 == 1), |r| {
+        param_type_badge(r, "B", r.theme().success);
+        r.label_styled_passive(
+            "ParamName",
             state.controller.parameters[idx].name.as_str(),
             11.0,
-            Color::WHITE,
-            110.0,
+            r.theme().text_primary,
             TextAlign::Left,
+            Style::new().flex_grow(1.0).min_width(0.0),
         );
-        r.prop_toggle("Active", val, || {
-            state.controller.parameters[idx].default_value = ParameterDefault::Bool(!val);
-            match (ctx.live_entity, !ctx.is_editing && state.play_live_link) {
-                (Some(ent), true) => {
-                    ctx.action_bus.emit(EngineUiAction::Animator(
-                        AnimatorUiAction::SetRuntimeBool {
-                            entity: ent,
-                            param_guid: state.controller.parameters[idx].guid,
-                            value: !val,
-                        },
-                    ));
-                }
-                _ => {
-                    state.recompile();
-                    emit_controller_sync(state, ctx.action_bus);
-                }
-            }
-            ctx.notifier.tag_redraw(PanelId::Animator);
-        });
+        r.container(
+            Style::new()
+                .width(PARAM_CTRL_W - 4.0)
+                .flex_shrink(0.0)
+                .justify_content(JustifyContent::FlexEnd)
+                .align_items(AlignItems::Center),
+            |slot| {
+                slot.add(
+                    Checkbox::new("", val).tag(indexed_tag("animator.param.bool", idx as u64)),
+                )
+                .on_click(|| {
+                    state.controller.parameters[idx].default_value = ParameterDefault::Bool(!val);
+                    match (ctx.live_entity, !ctx.is_editing && state.play_live_link) {
+                        (Some(ent), true) => {
+                            ctx.action_bus.emit(EngineUiAction::Animator(
+                                AnimatorUiAction::SetRuntimeBool {
+                                    entity: ent,
+                                    param_guid: state.controller.parameters[idx].guid,
+                                    value: !val,
+                                },
+                            ));
+                        }
+                        _ => {
+                            state.recompile();
+                            emit_controller_sync(state, ctx.action_bus);
+                        }
+                    }
+                    ctx.notifier.tag_redraw(PanelId::Animator);
+                });
+            },
+        );
     });
 }
 
@@ -450,36 +561,43 @@ fn render_int_param(
     val: i32,
     ctx: &mut ParamUiCtx<'_>,
 ) {
-    scope.edit_snapshot_with(
-        state,
-        &val,
-        |s, st, draft| {
-            s.prop_i32(
-                st.controller.parameters[idx].name.as_str(),
-                draft,
-                i32::MIN..=i32::MAX,
-            );
-        },
-        |st, _old, next| {
-            st.controller.parameters[idx].default_value = ParameterDefault::Int(next);
-            match (ctx.live_entity, !ctx.is_editing && st.play_live_link) {
-                (Some(ent), true) => {
-                    ctx.action_bus.emit(EngineUiAction::Animator(
-                        AnimatorUiAction::SetRuntimeInt {
-                            entity: ent,
-                            param_guid: st.controller.parameters[idx].guid,
-                            value: next,
-                        },
-                    ));
+    scope.container(param_row_style(idx % 2 == 1), |r| {
+        param_type_badge(r, "I", Color::rgba(0.45, 0.72, 1.0, 1.0));
+        r.label_styled_passive(
+            "ParamName",
+            state.controller.parameters[idx].name.as_str(),
+            11.0,
+            r.theme().text_primary,
+            TextAlign::Left,
+            Style::new().flex_grow(1.0).min_width(0.0),
+        );
+        r.edit_snapshot_with(
+            state,
+            &val,
+            |s, _st, draft| {
+                s.prop_i32("", draft, i32::MIN..=i32::MAX);
+            },
+            |st, _old, next| {
+                st.controller.parameters[idx].default_value = ParameterDefault::Int(next);
+                match (ctx.live_entity, !ctx.is_editing && st.play_live_link) {
+                    (Some(ent), true) => {
+                        ctx.action_bus.emit(EngineUiAction::Animator(
+                            AnimatorUiAction::SetRuntimeInt {
+                                entity: ent,
+                                param_guid: st.controller.parameters[idx].guid,
+                                value: next,
+                            },
+                        ));
+                    }
+                    _ => {
+                        st.recompile();
+                        emit_controller_sync(st, ctx.action_bus);
+                    }
                 }
-                _ => {
-                    st.recompile();
-                    emit_controller_sync(st, ctx.action_bus);
-                }
-            }
-            ctx.notifier.tag_redraw(PanelId::Animator);
-        },
-    );
+                ctx.notifier.tag_redraw(PanelId::Animator);
+            },
+        );
+    });
 }
 
 fn render_float_param(
@@ -490,37 +608,60 @@ fn render_float_param(
     damp_time: f32,
     ctx: &mut ParamUiCtx<'_>,
 ) {
-    scope.row(|r| {
-        r.label_fixed(
+    scope.container(param_row_style(idx % 2 == 1), |r| {
+        param_type_badge(r, "F", r.theme().accent);
+        r.label_styled_passive(
+            "ParamName",
             state.controller.parameters[idx].name.as_str(),
             11.0,
-            Color::WHITE,
-            110.0,
+            r.theme().text_primary,
             TextAlign::Left,
+            Style::new().flex_grow(1.0).min_width(0.0),
         );
-        r.empty_box(Style::new().flex_grow(1.0));
-        r.prop_f32_val("", val, -100.0..=100.0, 0.02, |next| {
-            state.controller.parameters[idx].default_value = ParameterDefault::Float {
-                default: next,
-                damp_time,
-            };
-            match (ctx.live_entity, !ctx.is_editing && state.play_live_link) {
-                (Some(ent), true) => {
-                    ctx.action_bus.emit(EngineUiAction::Animator(
-                        AnimatorUiAction::SetRuntimeFloat {
-                            entity: ent,
-                            param_guid: state.controller.parameters[idx].guid,
-                            value: next,
-                        },
-                    ));
-                }
-                _ => {
-                    state.recompile();
-                    emit_controller_sync(state, ctx.action_bus);
-                }
-            }
-            ctx.notifier.tag_redraw(PanelId::Animator);
-        });
+        r.container(
+            Style::new()
+                .width(PARAM_CTRL_W)
+                .flex_shrink(0.0)
+                .justify_content(JustifyContent::FlexEnd),
+            |slot| {
+                slot.edit_snapshot_with(
+                    state,
+                    &val,
+                    |s, _st, draft| {
+                        s.prop_f32_styled(
+                            "",
+                            draft,
+                            -100.0..=100.0,
+                            0.02,
+                            Some(0.0),
+                            Some(PARAM_CTRL_W - 4.0),
+                        );
+                    },
+                    |st, _old, next| {
+                        st.controller.parameters[idx].default_value = ParameterDefault::Float {
+                            default: next,
+                            damp_time,
+                        };
+                        match (ctx.live_entity, !ctx.is_editing && st.play_live_link) {
+                            (Some(ent), true) => {
+                                ctx.action_bus.emit(EngineUiAction::Animator(
+                                    AnimatorUiAction::SetRuntimeFloat {
+                                        entity: ent,
+                                        param_guid: st.controller.parameters[idx].guid,
+                                        value: next,
+                                    },
+                                ));
+                            }
+                            _ => {
+                                st.recompile();
+                                emit_controller_sync(st, ctx.action_bus);
+                            }
+                        }
+                        ctx.notifier.tag_redraw(PanelId::Animator);
+                    },
+                );
+            },
+        );
     });
 }
 
