@@ -69,7 +69,7 @@ jobs:
           libxcursor-dev
 
     - name: Build Engine & Launcher (Release Mode)
-      run: cargo build --release --bin ae_editor_app --bin ae_launcher
+      run: cargo build --release --bin ae_editor_app --bin ae_launcher --bin ae_runtime
 
     - name: Package Release Archive (Linux / macOS)
       if: runner.os != 'Windows'
@@ -80,9 +80,11 @@ jobs:
         mkdir -p "${PKG_DIR}"
         test -f target/release/ae_editor_app
         test -f target/release/ae_launcher
+        test -f target/release/ae_runtime
         cp target/release/ae_editor_app "${PKG_DIR}/"
         cp target/release/ae_launcher "${PKG_DIR}/"
-        chmod +x "${PKG_DIR}/ae_editor_app" "${PKG_DIR}/ae_launcher"
+        cp target/release/ae_runtime "${PKG_DIR}/"
+        chmod +x "${PKG_DIR}/ae_editor_app" "${PKG_DIR}/ae_launcher" "${PKG_DIR}/ae_runtime"
         cp LICENSE "${PKG_DIR}/LICENSE"
         cp README.md "${PKG_DIR}/README.md"
         if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
@@ -107,8 +109,10 @@ jobs:
         New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
         if (-not (Test-Path "target\release\ae_editor_app.exe")) { throw "Missing ae_editor_app.exe" }
         if (-not (Test-Path "target\release\ae_launcher.exe")) { throw "Missing ae_launcher.exe" }
+        if (-not (Test-Path "target\release\ae_runtime.exe")) { throw "Missing ae_runtime.exe" }
         Copy-Item "target\release\ae_editor_app.exe" -Destination "$pkgDir\"
         Copy-Item "target\release\ae_launcher.exe" -Destination "$pkgDir\"
+        Copy-Item "target\release\ae_runtime.exe" -Destination "$pkgDir\"
         Copy-Item "LICENSE" -Destination "$pkgDir\LICENSE"
         Copy-Item "README.md" -Destination "$pkgDir\README.md"
         $archive = "$pkgDir.zip"
