@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Pure ECS cache population, FIFO [`LineScriptCommand`] flush, and async fire-and-forget
-//! `ModelId` / `Collider2D` bake executors.
+//! Pure ECS cache population, zero-clone owned FIFO [`LineScriptCommand`] flush, and
+//! refcount-safe fire-and-forget `ModelId` / `Collider2D` bake executors.
 
 use ae_ecs::{Entity, World};
-use ae_line::{LineProjection, LineViewParams, bake_to_model_data};
-use ae_plugin_api::{LineRenderer, ModelId};
+use ae_line::{LineProjection, LineViewParams, bake_to_model_data_in_space};
+use ae_plugin_api::LineRenderer;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
-use ae_scene::{bake_line_to_collider_2d_component, baked_line_to_cooked_mesh};
+use ae_scene::{
+    bake_line_to_collider_2d_component, baked_line_to_cooked_mesh_with_mode,
+    line_cooked_alpha_mode, replace_entity_model_refcounted,
+};
 use ae_scripting::{LineReadCache, LineScriptCommand, LineSnapshot};
 use ae_transform::get_world_matrix;
 use glam::{Mat4, Vec3};
@@ -23,6 +26,7 @@ pub struct PendingLineBake {
     pub target_entity: Entity,
 }
 
+#[inline]
 fn cgmath_to_glam(m: cgmath::Matrix4<f32>) -> Mat4 {
     let cols: [[f32; 4]; 4] = m.into();
     Mat4::from_cols_array_2d(&cols)
@@ -37,11 +41,12 @@ pub fn populate_line_read_cache(world: &World, cache: &mut LineReadCache) {
     cache.finish_populate();
 }
 
-/// Applies drained [`LineScriptCommand`] packets in exact FIFO order onto ECS [`LineRenderer`],
-/// executing `BakeToCollider2D` immediately and queuing `BakeToModel` into `pending_bakes`.
+/// Applies owned drained [`LineScriptCommand`] packets in exact FIFO order onto ECS
+/// [`LineRenderer`], avoiding `Vec` clones on `SetPoints`, executing `BakeToCollider2D`
+/// immediately, and queuing valid `BakeToModel` jobs into `pending_bakes`.
 pub fn apply_line_commands(
     world: &mut World,
-    cmds: &[LineScriptCommand],
+    cmds: Vec<LineScriptCommand>,
     pending_bakes: &mut Vec<PendingLineBake>,
 ) -> usize {
     let mut applied = 0usize;
@@ -51,9 +56,9 @@ pub fn apply_line_commands(
                 entity_bits,
                 enabled,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.enabled = *enabled)
+                        .mutate::<LineRenderer, _>(e, |l| l.enabled = enabled)
                         .is_ok()
                 {
                     applied += 1;
@@ -63,9 +68,9 @@ pub fn apply_line_commands(
                 entity_bits,
                 points,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.set_points(points.clone()))
+                        .mutate::<LineRenderer, _>(e, |l| l.set_points(points))
                         .is_ok()
                 {
                     applied += 1;
@@ -76,11 +81,11 @@ pub fn apply_line_commands(
                 points,
                 z,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
                         .mutate::<LineRenderer, _>(e, |l| {
                             let expanded: Vec<[f32; 3]> =
-                                points.iter().map(|p| [p[0], p[1], *z]).collect();
+                                points.into_iter().map(|p| [p[0], p[1], z]).collect();
                             l.set_points(expanded);
                         })
                         .is_ok()
@@ -93,20 +98,19 @@ pub fn apply_line_commands(
                 index,
                 point,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| {
-                            let _ = l.set_point(*index, *point);
-                        })
-                        .is_ok()
+                        .mutate::<LineRenderer, _>(e, |l| l.set_point(index, point))
+                        .ok()
+                        .unwrap_or(false)
                 {
                     applied += 1;
                 }
             }
             LineScriptCommand::SetWidthMultiplier { entity_bits, width } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.set_width_multiplier(*width))
+                        .mutate::<LineRenderer, _>(e, |l| l.set_width_multiplier(width))
                         .is_ok()
                 {
                     applied += 1;
@@ -116,9 +120,9 @@ pub fn apply_line_commands(
                 entity_bits,
                 scroll,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.uv_scroll = *scroll)
+                        .mutate::<LineRenderer, _>(e, |l| l.uv_scroll = scroll)
                         .is_ok()
                 {
                     applied += 1;
@@ -128,9 +132,9 @@ pub fn apply_line_commands(
                 entity_bits,
                 intensity,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.emissive_intensity = *intensity)
+                        .mutate::<LineRenderer, _>(e, |l| l.emissive_intensity = intensity)
                         .is_ok()
                 {
                     applied += 1;
@@ -140,9 +144,9 @@ pub fn apply_line_commands(
                 entity_bits,
                 closed,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
-                        .mutate::<LineRenderer, _>(e, |l| l.set_closed_loop(*closed))
+                        .mutate::<LineRenderer, _>(e, |l| l.set_closed_loop(closed))
                         .is_ok()
                 {
                     applied += 1;
@@ -153,14 +157,14 @@ pub fn apply_line_commands(
                 sorting_layer,
                 order_in_layer,
             } => {
-                if let Some(e) = Entity::from_bits(*entity_bits)
+                if let Some(e) = Entity::from_bits(entity_bits)
                     && world
                         .mutate::<LineRenderer, _>(e, |l| {
                             if let Some(layer) = sorting_layer {
-                                l.sorting_layer = *layer;
+                                l.sorting_layer = layer;
                             }
                             if let Some(order) = order_in_layer {
-                                l.order_in_layer = *order;
+                                l.order_in_layer = order;
                             }
                         })
                         .is_ok()
@@ -173,9 +177,11 @@ pub fn apply_line_commands(
                 target_entity_bits,
             } => {
                 if let (Some(source_entity), Some(target_entity)) = (
-                    Entity::from_bits(*entity_bits),
-                    Entity::from_bits(*target_entity_bits),
-                ) {
+                    Entity::from_bits(entity_bits),
+                    Entity::from_bits(target_entity_bits),
+                ) && world.has::<LineRenderer>(source_entity)
+                    && world.contains(target_entity)
+                {
                     pending_bakes.push(PendingLineBake {
                         source_entity,
                         target_entity,
@@ -187,13 +193,12 @@ pub fn apply_line_commands(
                 entity_bits,
                 tolerance,
             } => {
-                let Some(e) = Entity::from_bits(*entity_bits) else {
+                let Some(e) = Entity::from_bits(entity_bits) else {
                     continue;
                 };
-                let line_snap = world.get_cloned::<LineRenderer>(e).ok();
-                if let Some(line) = line_snap {
+                if let Ok(line) = world.get_cloned::<LineRenderer>(e) {
                     let wm = cgmath_to_glam(get_world_matrix(world, e));
-                    if let Some(col) = bake_line_to_collider_2d_component(&line, wm, *tolerance) {
+                    if let Some(col) = bake_line_to_collider_2d_component(&line, wm, tolerance) {
                         let _ = world.insert_one(e, col);
                         applied += 1;
                     }
@@ -204,15 +209,22 @@ pub fn apply_line_commands(
     applied
 }
 
-fn default_bake_view(camera: &ae_camera::Camera) -> LineViewParams {
+fn default_bake_view(camera: &ae_camera::Camera, viewport_height_px: u32) -> LineViewParams {
     let pos = Vec3::new(camera.position.x, camera.position.y, camera.position.z);
     let tgt = Vec3::new(camera.target.x, camera.target.y, camera.target.z);
     let forward = (tgt - pos).normalize_or(Vec3::NEG_Z);
+    let ref_up = if forward.y.abs() > 0.99 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
+    let right = forward.cross(ref_up).normalize_or(Vec3::X);
+    let camera_up = right.cross(forward).normalize_or(Vec3::Y);
     LineViewParams {
-        camera_pos: pos,
+        camera_pos: if pos.is_finite() { pos } else { Vec3::ZERO },
         camera_forward: forward,
-        camera_up: Vec3::Y,
-        viewport_height_px: 1080.0,
+        camera_up,
+        viewport_height_px: viewport_height_px.max(1) as f32,
         projection: match camera.mode {
             ae_camera::ProjectionMode::Orthographic => LineProjection::Orthographic {
                 ortho_height: camera.ortho_scale.max(0.0001),
@@ -225,19 +237,24 @@ fn default_bake_view(camera: &ae_camera::Camera) -> LineViewParams {
     }
 }
 
-/// Executes all queued fire-and-forget `BakeToModel` jobs against GPU `AssetManager::models`,
-/// attaching `ModelId(handle)` onto each target entity.
+/// Executes all queued fire-and-forget `BakeToModel` jobs in target-local space against GPU
+/// `AssetManager::models`, attaching refcounted `ModelId(handle)` and `BoundingRadius`.
+///
+/// Uses an empty `source_path` so ephemeral runtime-baked models never serialize dangling file
+/// references into `.aeworld` saves; persistent disk baking uses
+/// [`ae_scene::bake_line_to_model_persistent`].
 pub fn flush_pending_line_model_bakes(
     world: &mut World,
     render_state: &RenderState,
     asset_manager: &mut AssetManager,
     camera: &ae_camera::Camera,
+    viewport_height_px: u32,
     pending: &mut Vec<PendingLineBake>,
 ) -> usize {
     if pending.is_empty() {
         return 0;
     }
-    let view = default_bake_view(camera);
+    let view = default_bake_view(camera, viewport_height_px);
     let mut baked_count = 0usize;
     for job in pending.drain(..) {
         if !world.contains(job.source_entity) || !world.contains(job.target_entity) {
@@ -246,23 +263,28 @@ pub fn flush_pending_line_model_bakes(
         let Ok(line) = world.get_cloned::<LineRenderer>(job.source_entity) else {
             continue;
         };
-        let wm = cgmath_to_glam(get_world_matrix(world, job.source_entity));
-        let baked = bake_to_model_data(&line, wm, &view);
-        let Some(cooked) = baked_line_to_cooked_mesh(&baked) else {
+        let src_wm = cgmath_to_glam(get_world_matrix(world, job.source_entity));
+        let dst_wm = cgmath_to_glam(get_world_matrix(world, job.target_entity));
+        let baked = bake_to_model_data_in_space(&line, src_wm, dst_wm, &view);
+        let (alpha_mode, cutoff) = line_cooked_alpha_mode(&line);
+        let Some(cooked) = baked_line_to_cooked_mesh_with_mode(&baked, alpha_mode, cutoff) else {
             continue;
         };
-        let vpath = format!(
-            "BakedLines/runtime_{:x}.aemesh",
+        let key = std::path::PathBuf::from(format!(
+            "__runtime_baked_line_{:x}",
             job.target_entity.to_bits().get()
-        );
-        let canon = std::path::PathBuf::from(&vpath);
-        if let Some(prev) = asset_manager.model_path_map.remove(&canon) {
-            asset_manager.models.remove(prev);
-        }
-        if let Ok((handle, _, _)) =
-            render_state.upload_cooked_mesh(asset_manager, canon, &vpath, &cooked)
+        ));
+        asset_manager.model_path_map.remove(&key);
+        if let Ok((handle, min, max)) =
+            render_state.upload_cooked_mesh(asset_manager, key, "", &cooked)
         {
-            let _ = world.insert_one(job.target_entity, ModelId(handle));
+            replace_entity_model_refcounted(
+                world,
+                asset_manager,
+                job.target_entity,
+                handle,
+                (min, max),
+            );
             baked_count += 1;
         }
     }

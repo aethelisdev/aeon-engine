@@ -369,6 +369,12 @@ impl SimulationHost {
             self.drain_ui_feedback_to_audio();
             self.last_script_debug_lines = self.script_manager.take_debug_line_vertices();
         } else {
+            self.line_bridge.flush_model_bakes(
+                &mut core.world,
+                &render.render_state,
+                &mut render.asset_manager,
+                &render.camera,
+            );
             #[cfg(feature = "ui")]
             self.ui_runtime
                 .step_frame(&mut core.world, core.time.delta_time);
@@ -584,6 +590,8 @@ impl SimulationHost {
                 asset_manager,
                 self.script_manager.extensions_mut(),
             );
+            self.line_bridge
+                .begin_script_scope(&core.world, self.script_manager.extensions_mut());
             self.audio_bridge
                 .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
             self.ui_bridge.begin_script_scope(

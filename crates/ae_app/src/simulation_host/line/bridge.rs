@@ -38,7 +38,7 @@ impl LineScriptBridge {
     pub fn end_script_scope(&mut self, world: &mut World, script_manager: &mut ScriptManager) {
         let cmds = script_manager.drain_extension_commands::<LineScriptCommand>();
         if !cmds.is_empty() {
-            apply_line_commands(world, &cmds, &mut self.pending_model_bakes);
+            apply_line_commands(world, cmds, &mut self.pending_model_bakes);
             let cache = script_manager
                 .extensions_mut()
                 .get_or_default_mut::<LineReadCache>();
@@ -54,11 +54,17 @@ impl LineScriptBridge {
         asset_manager: &mut AssetManager,
         camera: &ae_camera::Camera,
     ) -> usize {
+        let vp_h = render_state
+            .viewport_texture
+            .as_ref()
+            .map_or(render_state.config.height, |vt| vt.height)
+            .max(1);
         flush_pending_line_model_bakes(
             world,
             render_state,
             asset_manager,
             camera,
+            vp_h,
             &mut self.pending_model_bakes,
         )
     }

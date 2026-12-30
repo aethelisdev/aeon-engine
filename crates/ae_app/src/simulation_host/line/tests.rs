@@ -15,7 +15,7 @@ fn test_apply_line_commands_updates_ecs_cache_and_bakes_collider_2d() {
     let src_bits = src.to_bits().get();
     let dst_bits = dst.to_bits().get();
 
-    let cmds = [
+    let cmds = vec![
         LineScriptCommand::SetPoints2D {
             entity_bits: src_bits,
             points: vec![[0.0, 0.0], [2.0, 0.0], [2.0, 3.0]],
@@ -25,6 +25,12 @@ fn test_apply_line_commands_updates_ecs_cache_and_bakes_collider_2d() {
             entity_bits: src_bits,
             index: 1,
             point: [4.0, 0.0, 0.5],
+        },
+        // Out-of-bounds SetPoint must not increment applied count.
+        LineScriptCommand::SetPoint {
+            entity_bits: src_bits,
+            index: 99,
+            point: [0.0, 0.0, 0.0],
         },
         LineScriptCommand::SetWidthMultiplier {
             entity_bits: src_bits,
@@ -50,7 +56,7 @@ fn test_apply_line_commands_updates_ecs_cache_and_bakes_collider_2d() {
     ];
 
     let mut pending = Vec::new();
-    assert_eq!(apply_line_commands(&mut world, &cmds, &mut pending), 7);
+    assert_eq!(apply_line_commands(&mut world, cmds, &mut pending), 7);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].source_entity, src);
     assert_eq!(pending[0].target_entity, dst);
