@@ -35,37 +35,37 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
 const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(0).raw(),
-        "📱",
+        Some(UiIcon::Glyph("📱")),
         "Phone Portrait (390×844)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(1).raw(),
-        "📱",
+        Some(UiIcon::Glyph("📱")),
         "Phone Landscape (844×390)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(2).raw(),
-        "📲",
+        Some(UiIcon::Glyph("📲")),
         "Tablet (1024×768)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(3).raw(),
-        "🖥️",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MONITOR)),
         "Desktop 1080p (1920×1080)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(4).raw(),
-        "🖥️",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MONITOR)),
         "Ultrawide (2560×1080)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(5).raw(),
-        "📺",
+        Some(UiIcon::Glyph("📺")),
         "TV 10-Foot (1920×1080)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(6).raw(),
-        "📖",
+        Some(UiIcon::Glyph("📖")),
         "Foldable Dual (2208×1840)",
     ),
 ];

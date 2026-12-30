@@ -10,73 +10,145 @@ use super::types::{
     CameraViewOrientation, TAG_POPUP_CAMERA_GROUP, TAG_POPUP_SHADING_GROUP,
     TAG_POPUP_SNAP_GRID_GROUP,
 };
+use crate::ui::iris_bridge::icons::{
+    ICON_CAMERA, ICON_COMPASS, ICON_LIGHT, ICON_PALETTE, ICON_RULER, ICON_SET_SQUARE, ICON_SPARKLE,
+    ICON_WIREFRAME,
+};
 use crate::ui::types::EngineUiAction;
 use ae_camera::{Camera, ProjectionMode};
 use ae_editor::snapping::SnapSettings;
-use irisui::prelude::AnchoredSelectOption;
+use irisui::prelude::{AnchoredSelectOption, UiIcon};
 
 /// Option rows displayed inside the Viewport Camera Mode dropdown.
 pub const CAMERA_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
-    AnchoredSelectOption::new(TAG_POPUP_CAMERA_GROUP.indexed(0).raw(), "🎥", "Perspective"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_CAMERA_GROUP.indexed(0).raw(),
+        Some(UiIcon::Atlas(ICON_CAMERA)),
+        "Perspective",
+    ),
     AnchoredSelectOption::new(
         TAG_POPUP_CAMERA_GROUP.indexed(1).raw(),
-        "📐",
+        Some(UiIcon::Atlas(ICON_SET_SQUARE)),
         "Orthographic",
     ),
-    AnchoredSelectOption::new(TAG_POPUP_CAMERA_GROUP.indexed(2).raw(), "📐", "Top"),
-    AnchoredSelectOption::new(TAG_POPUP_CAMERA_GROUP.indexed(3).raw(), "📐", "Front"),
-    AnchoredSelectOption::new(TAG_POPUP_CAMERA_GROUP.indexed(4).raw(), "📐", "Right"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_CAMERA_GROUP.indexed(2).raw(),
+        Some(UiIcon::Atlas(ICON_SET_SQUARE)),
+        "Top",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_CAMERA_GROUP.indexed(3).raw(),
+        Some(UiIcon::Atlas(ICON_SET_SQUARE)),
+        "Front",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_CAMERA_GROUP.indexed(4).raw(),
+        Some(UiIcon::Atlas(ICON_SET_SQUARE)),
+        "Right",
+    ),
 ];
 
 /// Option rows displayed inside the Viewport Shading & PBR Buffer Debug dropdown.
 pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(0).raw(), "💡", "Lit"),
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(1).raw(), "🕸", "Wireframe"),
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(2).raw(), "🎨", "Albedo"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(0).raw(),
+        Some(UiIcon::Atlas(ICON_LIGHT)),
+        "Lit",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(1).raw(),
+        Some(UiIcon::Atlas(ICON_WIREFRAME)),
+        "Wireframe",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(2).raw(),
+        Some(UiIcon::Atlas(ICON_PALETTE)),
+        "Albedo",
+    ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(3).raw(),
-        "🧭",
+        Some(UiIcon::Atlas(ICON_COMPASS)),
         "World Normals",
     ),
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(4).raw(), "🧱", "Roughness"),
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(5).raw(), "🔩", "Metallic"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(4).raw(),
+        Some(UiIcon::Glyph("🧱")),
+        "Roughness",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(5).raw(),
+        Some(UiIcon::Glyph("🔩")),
+        "Metallic",
+    ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(6).raw(),
-        "🌒",
+        Some(UiIcon::Glyph("🌒")),
         "Combined AO",
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(7).raw(),
-        "🌤️",
+        Some(UiIcon::Glyph("🌤️")),
         "IBL Reflection",
     ),
-    AnchoredSelectOption::new(TAG_POPUP_SHADING_GROUP.indexed(8).raw(), "✨", "Emissive"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SHADING_GROUP.indexed(8).raw(),
+        Some(UiIcon::Atlas(ICON_SPARKLE)),
+        "Emissive",
+    ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(9).raw(),
-        "🕳️",
+        Some(UiIcon::Glyph("🕳️")),
         "GTAO Buffer",
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(10).raw(),
-        "🪞",
+        Some(UiIcon::Glyph("🪞")),
         "SSR Buffer",
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(11).raw(),
-        "🌓",
+        Some(UiIcon::Glyph("🌓")),
         "Shadow Cascades",
     ),
 ];
 
 /// Option rows displayed inside the Viewport Grid Snap dropdown.
 pub const GRID_SNAP_OPTIONS: &[AnchoredSelectOption<'_>] = &[
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(0).raw(), "📏", "0.05m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(1).raw(), "📏", "0.1m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(2).raw(), "📏", "0.25m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(3).raw(), "📏", "0.5m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(4).raw(), "📏", "1.0m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(5).raw(), "📏", "5.0m"),
-    AnchoredSelectOption::new(TAG_POPUP_SNAP_GRID_GROUP.indexed(6).raw(), "📏", "10.0m"),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(0).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "0.05m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(1).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "0.1m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(2).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "0.25m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(3).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "0.5m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(4).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "1.0m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(5).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "5.0m",
+    ),
+    AnchoredSelectOption::new(
+        TAG_POPUP_SNAP_GRID_GROUP.indexed(6).raw(),
+        Some(UiIcon::Atlas(ICON_RULER)),
+        "10.0m",
+    ),
 ];
 
 const GRID_SNAP_SIZES: [f32; 7] = [0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0];

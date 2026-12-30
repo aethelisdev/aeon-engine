@@ -26,10 +26,34 @@ pub const ASPECT_RATIO_PRESETS: [CanvasAspectRatio; 4] = [
 
 /// Declarative options consumed by `anchored_select_pill` for canvas aspect ratios.
 pub const ASPECT_RATIO_OPTIONS: &[AnchoredSelectOption<'_>] = &[
-    AnchoredSelectOption::new(make_aspect_item_tag(0), "📐", "16:9 (1080p Full HD)"),
-    AnchoredSelectOption::new(make_aspect_item_tag(1), "📐", "16:10 (WUXGA)"),
-    AnchoredSelectOption::new(make_aspect_item_tag(2), "📐", "4:3 (Classic)"),
-    AnchoredSelectOption::new(make_aspect_item_tag(3), "📐", "21:9 (Ultrawide)"),
+    AnchoredSelectOption::new(
+        make_aspect_item_tag(0),
+        Some(UiIcon::Atlas(
+            crate::ui::iris_bridge::icons::ICON_SET_SQUARE,
+        )),
+        "16:9 (1080p Full HD)",
+    ),
+    AnchoredSelectOption::new(
+        make_aspect_item_tag(1),
+        Some(UiIcon::Atlas(
+            crate::ui::iris_bridge::icons::ICON_SET_SQUARE,
+        )),
+        "16:10 (WUXGA)",
+    ),
+    AnchoredSelectOption::new(
+        make_aspect_item_tag(2),
+        Some(UiIcon::Atlas(
+            crate::ui::iris_bridge::icons::ICON_SET_SQUARE,
+        )),
+        "4:3 (Classic)",
+    ),
+    AnchoredSelectOption::new(
+        make_aspect_item_tag(3),
+        Some(UiIcon::Atlas(
+            crate::ui::iris_bridge::icons::ICON_SET_SQUARE,
+        )),
+        "21:9 (Ultrawide)",
+    ),
 ];
 
 /// Returns the zero-based option index matching `ratio` inside [`ASPECT_RATIO_PRESETS`].

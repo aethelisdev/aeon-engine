@@ -10,15 +10,15 @@ use super::core::UiScope;
 use super::menu::PopupPlacement;
 use super::scoped_popup::AnchoredPopupConfig;
 use crate::declarative::types::WidgetResponse;
-use irisui_core::{CornerRadii, Rect};
+use irisui_core::{CornerRadii, Rect, UiIcon, UiTag};
 
 /// Single selectable option rendered inside [`UiScope::anchored_select_pill`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AnchoredSelectOption<'a> {
     /// Semantic interaction tag assigned to this menu row.
     pub tag: u64,
-    /// Leading glyph or icon caption displayed before the label.
-    pub icon: &'a str,
+    /// Optional leading icon (`Glyph` or `Atlas`) displayed before the label.
+    pub icon: Option<UiIcon>,
     /// User-visible option label.
     pub label: &'a str,
 }
@@ -27,7 +27,7 @@ impl<'a> AnchoredSelectOption<'a> {
     /// Constructs a new option entry for an anchored select dropdown.
     #[inline]
     #[must_use]
-    pub const fn new(tag: u64, icon: &'a str, label: &'a str) -> Self {
+    pub const fn new(tag: u64, icon: Option<UiIcon>, label: &'a str) -> Self {
         Self { tag, icon, label }
     }
 }
@@ -152,7 +152,13 @@ impl<'a> UiScope<'a> {
                     for (idx, opt) in spec.options.iter().enumerate() {
                         let shortcut = (spec.selected_index == Some(idx)).then_some("✓");
                         if menu
-                            .dropdown_item_autoclose(opt.tag, opt.icon, opt.label, shortcut, true)
+                            .dropdown_item_autoclose_ui_icon(
+                                UiTag(opt.tag),
+                                opt.icon,
+                                opt.label,
+                                shortcut,
+                                true,
+                            )
                             .clicked()
                         {
                             on_select(idx);
@@ -175,8 +181,8 @@ mod tests {
     const OPT_A_TAG: u64 = 0xD102;
     const OPT_B_TAG: u64 = 0xD103;
     const OPTIONS: &[AnchoredSelectOption<'_>] = &[
-        AnchoredSelectOption::new(OPT_A_TAG, "🎥", "Perspective"),
-        AnchoredSelectOption::new(OPT_B_TAG, "📐", "Orthographic"),
+        AnchoredSelectOption::new(OPT_A_TAG, Some(UiIcon::Glyph("🎥")), "Perspective"),
+        AnchoredSelectOption::new(OPT_B_TAG, Some(UiIcon::Glyph("📐")), "Orthographic"),
     ];
 
     #[test]
