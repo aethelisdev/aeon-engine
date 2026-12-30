@@ -26,7 +26,7 @@ pub(super) fn block_immediate<F: std::future::Future>(fut: F) -> F::Output {
     }
 }
 
-pub(super) fn try_create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+pub(crate) fn try_create_test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_immediate(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,

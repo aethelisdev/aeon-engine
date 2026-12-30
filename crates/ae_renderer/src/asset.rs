@@ -121,6 +121,11 @@ pub struct AssetManager {
     model_ref_counts: std::collections::HashMap<AssetHandle, u32>,
     texture_ref_counts: std::collections::HashMap<AssetHandle, u32>,
     shader_ref_counts: std::collections::HashMap<AssetHandle, u32>,
+    /// Number of active background scene preload jobs shielding zero-ref assets from immediate eviction.
+    active_preload_count: u32,
+    pending_model_evictions: std::collections::HashSet<AssetHandle>,
+    pending_texture_evictions: std::collections::HashSet<AssetHandle>,
+    pending_shader_evictions: std::collections::HashSet<AssetHandle>,
 }
 
 impl Default for AssetManager {
@@ -146,7 +151,82 @@ impl AssetManager {
             model_ref_counts: std::collections::HashMap::new(),
             texture_ref_counts: std::collections::HashMap::new(),
             shader_ref_counts: std::collections::HashMap::new(),
+            active_preload_count: 0,
+            pending_model_evictions: std::collections::HashSet::new(),
+            pending_texture_evictions: std::collections::HashSet::new(),
+            pending_shader_evictions: std::collections::HashSet::new(),
         }
+    }
+
+    /// Returns the number of active background preload jobs currently deferring asset eviction.
+    #[must_use]
+    pub const fn active_preload_count(&self) -> u32 {
+        self.active_preload_count
+    }
+
+    /// Returns the total number of handles awaiting eviction once all preload guards end.
+    #[must_use]
+    pub fn pending_eviction_count(&self) -> usize {
+        self.pending_model_evictions.len()
+            + self.pending_texture_evictions.len()
+            + self.pending_shader_evictions.len()
+    }
+
+    /// Starts a TOCTOU eviction guard for an in-flight background scene preload job.
+    ///
+    /// While `active_preload_count > 0`, assets whose reference count drops to `0` remain
+    /// resident in storage and `*_path_map` inside `pending_*_evictions` so the preload job can
+    /// re-pin reused handles safely when its payload arrives on the main thread.
+    pub fn begin_preload_guard(&mut self) {
+        self.active_preload_count = self.active_preload_count.saturating_add(1);
+    }
+
+    /// Releases one preload eviction guard and flushes deferred evictions when the count hits `0`.
+    ///
+    /// Returns `(evicted_models, evicted_textures, evicted_shaders)`. Underflowing past `0` logs a
+    /// warning and returns `(0, 0, 0)` without mutating asset storage.
+    pub fn end_preload_guard(&mut self) -> (usize, usize, usize) {
+        if self.active_preload_count == 0 {
+            log::warn!("[AssetManager] end_preload_guard called with active_preload_count == 0");
+            return (0, 0, 0);
+        }
+        self.active_preload_count -= 1;
+        if self.active_preload_count == 0 {
+            self.flush_pending_evictions()
+        } else {
+            (0, 0, 0)
+        }
+    }
+
+    /// Evicts deferred handles whose reference count is still `0` and prunes their path maps.
+    ///
+    /// Handles that were re-pinned via `retain_*` (refcount `> 0`) are preserved untouched.
+    pub fn flush_pending_evictions(&mut self) -> (usize, usize, usize) {
+        let mut evicted_models = 0usize;
+        let pending_models = std::mem::take(&mut self.pending_model_evictions);
+        for handle in pending_models {
+            if self.model_ref_count(handle) == 0 && self.models.remove(handle).is_some() {
+                self.model_path_map.retain(|_, &mut h| h != handle);
+                evicted_models += 1;
+            }
+        }
+        let mut evicted_textures = 0usize;
+        let pending_textures = std::mem::take(&mut self.pending_texture_evictions);
+        for handle in pending_textures {
+            if self.texture_ref_count(handle) == 0 && self.textures.remove(handle).is_some() {
+                self.texture_path_map.retain(|_, &mut h| h != handle);
+                evicted_textures += 1;
+            }
+        }
+        let mut evicted_shaders = 0usize;
+        let pending_shaders = std::mem::take(&mut self.pending_shader_evictions);
+        for handle in pending_shaders {
+            if self.shader_ref_count(handle) == 0 && self.shaders.remove(handle).is_some() {
+                self.shader_path_map.retain(|_, &mut h| h != handle);
+                evicted_shaders += 1;
+            }
+        }
+        (evicted_models, evicted_textures, evicted_shaders)
     }
 
     /// Increments the active entity reference count for a custom WGSL shader handle.
@@ -164,6 +244,10 @@ impl AssetManager {
     }
 
     /// Decrements a shader's reference count, unloading it and pruning `shader_path_map` at `0`.
+    ///
+    /// When a preload eviction guard is active (`active_preload_count > 0`), reaching `0` queues
+    /// the handle for deferred eviction and returns `false` so reused assets cannot disappear
+    /// before staging pins are acquired.
     pub fn release_shader(&mut self, handle: AssetHandle) -> bool {
         let Some(count) = self.shader_ref_counts.get_mut(&handle) else {
             return false;
@@ -173,12 +257,21 @@ impl AssetManager {
             return false;
         }
         self.shader_ref_counts.remove(&handle);
+        if self.active_preload_count > 0 {
+            if self.shaders.get(handle).is_some() {
+                self.pending_shader_evictions.insert(handle);
+            }
+            return false;
+        }
         self.shaders.remove(handle);
         self.shader_path_map.retain(|_, &mut h| h != handle);
         true
     }
 
     /// Sweeps unreferenced custom WGSL shaders and prunes stale `shader_path_map` / ref-count entries.
+    ///
+    /// When a preload eviction guard is active, unreferenced shaders are queued in
+    /// `pending_shader_evictions` instead of being deleted immediately, returning `0`.
     pub fn sweep_unused_shaders(
         &mut self,
         used_shaders: &std::collections::HashSet<AssetHandle>,
@@ -189,6 +282,14 @@ impl AssetManager {
             .map(|(handle, _)| handle)
             .filter(|h| !used_shaders.contains(h))
             .collect();
+        if self.active_preload_count > 0 {
+            for handle in unused {
+                if self.shader_ref_count(handle) == 0 {
+                    self.pending_shader_evictions.insert(handle);
+                }
+            }
+            return 0;
+        }
         let removed = unused.len();
         for handle in unused {
             self.shaders.remove(handle);
@@ -218,6 +319,7 @@ impl AssetManager {
     /// freeing its GPU buffers and `model_path_map` entry only once the count hits `0`.
     ///
     /// Returns `true` if the GPU asset was unloaded because no active chunk references remain.
+    /// While a preload eviction guard is active, reaching `0` defers eviction and returns `false`.
     pub fn release_model(&mut self, handle: AssetHandle) -> bool {
         let Some(count) = self.model_ref_counts.get_mut(&handle) else {
             return false;
@@ -227,6 +329,12 @@ impl AssetManager {
             return false;
         }
         self.model_ref_counts.remove(&handle);
+        if self.active_preload_count > 0 {
+            if self.models.get(handle).is_some() {
+                self.pending_model_evictions.insert(handle);
+            }
+            return false;
+        }
         self.models.remove(handle);
         self.model_path_map.retain(|_, &mut h| h != handle);
         true
@@ -248,6 +356,8 @@ impl AssetManager {
 
     /// Decrements a texture's reference count when a streaming chunk or entity unloads,
     /// releasing its GPU bind group only when no active neighbor chunk still references it.
+    ///
+    /// While a preload eviction guard is active, reaching `0` defers eviction and returns `false`.
     pub fn release_texture(&mut self, handle: AssetHandle) -> bool {
         let Some(count) = self.texture_ref_counts.get_mut(&handle) else {
             return false;
@@ -257,6 +367,12 @@ impl AssetManager {
             return false;
         }
         self.texture_ref_counts.remove(&handle);
+        if self.active_preload_count > 0 {
+            if self.textures.get(handle).is_some() {
+                self.pending_texture_evictions.insert(handle);
+            }
+            return false;
+        }
         self.textures.remove(handle);
         self.texture_path_map.retain(|_, &mut h| h != handle);
         true
@@ -314,15 +430,6 @@ impl AssetManager {
             .map(|(handle, _)| handle)
             .filter(|h| !used_models.contains(h))
             .collect();
-        let removed_models = unused_models.len();
-        for handle in unused_models {
-            self.models.remove(handle);
-        }
-        self.model_ref_counts
-            .retain(|&h, _| self.models.get(h).is_some());
-        self.model_path_map
-            .retain(|_, &mut h| self.models.get(h).is_some());
-
         // Keep textures owned by surviving models alive even when not directly attached to entities.
         for (_, model) in self.models.iter() {
             if let Some(tex) = model.default_texture {
@@ -332,13 +439,36 @@ impl AssetManager {
                 used_textures.insert(tex);
             }
         }
-
         let unused_textures: Vec<_> = self
             .textures
             .iter()
             .map(|(handle, _)| handle)
             .filter(|h| !used_textures.contains(h))
             .collect();
+
+        if self.active_preload_count > 0 {
+            for handle in unused_models {
+                if self.model_ref_count(handle) == 0 {
+                    self.pending_model_evictions.insert(handle);
+                }
+            }
+            for handle in unused_textures {
+                if self.texture_ref_count(handle) == 0 {
+                    self.pending_texture_evictions.insert(handle);
+                }
+            }
+            return (0, 0);
+        }
+
+        let removed_models = unused_models.len();
+        for handle in unused_models {
+            self.models.remove(handle);
+        }
+        self.model_ref_counts
+            .retain(|&h, _| self.models.get(h).is_some());
+        self.model_path_map
+            .retain(|_, &mut h| self.models.get(h).is_some());
+
         let removed_textures = unused_textures.len();
         for handle in unused_textures {
             self.textures.remove(handle);
@@ -439,5 +569,85 @@ mod tests {
             .physics_materials
             .insert(PhysicsMaterialAsset::default());
         assert!(manager.physics_materials.get(mat_handle).is_some());
+    }
+
+    #[test]
+    fn test_preload_guard_underflow_is_safe_and_deferral_protects_toctou() {
+        let mut manager = AssetManager::new();
+        assert_eq!(manager.end_preload_guard(), (0, 0, 0));
+        assert_eq!(manager.active_preload_count(), 0);
+
+        let Some((device, _queue)) = crate::render::line::gpu_tests::try_create_test_device()
+        else {
+            return;
+        };
+        let make_shader = |name: &str| {
+            ShaderAsset {
+            module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(
+                    "@vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }"
+                        .into(),
+                ),
+            }),
+            source_code: String::new(),
+            name: name.to_string(),
+            source_path: name.to_string(),
+        }
+        };
+
+        let shared_path = std::path::PathBuf::from("shaders/shared.wgsl");
+        let dead_path = std::path::PathBuf::from("shaders/dead.wgsl");
+        let unretained_path = std::path::PathBuf::from("shaders/unretained.wgsl");
+        let shared = manager.shaders.insert(make_shader("shared"));
+        let dead = manager.shaders.insert(make_shader("dead"));
+        let unretained = manager.shaders.insert(make_shader("unretained"));
+        manager.shader_path_map.insert(shared_path.clone(), shared);
+        manager.shader_path_map.insert(dead_path.clone(), dead);
+        manager
+            .shader_path_map
+            .insert(unretained_path.clone(), unretained);
+        manager.retain_shader(shared);
+        manager.retain_shader(dead);
+
+        // Nested guards: first release drops to 0 while guarded -> deferred, path maps preserved.
+        manager.begin_preload_guard();
+        manager.begin_preload_guard();
+        assert!(!manager.release_shader(shared));
+        assert!(!manager.release_shader(dead));
+        assert_eq!(manager.shader_ref_count(shared), 0);
+        assert_eq!(manager.shader_ref_count(dead), 0);
+        assert!(manager.shaders.get(shared).is_some());
+        assert!(manager.shader_path_map.contains_key(&shared_path));
+        assert_eq!(
+            manager.sweep_unused_shaders(&std::collections::HashSet::new()),
+            0
+        );
+        assert!(manager.shaders.get(unretained).is_some());
+        assert_eq!(manager.pending_eviction_count(), 3);
+
+        // Releasing one guard keeps pending assets protected.
+        assert_eq!(manager.end_preload_guard(), (0, 0, 0));
+        assert_eq!(manager.active_preload_count(), 1);
+        assert!(manager.shaders.get(dead).is_some());
+
+        // Preload finishes and re-pins the shared shader by path before the final guard ends.
+        let repinned = *manager
+            .shader_path_map
+            .get(&shared_path)
+            .expect("shared path must remain during preload guard");
+        manager.retain_shader(repinned);
+
+        // Final guard ends: dead & unretained are evicted, shared survives with refcount == 1.
+        let evicted = manager.end_preload_guard();
+        assert_eq!(evicted, (0, 0, 2));
+        assert_eq!(manager.active_preload_count(), 0);
+        assert_eq!(manager.pending_eviction_count(), 0);
+        assert!(manager.shaders.get(shared).is_some());
+        assert_eq!(manager.shader_ref_count(shared), 1);
+        assert!(manager.shaders.get(dead).is_none());
+        assert!(!manager.shader_path_map.contains_key(&dead_path));
+        assert!(manager.shaders.get(unretained).is_none());
+        assert!(!manager.shader_path_map.contains_key(&unretained_path));
     }
 }

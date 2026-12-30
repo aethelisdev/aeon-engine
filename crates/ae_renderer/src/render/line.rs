@@ -7,7 +7,7 @@
 pub mod bindings;
 pub mod color_prep;
 #[cfg(test)]
-mod gpu_tests;
+pub(crate) mod gpu_tests;
 #[cfg(test)]
 mod gpu_tests_lit;
 pub mod mesh_cache;
