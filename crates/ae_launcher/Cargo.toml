@@ -17,7 +17,7 @@ serde_json = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 image = "0.25.10"
-rfd = "0.17.2"
+rfd = { workspace = true }
 ae_icons = { workspace = true }
 ae_world = { workspace = true }
 

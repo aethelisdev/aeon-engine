@@ -180,6 +180,7 @@ winit = { version = "0.30.9", features = ["rwh_06"] }
 pollster = "1.0.1"
 wgpu = { version = "30.0.2" }
 arboard = "3.7.0"
+rfd = "0.18.0"
 resvg = { version = "0.51.0", default-features = false }
 
 [patch.crates-io]

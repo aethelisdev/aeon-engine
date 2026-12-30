@@ -13,7 +13,7 @@ ae_icons = { workspace = true }
 ae_light = { workspace = true }
 ae_mesh = { workspace = true }
 log = "0.4.33"
-rfd = "0.17.2"
+rfd = { workspace = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 postcard = { workspace = true }
