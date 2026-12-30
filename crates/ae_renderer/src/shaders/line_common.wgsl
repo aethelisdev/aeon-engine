@@ -123,6 +123,8 @@ struct LineDrawUniform {
 @group(3) @binding(6) var t_metallic_roughness: texture_2d<f32>;
 @group(3) @binding(7) var t_emissive: texture_2d<f32>;
 @group(3) @binding(8) var t_ao: texture_2d<f32>;
+@group(3) @binding(9) var line_uv1_texture: texture_2d<f32>;
+@group(3) @binding(10) var line_uv1_sampler: sampler;
 
 fn line_safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let len_sq = dot(v, v);

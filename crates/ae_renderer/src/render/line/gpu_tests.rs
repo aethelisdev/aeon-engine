@@ -220,8 +220,10 @@ fn render_single_quad_and_read_pixel(
                 metallic_roughness: &ctx.mat_cache.fallbacks().metallic_roughness,
                 emissive: &ctx.mat_cache.fallbacks().emissive,
                 ao: &ctx.mat_cache.fallbacks().ao,
+                uv1: &ctx.mat_cache.fallbacks().white_albedo,
             },
             sampler: ctx.cache.samplers.get(LineSamplerMode::ClampUV),
+            uv1_sampler: ctx.cache.samplers.get(LineSamplerMode::ClampUV),
             scene_depth_view: if matches!(key.depth_mode, LineDepthMode::Disabled) {
                 None
             } else {

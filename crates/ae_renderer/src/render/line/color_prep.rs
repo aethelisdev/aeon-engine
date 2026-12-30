@@ -58,10 +58,12 @@ pub struct LineDrawBindGroupKey {
     pub entity_id: u64,
     /// Selected depth binding variant (`Disabled`, `SingleSample`, or `Multisampled`).
     pub depth_mode: LineDepthMode,
-    /// Selected U/V sampler wrap policy.
+    /// Selected U/V sampler wrap policy for `uv0`.
     pub sampler_mode: LineSamplerMode,
-    /// `(handle, revision)` pairs for `[albedo, normal, metallic_roughness, emissive, ao]`.
-    pub texture_revs: [(Option<AssetHandle>, u64); 5],
+    /// Selected U/V sampler wrap policy for `uv1`.
+    pub uv1_sampler_mode: LineSamplerMode,
+    /// `(handle, revision)` pairs for `[albedo, normal, metallic_roughness, emissive, ao, uv1]`.
+    pub texture_revs: [(Option<AssetHandle>, u64); 6],
 }
 
 /// Lookup key for the `@group(1)` bind group used by `Opaque`/`Cutout` Z-Prepass ribbon draws.
@@ -376,6 +378,11 @@ pub fn prepare_line_color_draws(
         );
 
         let sampler_mode = LineSamplerMode::from_component(&item.line);
+        let uv1_sampler_mode = if item.line.uv1.requires_repeat_u_sampler() {
+            LineSamplerMode::RepeatUClampV
+        } else {
+            LineSamplerMode::ClampUV
+        };
         let is_transparent = pipeline_key.render_mode.is_transparent();
         let is_cutout = item.line.render_mode.cutout_threshold().is_some();
         let albedo_handle = resolve_line_albedo_handle(item.line.texture, mat_ref);
@@ -384,6 +391,7 @@ pub fn prepare_line_color_draws(
             entity_id: item.entity_id,
             depth_mode: pipeline_key.depth_mode,
             sampler_mode,
+            uv1_sampler_mode,
             texture_revs: [
                 albedo_rev,
                 texture_revision(ctx.textures, mat_ref.and_then(|m| m.normal_texture)),
@@ -393,6 +401,7 @@ pub fn prepare_line_color_draws(
                 ),
                 texture_revision(ctx.textures, mat_ref.and_then(|m| m.emissive_texture)),
                 texture_revision(ctx.textures, mat_ref.and_then(|m| m.ao_texture)),
+                texture_revision(ctx.textures, item.line.uv1.texture),
             ],
         };
         let bg_map = if is_transparent {
@@ -407,6 +416,7 @@ pub fn prepare_line_color_draws(
             Entry::Vacant(slot) => {
                 let resolved_textures = LineMaterialTextures::resolve(
                     item.line.texture,
+                    item.line.uv1.texture,
                     mat_ref,
                     ctx.textures,
                     ctx.fallbacks,
@@ -419,6 +429,7 @@ pub fn prepare_line_color_draws(
                         line_uniform_buffer: line_u_buf,
                         textures: resolved_textures,
                         sampler: ctx.pipelines.samplers.get(sampler_mode),
+                        uv1_sampler: ctx.pipelines.samplers.get(uv1_sampler_mode),
                         scene_depth_view: depth_opt,
                         material_uniform_buffer: mat_u_buf,
                     },

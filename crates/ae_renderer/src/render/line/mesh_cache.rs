@@ -500,6 +500,7 @@ impl LineMeshCache {
             } else {
                 let buf = LineGpuBuffers::from_scratch(device, &self.scratch, meta);
                 let bytes = (core::mem::size_of_val(self.scratch.vertices.as_slice())
+                    + core::mem::size_of_val(self.scratch.uv1_vertices.as_slice())
                     + core::mem::size_of_val(self.scratch.indices.as_slice())
                     + core::mem::size_of_val(self.scratch.lighting_vertices.as_slice()))
                     as u64;

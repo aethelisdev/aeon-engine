@@ -48,7 +48,8 @@ fn dummy_line_draw(sort_key: f32) -> LineColorDraw {
             entity_id: 1,
             depth_mode: LineDepthMode::SingleSample,
             sampler_mode: LineSamplerMode::ClampUV,
-            texture_revs: [(None, 0); 5],
+            uv1_sampler_mode: LineSamplerMode::ClampUV,
+            texture_revs: [(None, 0); 6],
         },
         prepass_bg_key: None,
     }

@@ -124,8 +124,15 @@ fn line_world_bounding_sphere(line: &LineRenderer, world_matrix: Mat4) -> Option
     } else {
         1.0
     };
+    let max_attr_scale = line.point_attributes.iter().fold(1.0_f32, |acc, a| {
+        if a.width_scale.is_finite() {
+            acc.max(a.width_scale.max(0.0))
+        } else {
+            acc
+        }
+    });
     let pad = if line.width_multiplier.is_finite() {
-        line.width_multiplier.max(0.0) * max_curve * max_scale
+        line.width_multiplier.max(0.0) * max_curve * max_attr_scale * max_scale
     } else {
         0.0
     };

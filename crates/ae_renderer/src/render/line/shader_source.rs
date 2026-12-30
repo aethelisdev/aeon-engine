@@ -205,8 +205,8 @@ fn expected_binding_kind(
     match (group, binding) {
         (0, 0 | 1) | (1, 0 | 8) | (2, 2) | (3, 0 | 4) => Some(UniformBuffer),
         (1, 1 | 2) => Some(TextureCubeFloat),
-        (1, 3 | 5 | 6) | (3, 1 | 5..=8) => Some(Texture2DFloat),
-        (1, 4 | 7) | (3, 2) => Some(SamplerFiltering),
+        (1, 3 | 5 | 6) | (3, 1 | 5..=9) => Some(Texture2DFloat),
+        (1, 4 | 7) | (3, 2 | 10) => Some(SamplerFiltering),
         (2, 0) => Some(TextureDepth2DArray),
         (2, 1) => Some(SamplerComparison),
         (3, 3) => match depth_mode {

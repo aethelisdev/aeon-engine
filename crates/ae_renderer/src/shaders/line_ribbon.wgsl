@@ -67,7 +67,8 @@ fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
         1.0,
         line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5,
     );
-    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
+    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv)
+        * textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
 
     if line_u.pass_flags.y > 0.5
         && (base_sample.a * in.color.a * sdf_edge_alpha) < max(line_u.mode_flags.x, 0.01)
@@ -230,7 +231,8 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
     );
     let sdf_edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
     let edge_alpha = select(sdf_edge_alpha, 1.0, line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5);
-    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
+    let base_sample = textureSample(line_texture, line_sampler, scrolled_uv)
+        * textureSample(line_uv1_texture, line_uv1_sampler, line_scrolled_uv1(in.uv1));
     let normal_sample = textureSample(t_normal, line_sampler, pbr_uv).xyz * 2.0 - vec3<f32>(1.0);
     let mr_sample = textureSample(t_metallic_roughness, line_sampler, pbr_uv);
     let emissive_sample = textureSample(t_emissive, line_sampler, pbr_uv).rgb;

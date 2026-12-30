@@ -189,7 +189,7 @@ fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::Bi
         LineDepthMode::SingleSample => "line_draw_bind_group_layout_single",
         LineDepthMode::Multisampled => "line_draw_bind_group_layout_msaa",
     };
-    let mut entries = Vec::with_capacity(9);
+    let mut entries = Vec::with_capacity(11);
     entries.push(uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)); // LineDrawUniform
     entries.push(texture_2d_entry(1)); // line_texture
     entries.push(wgpu::BindGroupLayoutEntry {
@@ -215,6 +215,13 @@ fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::Bi
     entries.push(texture_2d_entry(6)); // t_metallic_roughness
     entries.push(texture_2d_entry(7)); // t_emissive
     entries.push(texture_2d_entry(8)); // t_ao
+    entries.push(texture_2d_entry(9)); // line_uv1_texture
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 10,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    });
 
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
@@ -299,6 +306,8 @@ pub struct LineMaterialTextures<'a> {
     pub emissive: &'a wgpu::TextureView,
     /// Baked ambient occlusion map bound to `@binding(8)`.
     pub ao: &'a wgpu::TextureView,
+    /// Secondary UV1 texture view bound at `@binding(9)` (defaults to 1×1 white).
+    pub uv1: &'a wgpu::TextureView,
 }
 
 impl<'a> LineMaterialTextures<'a> {
@@ -307,6 +316,7 @@ impl<'a> LineMaterialTextures<'a> {
     #[must_use]
     pub fn resolve(
         line_texture: Option<AssetHandle>,
+        uv1_texture: Option<AssetHandle>,
         pbr_material: Option<&PbrMaterial>,
         textures: &'a AssetStorage<TextureAsset>,
         fallbacks: &'a PbrFallbackTextures,
@@ -332,6 +342,7 @@ impl<'a> LineMaterialTextures<'a> {
                 &fallbacks.emissive,
             ),
             ao: lookup(pbr_material.and_then(|m| m.ao_texture), &fallbacks.ao),
+            uv1: lookup(uv1_texture, &fallbacks.white_albedo),
         }
     }
 }
@@ -379,6 +390,8 @@ pub struct LineDrawBindGroupDesc<'a> {
     pub textures: LineMaterialTextures<'a>,
     /// Selected sampler matching `LineSamplerMode`.
     pub sampler: &'a wgpu::Sampler,
+    /// Secondary UV1 sampler bound to `@binding(10)`.
+    pub uv1_sampler: &'a wgpu::Sampler,
     /// Read-only scene depth view (`None` for [`LineDepthMode::Disabled`] `Opaque`/`Cutout`).
     pub scene_depth_view: Option<&'a wgpu::TextureView>,
     /// `PbrMaterialUniform` GPU buffer bound to `@binding(4)`.
@@ -391,7 +404,7 @@ pub fn create_line_draw_bind_group(
     device: &wgpu::Device,
     desc: LineDrawBindGroupDesc<'_>,
 ) -> wgpu::BindGroup {
-    let mut entries = Vec::with_capacity(9);
+    let mut entries = Vec::with_capacity(11);
     entries.push(wgpu::BindGroupEntry {
         binding: 0,
         resource: desc.line_uniform_buffer.as_entire_binding(),
@@ -429,6 +442,14 @@ pub fn create_line_draw_bind_group(
     entries.push(wgpu::BindGroupEntry {
         binding: 8,
         resource: wgpu::BindingResource::TextureView(desc.textures.ao),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 9,
+        resource: wgpu::BindingResource::TextureView(desc.textures.uv1),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 10,
+        resource: wgpu::BindingResource::Sampler(desc.uv1_sampler),
     });
 
     device.create_bind_group(&wgpu::BindGroupDescriptor {
