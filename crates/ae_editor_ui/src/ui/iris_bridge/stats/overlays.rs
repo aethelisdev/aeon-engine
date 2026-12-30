@@ -7,6 +7,7 @@
 //! purely using [`UiScope`] and [`ActionBus<EngineUiAction>`].
 
 use super::types::{STATS_TAG_TOGGLE_COLLIDERS, STATS_TAG_TOGGLE_GRID, STATS_TAG_TOGGLE_WIREFRAME};
+use crate::ui::iris_bridge::icons::{ICON_PACKAGE, ICON_SNAP_GRID, ICON_WIREFRAME};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -36,7 +37,8 @@ pub fn build_viewport_overlays_content(
     scope.container(Style::new().flex_col().gap(6.0), |s| {
         if !overlays.is_2d_mode {
             s.add(
-                Checkbox::new("🕸 Wireframe Mode (Edges)", overlays.wireframe_enabled)
+                Checkbox::new("Wireframe Mode (Edges)", overlays.wireframe_enabled)
+                    .icon(UiIcon::Atlas(ICON_WIREFRAME))
                     .tag(STATS_TAG_TOGGLE_WIREFRAME),
             )
             .on_click(|| {
@@ -44,13 +46,18 @@ pub fn build_viewport_overlays_content(
             });
         }
 
-        s.add(Checkbox::new("🔲 Show Grid", overlays.grid_enabled).tag(STATS_TAG_TOGGLE_GRID))
-            .on_click(|| {
-                action_bus.emit(EngineUiAction::SetGridEnabled(!overlays.grid_enabled));
-            });
+        s.add(
+            Checkbox::new("Show Grid", overlays.grid_enabled)
+                .icon(UiIcon::Atlas(ICON_SNAP_GRID))
+                .tag(STATS_TAG_TOGGLE_GRID),
+        )
+        .on_click(|| {
+            action_bus.emit(EngineUiAction::SetGridEnabled(!overlays.grid_enabled));
+        });
 
         s.add(
-            Checkbox::new("📦 Show All Colliders", overlays.show_all_colliders)
+            Checkbox::new("Show All Colliders", overlays.show_all_colliders)
+                .icon(UiIcon::Atlas(ICON_PACKAGE))
                 .tag(STATS_TAG_TOGGLE_COLLIDERS),
         )
         .on_click(|| {

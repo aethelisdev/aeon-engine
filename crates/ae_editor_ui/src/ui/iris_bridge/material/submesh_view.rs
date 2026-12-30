@@ -7,7 +7,9 @@
 //! material parameters, and texture slot bindings using [`UiScope`].
 
 use super::pbr_view::{build_pbr_override_section, draw_clear_texture_button};
-use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_FOLDER, ICON_WORLD};
+use crate::ui::iris_bridge::icons::{
+    ICON_CUBE, ICON_CUT, ICON_DROPLET, ICON_FOLDER, ICON_OPAQUE, ICON_WORLD,
+};
 use crate::ui::types::EngineUiAction;
 use ae_mesh::{ModelSubmesh, SubmeshAlphaMode};
 use ae_plugin_api::PbrTextureSlot;
@@ -17,10 +19,10 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 use std::fmt::Write;
 
-const ALPHA_MODES: [(SubmeshAlphaMode, &str); 3] = [
-    (SubmeshAlphaMode::Opaque, "🟫 Opaque"),
-    (SubmeshAlphaMode::Mask, "✂️ Cutout"),
-    (SubmeshAlphaMode::Blend, "💧 Blend"),
+const ALPHA_MODES: [(SubmeshAlphaMode, [f32; 4], &str); 3] = [
+    (SubmeshAlphaMode::Opaque, ICON_OPAQUE, "Opaque"),
+    (SubmeshAlphaMode::Mask, ICON_CUT, "Cutout"),
+    (SubmeshAlphaMode::Blend, ICON_DROPLET, "Blend"),
 ];
 
 #[inline]
@@ -242,9 +244,10 @@ fn render_alpha_mode_buttons(
     draft: &mut ModelSubmesh,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    for (mode, label) in &ALPHA_MODES {
+    for (mode, icon_uv, label) in &ALPHA_MODES {
         row.add(
             Button::new(*label)
+                .icon(*icon_uv, 12.0)
                 .small()
                 .active(draft.alpha_mode == *mode)
                 .flex(true),

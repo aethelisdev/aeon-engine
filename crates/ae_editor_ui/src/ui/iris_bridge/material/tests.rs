@@ -152,11 +152,7 @@ fn test_material_panel_build_sprite_view() {
         root,
         material_root_tag("Change Texture")
     ));
-    assert!(find_tag_recursive(
-        &tree,
-        root,
-        material_root_tag("🗑 Remove")
-    ));
+    assert!(find_tag_recursive(&tree, root, material_root_tag("Remove")));
 }
 
 #[test]
@@ -318,7 +314,7 @@ fn test_material_panel_declarative_actions_dispatch() {
     );
 
     let events_remove = [(
-        material_root_tag("🗑 Remove"),
+        material_root_tag("Remove"),
         InteractionEvent::Click {
             button: MouseButton::Left,
         },
@@ -371,8 +367,8 @@ fn test_material_add_color_tint_and_scope_seed_isolation() {
             .any(|a| matches!(a, EngineUiAction::AddComponent(e, "Color") if e == ent))
     );
 
-    let slot0_tag = hash_label_with_seed(combine_seeds(0, 0usize.into_seed()), "💧 Blend");
-    let slot1_tag = hash_label_with_seed(combine_seeds(0, 1usize.into_seed()), "💧 Blend");
+    let slot0_tag = hash_label_with_seed(combine_seeds(0, 0usize.into_seed()), "Blend");
+    let slot1_tag = hash_label_with_seed(combine_seeds(0, 1usize.into_seed()), "Blend");
     assert_ne!(slot0_tag, slot1_tag);
 }
 
