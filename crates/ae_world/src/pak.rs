@@ -564,7 +564,7 @@ fn compress_pending_item(
             .map_err(|_| WorldIoError::InvalidLayout("Block size exceeds u32::MAX".to_string()))?;
         let stored = match item.codec {
             PakCodec::Raw => chunk.to_vec(),
-            PakCodec::Lz4Block => lz4_flex::compress(chunk),
+            PakCodec::Lz4Block => lz4_flex::block::compress(chunk),
         };
         let stored_len = u32::try_from(stored.len()).map_err(|_| {
             WorldIoError::InvalidLayout("Compressed block size exceeds u32::MAX".to_string())

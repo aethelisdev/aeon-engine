@@ -211,7 +211,7 @@ impl Prefab {
     /// Returns an error string if binary `postcard` serialization fails.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let raw = postcard::to_stdvec(self).map_err(|e| e.to_string())?;
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
         Ok(encode_checksummed_envelope(
             PREFAB_MAGIC,
             PREFAB_FORMAT_VERSION,
@@ -228,7 +228,7 @@ impl Prefab {
         let env = decode_checksummed_envelope(bytes, PREFAB_MAGIC, PREFAB_FORMAT_VERSION)
             .map_err(|e| e.to_string())?;
         let decompressed =
-            lz4_flex::decompress_size_prepended(env.payload).map_err(|e| e.to_string())?;
+            lz4_flex::block::decompress_size_prepended(env.payload).map_err(|e| e.to_string())?;
         postcard::from_bytes(&decompressed).map_err(|e| e.to_string())
     }
 

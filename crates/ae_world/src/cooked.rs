@@ -233,7 +233,7 @@ impl CookedMesh {
             &meta_bytes,
             &[self.vertices.as_bytes(), self.indices.as_bytes()],
         )?;
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
         Ok(encode_checksummed_envelope(
             COOKED_MESH_MAGIC,
             COOKED_FORMAT_VERSION,
@@ -340,7 +340,7 @@ impl CookedTexture {
             postcard::to_stdvec(&meta).map_err(|e| WorldIoError::Serialization(e.to_string()))?;
         let mip_slices: Vec<&[u8]> = self.mipmaps.iter().map(|m| m.data.as_bytes()).collect();
         let raw = pack_sections(&meta_bytes, &mip_slices)?;
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
         Ok(encode_checksummed_envelope(
             COOKED_TEXTURE_MAGIC,
             COOKED_FORMAT_VERSION,
@@ -442,7 +442,7 @@ impl CookedAudio {
         let meta_bytes =
             postcard::to_stdvec(&meta).map_err(|e| WorldIoError::Serialization(e.to_string()))?;
         let raw = pack_sections(&meta_bytes, &[self.pcm_i16.as_bytes()])?;
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
         Ok(encode_checksummed_envelope(
             COOKED_AUDIO_MAGIC,
             COOKED_FORMAT_VERSION,
@@ -564,7 +564,7 @@ fn pack_sections(meta_bytes: &[u8], data_sections: &[&[u8]]) -> WorldResult<Vec<
 
 fn decode_compressed_envelope(bytes: &[u8], expected_magic: [u8; 8]) -> WorldResult<Vec<u8>> {
     let envelope = decode_checksummed_envelope(bytes, expected_magic, COOKED_FORMAT_VERSION)?;
-    lz4_flex::decompress_size_prepended(envelope.payload)
+    lz4_flex::block::decompress_size_prepended(envelope.payload)
         .map_err(|e| WorldIoError::Compression(e.to_string()))
 }
 
@@ -579,7 +579,7 @@ fn decode_strict_compressed_envelope(
             max_supported: COOKED_FORMAT_VERSION,
         });
     }
-    lz4_flex::decompress_size_prepended(envelope.payload)
+    lz4_flex::block::decompress_size_prepended(envelope.payload)
         .map_err(|e| WorldIoError::Compression(e.to_string()))
 }
 

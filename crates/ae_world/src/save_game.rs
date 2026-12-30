@@ -258,7 +258,7 @@ impl WorldDeltaSnapshot {
         };
         let raw = postcard::to_stdvec(&payload)
             .map_err(|e| WorldIoError::Serialization(e.to_string()))?;
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
 
         Ok(encode_checksummed_envelope(
             SAVE_MAGIC,
@@ -274,7 +274,7 @@ impl WorldDeltaSnapshot {
     /// Returns [`WorldIoError`] on bad magic, version mismatch, CRC32 failure, or truncated data.
     pub fn decode(bytes: &[u8], known_hashes: Option<&HashSet<u64>>) -> WorldResult<Self> {
         let envelope = decode_checksummed_envelope(bytes, SAVE_MAGIC, SAVE_FORMAT_VERSION)?;
-        let decompressed = lz4_flex::decompress_size_prepended(envelope.payload)
+        let decompressed = lz4_flex::block::decompress_size_prepended(envelope.payload)
             .map_err(|e| WorldIoError::Compression(e.to_string()))?;
         let body: SavePayloadHeader = postcard::from_bytes(&decompressed)
             .map_err(|e| WorldIoError::Serialization(e.to_string()))?;

@@ -217,7 +217,7 @@ impl PartitionCell {
         raw.extend_from_slice(&self.revision.to_le_bytes());
         raw.extend_from_slice(&entity_stream);
 
-        let compressed = lz4_flex::compress_prepend_size(&raw);
+        let compressed = lz4_flex::block::compress_prepend_size(&raw);
         Ok(encode_checksummed_envelope(
             CHUNK_MAGIC,
             CHUNK_FORMAT_VERSION,
@@ -232,7 +232,7 @@ impl PartitionCell {
     /// Returns [`WorldIoError`] on bad magic, CRC32 mismatch, truncated input, or LZ4 corruption.
     pub fn decode_chunk(bytes: &[u8], known_hashes: Option<&HashSet<u64>>) -> WorldResult<Self> {
         let envelope = decode_checksummed_envelope(bytes, CHUNK_MAGIC, CHUNK_FORMAT_VERSION)?;
-        let decompressed = lz4_flex::decompress_size_prepended(envelope.payload)
+        let decompressed = lz4_flex::block::decompress_size_prepended(envelope.payload)
             .map_err(|e| WorldIoError::Compression(e.to_string()))?;
 
         if decompressed.len() < 20 {
