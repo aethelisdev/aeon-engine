@@ -13,6 +13,41 @@ use crate::render::resources::PbrFallbackTextures;
 use crate::render::types::TextureAsset;
 use ae_pbr::{PbrMaterialUniform, material_texture_mask};
 use ae_plugin_api::PbrMaterial;
+use std::collections::HashMap;
+use wgpu::util::DeviceExt;
+
+/// Inserts or updates a cached GPU uniform buffer keyed by `key`, skipping `queue.write_buffer`
+/// whenever the serialized value matches the last uploaded snapshot.
+///
+/// Shared by shadow-cutout and color-pass line preparation caches to avoid duplicated buffer
+/// lifecycle logic.
+pub(crate) fn upsert_cached_uniform<'a, T>(
+    cache: &'a mut HashMap<u64, (wgpu::Buffer, T, u64)>,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    key: u64,
+    value: T,
+    frame_stamp: u64,
+    label: &str,
+) -> &'a wgpu::Buffer
+where
+    T: Copy + PartialEq + bytemuck::Pod,
+{
+    let (buf, prev, stamp) = cache.entry(key).or_insert_with(|| {
+        let created = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::bytes_of(&value),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        (created, value, frame_stamp)
+    });
+    if *prev != value {
+        queue.write_buffer(buf, 0, bytemuck::bytes_of(&value));
+        *prev = value;
+    }
+    *stamp = frame_stamp;
+    buf
+}
 
 /// Reusable bind-group layouts for line color (`@group(3)`) and cutout shadow (`@group(1)`) passes.
 pub struct LineBindGroupLayouts {

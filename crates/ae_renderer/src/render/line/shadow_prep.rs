@@ -4,7 +4,9 @@
 //! ECS extraction, view-aligned CSM shadow cascade preparation, and shadow draw recording
 //! for [`ae_plugin_api::LineRenderer`] ribbons.
 
-use super::bindings::{LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group};
+use super::bindings::{
+    LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group, upsert_cached_uniform,
+};
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
 use super::uniforms::{LineDrawUniform, LinePipelineKey, LineSamplerMode};
@@ -17,7 +19,6 @@ use ae_plugin_api::{Hidden, LineRenderer, PbrMaterial};
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use wgpu::util::DeviceExt;
 
 /// Extracted [`LineRenderer`] entity snapshot collected during scene extraction.
 #[derive(Debug, Clone)]
@@ -134,7 +135,11 @@ pub fn extract_lines_from_world_culled(
         {
             continue;
         }
-        let pbr_material = world.get_copied::<PbrMaterial>(entity).ok();
+        let pbr_material = world.get_copied::<PbrMaterial>(entity).ok().or_else(|| {
+            line.material_source
+                .and_then(|guid| ae_plugin_api::find_entity_by_guid(world, guid))
+                .and_then(|src| world.get_copied::<PbrMaterial>(src).ok())
+        });
         out.push(ExtractedLineItem {
             entity_id: entity.to_bits().get(),
             world_matrix,
@@ -271,25 +276,15 @@ pub fn prepare_line_shadow_draws(
             .get_or_create(ctx.device, pipeline_key, None, ctx.shaders);
 
         if is_cutout {
-            let (u_buf, prev_u, stamp) = scratch
-                .cutout_uniform_buffers
-                .entry(item.entity_id)
-                .or_insert_with(|| {
-                    let buf = ctx
-                        .device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("Line Shadow Cutout Uniform"),
-                            contents: bytemuck::bytes_of(&uniform),
-                            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                        });
-                    (buf, uniform, now)
-                });
-            if *prev_u != uniform {
-                ctx.queue
-                    .write_buffer(u_buf, 0, bytemuck::bytes_of(&uniform));
-                *prev_u = uniform;
-            }
-            *stamp = now;
+            let u_buf = upsert_cached_uniform(
+                &mut scratch.cutout_uniform_buffers,
+                ctx.device,
+                ctx.queue,
+                item.entity_id,
+                uniform,
+                now,
+                "Line Shadow Cutout Uniform",
+            );
             let tex_rev = item
                 .line
                 .texture

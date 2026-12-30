@@ -162,6 +162,30 @@ impl LinePipelineCache {
         }
     }
 
+    /// Resolves and returns the compiled pipeline for `key` alongside its validated custom shader
+    /// cache key (if a `custom_shader` asset passed validation).
+    ///
+    /// Invalid or missing custom shaders log an error once per `(handle, source_hash, lighting)`
+    /// and fall back cleanly to the built-in ribbon shader.
+    pub fn ensure_pipeline(
+        &mut self,
+        device: &wgpu::Device,
+        key: LinePipelineKey,
+        custom_shader: Option<AssetHandle>,
+        shaders: &AssetStorage<ShaderAsset>,
+    ) -> Option<(AssetHandle, u64)> {
+        let custom_key = self.resolve_valid_custom_key(key, custom_shader, shaders);
+        let cache_key = PipelineCacheKey {
+            base: key,
+            custom_shader: custom_key,
+        };
+        if !self.pipelines.contains_key(&cache_key) {
+            let pipeline = self.compile_pipeline(device, key, custom_key, shaders);
+            self.pipelines.insert(cache_key, pipeline);
+        }
+        custom_key
+    }
+
     /// Resolves and returns the compiled pipeline for `key`, optionally binding a validated
     /// `custom_shader` residing in `shaders`.
     ///
@@ -174,27 +198,35 @@ impl LinePipelineCache {
         custom_shader: Option<AssetHandle>,
         shaders: &AssetStorage<ShaderAsset>,
     ) -> &wgpu::RenderPipeline {
-        let custom_key = self.resolve_valid_custom_key(key, custom_shader, shaders);
+        let custom_key = self.ensure_pipeline(device, key, custom_shader, shaders);
         let cache_key = PipelineCacheKey {
             base: key,
             custom_shader: custom_key,
         };
-        if !self.pipelines.contains_key(&cache_key) {
-            let pipeline = self.compile_pipeline(device, key, custom_key, shaders);
-            self.pipelines.insert(cache_key, pipeline);
-        }
-        // Key was guaranteed inserted immediately above.
+        // Key was guaranteed inserted by `ensure_pipeline` immediately above.
         &self.pipelines[&cache_key]
+    }
+
+    /// Looks up a previously compiled pipeline matching `key` and optional validated
+    /// `custom_key` returned by [`Self::ensure_pipeline`] without mutating or allocating.
+    #[inline]
+    #[must_use]
+    pub fn get_for_draw(
+        &self,
+        key: LinePipelineKey,
+        custom_key: Option<(AssetHandle, u64)>,
+    ) -> Option<&wgpu::RenderPipeline> {
+        self.pipelines.get(&PipelineCacheKey {
+            base: key,
+            custom_shader: custom_key,
+        })
     }
 
     /// Looks up a previously compiled built-in pipeline without mutating or allocating.
     #[inline]
     #[must_use]
     pub fn get_builtin(&self, key: LinePipelineKey) -> Option<&wgpu::RenderPipeline> {
-        self.pipelines.get(&PipelineCacheKey {
-            base: key,
-            custom_shader: None,
-        })
+        self.get_for_draw(key, None)
     }
 
     /// Returns the total number of compiled pipeline variants currently resident in GPU cache.

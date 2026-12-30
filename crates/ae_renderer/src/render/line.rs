@@ -5,6 +5,7 @@
 //! for unified 2D/3D [`ae_plugin_api::LineRenderer`] ribbons.
 
 pub mod bindings;
+pub mod color_prep;
 #[cfg(test)]
 mod gpu_tests;
 pub mod mesh_cache;
@@ -21,6 +22,11 @@ pub use bindings::{
     LineBindGroupLayouts, LineDrawBindGroupDesc, LineMaterialTextures, LineSamplers,
     LineShadowCutoutBindGroupDesc, create_line_draw_bind_group,
     create_line_shadow_cutout_bind_group, resolve_line_pbr_material_uniform,
+};
+pub use color_prep::{
+    LineColorDraw, LineColorPrepContext, LineColorPrepScratch, LineDepthTargetKey,
+    LineDrawBindGroupKey, line_view_params_from_camera, prepare_line_color_draws,
+    record_single_line_color_draw, resolve_line_draw_sort_key,
 };
 pub use mesh_cache::{
     LineGpuBuffers, LineMeshCache, LineMeshCacheStats, LinePrepareDesc, LineStaticCacheKey,

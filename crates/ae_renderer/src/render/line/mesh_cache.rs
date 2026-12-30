@@ -84,6 +84,8 @@ pub struct LineGpuBuffers {
     pub index_capacity_bytes: u64,
     /// Active triangle-list index count to submit in `draw_indexed`.
     pub index_count: u32,
+    /// Active vertex count stored in `vertex_buffer` (used for accurate draw telemetry).
+    pub vertex_count: u32,
     /// World-space AABB enclosing the tessellated ribbon (used for sorting & culling).
     pub aabb: LineAabb,
     /// Monotonic frame stamp for idle eviction via [`LineMeshCache::prune_stale`].
@@ -139,6 +141,7 @@ impl LineGpuBuffers {
             lighting_capacity_bytes,
             index_capacity_bytes,
             index_count: scratch.indices.len() as u32,
+            vertex_count: scratch.vertices.len() as u32,
             aabb,
             last_used_frame: frame,
         }
