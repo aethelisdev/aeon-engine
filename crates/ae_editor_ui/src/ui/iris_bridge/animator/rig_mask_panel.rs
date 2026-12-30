@@ -10,7 +10,7 @@
 //!    sliders alongside `JointMask::from_subtree`, and data-driven `HumanoidBoneRole` -> joint
 //!    mapping updating `RigAvatar::from_mappings` and live `root_scale` preview.
 
-use super::layers_params::{param_row_style, section_card_style};
+use super::layers_params::section_card_style;
 use super::types::{AnimatorPanelState, AnimatorUiAction, HUMANOID_MAPPING_ROLES, indexed_tag};
 use crate::ui::iris_bridge::ui_designer::panes::splitter::{
     PaneSplitterSpec, emit_vertical_pane_splitter_for_panel,
@@ -99,13 +99,38 @@ pub fn build_overrides_view(
     );
 }
 
+fn airy_row_style() -> Style {
+    Style::new()
+        .flex_row()
+        .align_items(AlignItems::Center)
+        .gap(12.0)
+        .min_height(32.0)
+        .padding_insets(Insets::new(5.0, 10.0, 5.0, 10.0))
+        .margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0))
+        .border_radius(5.0)
+        .background(Color::rgba(1.0, 1.0, 1.0, 0.025))
+        .border(1.0, Color::rgba(1.0, 1.0, 1.0, 0.04))
+}
+
+fn role_group_card_style(theme: Theme) -> Style {
+    Style::new()
+        .flex_col()
+        .gap(2.0)
+        .max_width(560.0)
+        .padding(10.0)
+        .margin_insets(Insets::new(0.0, 0.0, 10.0, 0.0))
+        .border_radius(6.0)
+        .background(Color::rgba(0.0, 0.0, 0.0, 0.16))
+        .border(1.0, theme.card_border)
+}
+
 fn render_override_slot_row(
     scope: &mut UiScope<'_>,
     state: &mut AnimatorPanelState,
     slot_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(param_row_style(slot_idx % 2 == 1), |r| {
+    scope.container(airy_row_style().max_width(680.0), |r| {
         r.label_fixed(
             state.controller.clip_slots[slot_idx].name.as_str(),
             11.0,
@@ -263,8 +288,8 @@ fn render_joint_mask_column(
                 Style::new()
                     .flex_row()
                     .align_items(AlignItems::Center)
-                    .gap(8.0)
-                    .padding_insets(Insets::new(0.0, 8.0, 2.0, 8.0)),
+                    .gap(12.0)
+                    .padding_insets(Insets::new(2.0, 10.0, 6.0, 10.0)),
                 |hdr| {
                     hdr.label_fixed(
                         "Joint",
@@ -278,7 +303,7 @@ fn render_joint_mask_column(
                         "Weight",
                         10.0,
                         hdr.theme().text_muted,
-                        64.0,
+                        72.0,
                         TextAlign::Center,
                     );
                     hdr.label_fixed(
@@ -330,7 +355,7 @@ fn render_skeleton_joint_row(
     j_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(param_row_style(j_idx % 2 == 1), |r| {
+    scope.container(airy_row_style(), |r| {
         r.empty_box(
             Style::new()
                 .width((joint_depth(&state.active_skeleton, j_idx) as f32) * 14.0)
@@ -349,25 +374,28 @@ fn render_skeleton_joint_row(
         r.when(state.selected_mask_idx < state.joint_masks.len(), |ms| {
             ms.container(
                 Style::new()
-                    .width(64.0)
+                    .width(72.0)
                     .flex_shrink(0.0)
                     .align_items(AlignItems::Center),
                 |ws| {
-                    ws.prop_f32_val(
+                    ensure_mask_len(
+                        &mut state.joint_masks[state.selected_mask_idx].1,
+                        state.active_skeleton.len(),
+                    );
+                    ws.prop_f32_styled(
                         "",
-                        state.joint_masks[state.selected_mask_idx].1.weight(j_idx),
+                        &mut state.joint_masks[state.selected_mask_idx].1.weights[j_idx],
                         0.0..=1.0,
                         0.02,
-                        |w| {
-                            ensure_mask_len(
-                                &mut state.joint_masks[state.selected_mask_idx].1,
-                                state.active_skeleton.len(),
-                            );
-                            state.joint_masks[state.selected_mask_idx].1.weights[j_idx] =
-                                w.clamp(0.0, 1.0);
-                            notifier.tag_redraw(PanelId::Animator);
-                        },
-                    );
+                        Some(0.0),
+                        Some(72.0),
+                    )
+                    .on_change(|_| {
+                        state.joint_masks[state.selected_mask_idx].1.weights[j_idx] =
+                            state.joint_masks[state.selected_mask_idx].1.weights[j_idx]
+                                .clamp(0.0, 1.0);
+                        notifier.tag_redraw(PanelId::Animator);
+                    });
                 },
             );
             ms.add(
@@ -425,30 +453,62 @@ fn render_rig_avatar_column(
             );
             panel.divider_themed();
 
-            panel.container(
-                Style::new()
-                    .flex_row()
-                    .align_items(AlignItems::Center)
-                    .gap(8.0)
-                    .padding_insets(Insets::new(0.0, 8.0, 2.0, 8.0)),
-                |hdr| {
-                    hdr.label_fixed("Humanoid Role", 10.0, hdr.theme().text_muted, 130.0, TextAlign::Left);
-                    hdr.label_fixed("Bound Joint", 10.0, hdr.theme().text_muted, 140.0, TextAlign::Left);
-                    hdr.label_fixed("Action", 10.0, hdr.theme().text_muted, 64.0, TextAlign::Left);
-                },
-            );
-
             ScrollAreaView::new("AnimatorRigAvatarScroll")
                 .scroll_key(indexed_tag("animator.rig.scroll", 1))
                 .show_scrolled(panel, |list| {
-                    HUMANOID_MAPPING_ROLES.iter().enumerate().for_each(|(r_idx, &(role, label))| {
-                        list.with_id(r_idx as u64 + 1500, |rs| {
-                            render_humanoid_role_row(rs, state, r_idx, role, label, notifier);
-                        });
-                    });
+                    render_role_group_card(list, "Core & Torso", 0..6, state, notifier);
+                    render_role_group_card(list, "Arms & Hands", 6..12, state, notifier);
+                    render_role_group_card(list, "Legs & Feet", 12..15, state, notifier);
                 });
         },
     );
+}
+
+fn render_role_group_card(
+    scope: &mut UiScope<'_>,
+    title: &'static str,
+    range: std::ops::Range<usize>,
+    state: &mut AnimatorPanelState,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    scope.container(role_group_card_style(scope.theme()), |group| {
+        group.subheading(title);
+        group.container(
+            Style::new()
+                .flex_row()
+                .align_items(AlignItems::Center)
+                .gap(12.0)
+                .padding_insets(Insets::new(2.0, 10.0, 6.0, 10.0)),
+            |hdr| {
+                hdr.label_fixed("Role", 10.0, hdr.theme().text_muted, 140.0, TextAlign::Left);
+                hdr.label_styled_passive(
+                    "BoundJointHdr",
+                    "Bound Joint",
+                    10.0,
+                    hdr.theme().text_muted,
+                    TextAlign::Left,
+                    Style::new().flex_grow(1.0).min_width(0.0),
+                );
+                hdr.label_fixed(
+                    "Action",
+                    10.0,
+                    hdr.theme().text_muted,
+                    64.0,
+                    TextAlign::Right,
+                );
+            },
+        );
+        HUMANOID_MAPPING_ROLES
+            .iter()
+            .enumerate()
+            .skip(range.start)
+            .take(range.len())
+            .for_each(|(r_idx, &(role, label))| {
+                group.with_id(r_idx as u64 + 1500, |rs| {
+                    render_humanoid_role_row(rs, state, r_idx, role, label, notifier);
+                });
+            });
+    });
 }
 
 fn render_humanoid_role_row(
@@ -459,9 +519,9 @@ fn render_humanoid_role_row(
     label: &str,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(param_row_style(r_idx % 2 == 1), |r| {
-        r.label_fixed(label, 11.0, Color::WHITE, 130.0, TextAlign::Left);
-        r.container(Style::new().width(140.0).flex_shrink(0.0), |js| {
+    scope.container(airy_row_style(), |r| {
+        r.label_fixed(label, 11.0, Color::WHITE, 140.0, TextAlign::Left);
+        r.container(Style::new().flex_grow(1.0).min_width(0.0), |js| {
             js.add(
                 ToolbarButton::new(find_mapped_joint_name(state, role).unwrap_or("Unmapped"))
                     .active(find_mapped_joint_name(state, role).is_some())
