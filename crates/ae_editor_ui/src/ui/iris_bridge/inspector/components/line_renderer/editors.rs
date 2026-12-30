@@ -32,6 +32,7 @@ pub(crate) fn draw_width_curve_editor(
                 s,
                 TAG_LINE_WIDTH_CURVE ^ entity.to_bits().get(),
                 width_curve_upper_bound(draft),
+                true,
                 draft,
                 &mut ui_state.curve_state,
             );
@@ -57,11 +58,13 @@ fn width_curve_upper_bound(keys: &[CurveEditorKey]) -> (f32, f32) {
     )
 }
 
-/// Renders a reusable [`CurveEditor`] bound onto a keyframe slice with custom `tag` and `range`.
+/// Renders a reusable [`CurveEditor`] bound onto a keyframe slice with custom `tag`, `range`,
+/// and preset strip visibility.
 pub(crate) fn draw_curve_widget(
     scope: &mut UiScope<'_>,
     tag: u64,
     range: (f32, f32),
+    show_presets: bool,
     draft: &mut Vec<CurveEditorKey>,
     state: &mut CurveEditorState,
 ) {
@@ -69,6 +72,7 @@ pub(crate) fn draw_curve_widget(
         CurveEditor::new(draft, state)
             .fill_width(96.0)
             .value_range(range.0, range.1)
+            .show_presets(show_presets)
             .tag(tag),
     );
 }
@@ -295,12 +299,16 @@ fn draw_points_toolbar_items(row: &mut UiScope<'_>, line: &mut LineRenderer) {
     });
     row.button("- Pop##line_pop_pt").on_click(|| {
         if line.points.pop().is_some() {
+            if line.point_attributes.len() > line.points.len() {
+                line.point_attributes.pop();
+            }
             line.bump_revision();
         }
     });
     row.button("Clear##line_clear_pt").on_click(|| {
-        if !line.points.is_empty() {
+        if !line.points.is_empty() || !line.point_attributes.is_empty() {
             line.points.clear();
+            line.point_attributes.clear();
             line.bump_revision();
         }
     });

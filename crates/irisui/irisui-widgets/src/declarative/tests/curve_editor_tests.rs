@@ -244,9 +244,11 @@ fn test_curve_editor_negative_and_malformed_inputs_clamped() {
         assert!(key.in_tangent.is_finite() && key.out_tangent.is_finite());
     }
 
-    // Empty curve returns 1.0 clamped to [min_val, max_val] (aligned with runtime width curves).
+    // Empty curve returns 1.0 clamped to [min_val, max_val] for non-negative ranges,
+    // and 0.0 when the plot range spans zero (e.g. twist curves).
     assert!((sample_curve(&[], f32::NAN, 0.0, 4.0) - 1.0).abs() < 1e-5);
     assert!((sample_curve(&[], f32::NAN, 0.0, 0.5) - 0.5).abs() < 1e-5);
+    assert!((sample_curve(&[], 0.5, -12.56, 12.56) - 0.0).abs() < 1e-5);
 
     // Collapsed 0x0 plot never produces NaN.
     let zero_plot = Rect::new(10.0, 20.0, 0.0, 0.0);

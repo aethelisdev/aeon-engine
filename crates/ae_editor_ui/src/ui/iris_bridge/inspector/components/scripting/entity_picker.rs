@@ -26,34 +26,52 @@ pub(crate) fn draw_entity_guid_selector(
     );
 }
 
+fn finalize_entity_guid_options(
+    current: EntityGuid,
+    (cur_idx, mut labels, mut guids, found): (usize, Vec<String>, Vec<EntityGuid>, bool),
+) -> (usize, Vec<String>, Vec<EntityGuid>) {
+    if !found && current != EntityGuid::NIL {
+        labels.push(format!("Missing ({:08X})", current.as_u128() as u32));
+        guids.push(current);
+        (guids.len() - 1, labels, guids)
+    } else {
+        (cur_idx, labels, guids)
+    }
+}
+
 fn collect_entity_guid_options(
     world: &ae_ecs::World,
     current: EntityGuid,
 ) -> (usize, Vec<String>, Vec<EntityGuid>) {
-    world.query::<(ae_ecs::Entity, &EntityGuid)>().iter().fold(
-        (
-            0usize,
-            vec!["None (Nil GUID)".to_owned()],
-            vec![EntityGuid::NIL],
-        ),
-        |(cur_idx, mut labels, mut guids), (ent, guid)| {
-            labels.push(format!(
-                "{} ({:08X})",
-                world
-                    .inspect::<Name, _>(ent, |n| n.0.clone())
-                    .unwrap_or_else(|_| format!("Entity {:?}", ent)),
-                guid.as_u128() as u32
-            ));
-            guids.push(*guid);
+    finalize_entity_guid_options(
+        current,
+        world.query::<(ae_ecs::Entity, &EntityGuid)>().iter().fold(
             (
-                if *guid == current {
-                    guids.len() - 1
-                } else {
-                    cur_idx
-                },
-                labels,
-                guids,
-            )
-        },
+                0usize,
+                vec!["None (Nil GUID)".to_owned()],
+                vec![EntityGuid::NIL],
+                current == EntityGuid::NIL,
+            ),
+            |(cur_idx, mut labels, mut guids, found), (ent, guid)| {
+                labels.push(format!(
+                    "{} ({:08X})",
+                    world
+                        .inspect::<Name, _>(ent, |n| n.0.clone())
+                        .unwrap_or_else(|_| format!("Entity {:?}", ent)),
+                    guid.as_u128() as u32
+                ));
+                guids.push(*guid);
+                (
+                    if *guid == current {
+                        guids.len() - 1
+                    } else {
+                        cur_idx
+                    },
+                    labels,
+                    guids,
+                    found || *guid == current,
+                )
+            },
+        ),
     )
 }

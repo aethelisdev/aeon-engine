@@ -153,6 +153,22 @@ pub(crate) fn draw_twist_and_attrs_section(
     );
 }
 
+#[inline]
+#[must_use]
+fn twist_curve_bounds(keys: &[CurveEditorKey]) -> (f32, f32) {
+    (-twist_curve_max_abs(keys), twist_curve_max_abs(keys))
+}
+
+#[inline]
+#[must_use]
+fn twist_curve_max_abs(keys: &[CurveEditorKey]) -> f32 {
+    keys.iter()
+        .map(|k| k.value.abs())
+        .filter(|v| v.is_finite())
+        .fold(12.56_f32, f32::max)
+        .max(12.56)
+}
+
 fn draw_twist_curve_editor(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
@@ -165,7 +181,8 @@ fn draw_twist_curve_editor(
             draw_curve_widget(
                 s,
                 TAG_LINE_TWIST_CURVE ^ entity.to_bits().get(),
-                (-12.56, 12.56),
+                twist_curve_bounds(draft),
+                false,
                 draft,
                 &mut ui_state.twist_curve_state,
             );

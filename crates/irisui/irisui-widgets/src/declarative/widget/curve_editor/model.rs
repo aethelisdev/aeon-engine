@@ -238,7 +238,11 @@ pub fn sanitize_and_sort_keys(keys: &mut [CurveEditorKey], min_val: f32, max_val
 pub fn sample_curve(keys: &[CurveEditorKey], t: f32, min_val: f32, max_val: f32) -> f32 {
     let (lo, hi) = sanitize_range(min_val, max_val);
     let clamped_t = sanitize_unit(t, 0.0);
-    let empty_default = 1.0_f32.clamp(lo, hi);
+    let empty_default = if lo < 0.0 && hi > 0.0 {
+        0.0
+    } else {
+        1.0_f32.clamp(lo, hi)
+    };
     let Some(first) = keys.first() else {
         return empty_default;
     };
