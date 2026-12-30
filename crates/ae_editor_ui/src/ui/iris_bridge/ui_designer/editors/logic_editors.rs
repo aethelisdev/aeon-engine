@@ -10,8 +10,10 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::label_text;
+use super::super::panes::splitter::emit_horizontal_drawer_splitter;
 use super::super::types::{
-    UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
+    UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerPanelState,
+    UiDesignerState,
 };
 use super::ag_inspector::emit_ag_inspector;
 use super::data_tokens_tab::{
@@ -20,6 +22,7 @@ use super::data_tokens_tab::{
 use super::sm_canvas::emit_sm_tab_body;
 pub use super::sm_canvas::make_sm_node_tag;
 use crate::ui::iris_bridge::icons::{ICON_REDO, ICON_UNDO};
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_LOGIC;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -30,8 +33,6 @@ use ae_uidesign::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-const LOGIC_PANEL_HEIGHT: f32 = 198.0;
 
 use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SM_EDGE_FROM;
 pub use crate::ui::iris_bridge::ui_designer::tags::{
@@ -46,11 +47,12 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
 };
 
 #[must_use]
-fn logic_panel_style() -> Style {
+fn logic_panel_style(height: f32) -> Style {
     Style::new()
-        .height(LOGIC_PANEL_HEIGHT)
+        .height(height)
         .flex_shrink(0.0)
         .flex_col()
+        .clip_children(true)
         .background(Color::rgba(0.068, 0.074, 0.094, 0.98))
         .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.90))
 }
@@ -58,14 +60,15 @@ fn logic_panel_style() -> Style {
 #[must_use]
 fn logic_header_style() -> Style {
     Style::new()
-        .height(30.0)
+        .height(34.0)
         .flex_shrink(0.0)
         .flex_row()
         .align_items(AlignItems::Center)
-        .gap(5.0)
-        .padding_insets(Insets::new(3.0, 8.0, 3.0, 8.0))
-        .background(Color::rgba(0.082, 0.090, 0.114, 0.98))
-        .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.85))
+        .gap(6.0)
+        .padding_insets(Insets::new(4.0, 10.0, 4.0, 10.0))
+        .clip_children(true)
+        .background(Color::rgba(0.088, 0.098, 0.124, 0.98))
+        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.85))
 }
 
 fn emit_validation_pill(
@@ -112,6 +115,7 @@ fn emit_sm_controls(
             .tooltip("Remove selected state node and dangling transitions"),
     )
     .on_click(|| remove_selected_state_node(graph, notifier));
+    bar.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     bar.add(
         ToolbarButton::from_args(format_args!("From: {}", graph.edge_from_label()))
             .tag(UI_DESIGNER_TAG_SM_EDGE_FROM)
@@ -133,6 +137,7 @@ fn emit_sm_controls(
             .tooltip("Remove selected transition edge"),
     )
     .on_click(|| remove_selected_edge(graph, notifier));
+    bar.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     bar.add(
         ToolbarButton::new("Compile")
             .tag(UI_DESIGNER_TAG_SM_COMPILE)
@@ -607,18 +612,34 @@ pub fn build_logic_editors_pane(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
-    drafts: &mut UiDesignerDraftInputs,
+    designer: &mut UiDesignerPanelState,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.show_logic_pane {
         return;
     }
+    emit_horizontal_drawer_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_LOGIC,
+        &mut designer.drawer_heights.logic,
+        notifier,
+    );
     scope.container_tagged(
         "UiDesignerLogicPanel",
-        logic_panel_style(),
+        logic_panel_style(designer.drawer_heights.logic),
         WidgetRole::Default,
         UI_DESIGNER_TAG_LOGIC_PANEL,
-        |panel| emit_logic_panel_inner(panel, world, selected, state, drafts, action_bus, notifier),
+        |panel| {
+            emit_logic_panel_inner(
+                panel,
+                world,
+                selected,
+                state,
+                &mut designer.drafts,
+                action_bus,
+                notifier,
+            )
+        },
     );
 }

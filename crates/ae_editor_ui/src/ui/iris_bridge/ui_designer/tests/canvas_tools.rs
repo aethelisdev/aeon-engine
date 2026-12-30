@@ -696,3 +696,107 @@ fn test_audit_dropdown_fits_card_and_splitters_resize_side_panes() {
         .computed_rect;
     assert!(bp_rect_after.width > bp_rect.width + 20.0);
 }
+
+#[test]
+fn test_bottom_drawers_expose_horizontal_splitters_and_clip_overflow() {
+    use crate::ui::iris_bridge::ui_designer::panes::splitter::{
+        MAX_DRAWER_HEIGHT, MIN_DRAWER_HEIGHT, apply_drawer_resize_delta,
+    };
+    use crate::ui::iris_bridge::ui_designer::tags::{
+        UI_DESIGNER_TAG_SPLIT_ANIM, UI_DESIGNER_TAG_SPLIT_LOGIC,
+    };
+
+    assert_eq!(apply_drawer_resize_delta(200.0, -50.0), 250.0);
+    assert_eq!(apply_drawer_resize_delta(200.0, 500.0), MIN_DRAWER_HEIGHT);
+    assert_eq!(apply_drawer_resize_delta(200.0, -900.0), MAX_DRAWER_HEIGHT);
+    assert_eq!(
+        apply_drawer_resize_delta(f32::NAN, -20.0),
+        MIN_DRAWER_HEIGHT
+    );
+    assert_eq!(apply_drawer_resize_delta(220.0, f32::NAN), 220.0);
+
+    let world = ae_ecs::World::new();
+    let mut state = UiDesignerState::default();
+    state.anim_editor.show_panel = true;
+    state.show_logic_pane = true;
+    let mut designer = UiDesignerPanelState::default();
+    let mut bus = ActionBus::new();
+    let mut notifier = DeferredNotifier::new();
+    let viewport = Rect::new(0.0, 0.0, 1440.0, 900.0);
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("DesignerTest").bounds(viewport).show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(viewport);
+    }
+
+    for tag in [UI_DESIGNER_TAG_SPLIT_ANIM, UI_DESIGNER_TAG_SPLIT_LOGIC] {
+        let node = tree
+            .iter()
+            .find(|(_, n)| n.tag == tag)
+            .expect("drawer splitter node")
+            .1;
+        assert_eq!(node.cursor, Some(WidgetCursor::RowResize));
+    }
+    for name in ["UiDesignerAnimPanel", "UiDesignerLogicPanel"] {
+        let panel = tree
+            .iter()
+            .find(|(_, n)| n.name.as_deref() == Some(name))
+            .expect("drawer panel")
+            .1;
+        assert!(
+            panel.style.clip_children,
+            "{name} must clip children to prevent bleeding into adjacent drawer"
+        );
+    }
+
+    // Dragging Anim splitter upward by 40px increases drawer_heights.anim.
+    let initial_h = designer.drawer_heights.anim;
+    let split_rect = tree
+        .iter()
+        .find(|(_, n)| n.tag == UI_DESIGNER_TAG_SPLIT_ANIM)
+        .expect("anim splitter rect")
+        .1
+        .computed_rect;
+    let p0 = Point::new(split_rect.x + 80.0, split_rect.y + 3.0);
+    let _ = tree.dispatch_event(&UiEvent::MouseDown {
+        button: MouseButton::Left,
+        point: p0,
+    });
+    let _ = tree.dispatch_event(&UiEvent::MouseMove {
+        point: Point::new(p0.x, p0.y - 40.0),
+    });
+    let _ = tree.clear_children(root);
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.panel("DesignerTest").bounds(viewport).show(|p| {
+            build_ui_designer_panel(
+                p,
+                &world,
+                &[],
+                &mut state,
+                &mut designer,
+                &mut bus,
+                &mut notifier,
+            );
+        });
+        scope.finish_layout(viewport);
+    }
+    assert!(
+        (designer.drawer_heights.anim - (initial_h + 40.0)).abs() < 1.0,
+        "expected anim height {}, got {}",
+        initial_h + 40.0,
+        designer.drawer_heights.anim
+    );
+}

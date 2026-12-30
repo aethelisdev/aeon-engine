@@ -11,12 +11,15 @@
 //! Strictly pure declarative: zero `let`, zero `if let`, zero `while let`, and `<= 16`-space nesting.
 
 use super::super::panes::audit::label_text;
+use super::super::panes::splitter::emit_horizontal_drawer_splitter;
 use super::super::types::{
-    UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerState,
+    UiDesignerAssetKind, UiDesignerDraftInputs, UiDesignerHostAction, UiDesignerPanelState,
+    UiDesignerState,
 };
 use super::anim_curve::{emit_curve_preview, emit_selected_key_editor};
 use super::anim_event_bar::{emit_event_marker_strip, emit_widget_prop_inputs};
 use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_REDO, ICON_STOP, ICON_UNDO};
+use crate::ui::iris_bridge::ui_designer::tags::UI_DESIGNER_TAG_SPLIT_ANIM;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_uidesign::{
@@ -27,7 +30,6 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-const TIMELINE_PANEL_HEIGHT: f32 = 186.0;
 const TRACK_LIST_WIDTH: f32 = 196.0;
 
 pub use crate::ui::iris_bridge::ui_designer::tags::{
@@ -42,11 +44,12 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
 };
 
 #[must_use]
-fn timeline_panel_style() -> Style {
+fn timeline_panel_style(height: f32) -> Style {
     Style::new()
-        .height(TIMELINE_PANEL_HEIGHT)
+        .height(height)
         .flex_shrink(0.0)
         .flex_col()
+        .clip_children(true)
         .background(Color::rgba(0.068, 0.074, 0.094, 0.98))
         .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.90))
 }
@@ -54,14 +57,15 @@ fn timeline_panel_style() -> Style {
 #[must_use]
 fn transport_style() -> Style {
     Style::new()
-        .height(30.0)
+        .height(34.0)
         .flex_shrink(0.0)
         .flex_row()
         .align_items(AlignItems::Center)
-        .gap(5.0)
-        .padding_insets(Insets::new(3.0, 8.0, 3.0, 8.0))
-        .background(Color::rgba(0.082, 0.090, 0.114, 0.98))
-        .border(1.0, Color::rgba(0.16, 0.19, 0.26, 0.85))
+        .gap(6.0)
+        .padding_insets(Insets::new(4.0, 10.0, 4.0, 10.0))
+        .clip_children(true)
+        .background(Color::rgba(0.088, 0.098, 0.124, 0.98))
+        .border(1.0, Color::rgba(0.18, 0.21, 0.28, 0.85))
 }
 
 #[must_use]
@@ -343,6 +347,7 @@ fn emit_transport_authoring(
             notifier.tag_redraw(PanelId::UiDesigner);
         })
     });
+    tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     tb.add(
         ToolbarButton::new("Dur -")
             .tag(UI_DESIGNER_TAG_ANIM_DUR_MINUS)
@@ -361,6 +366,7 @@ fn emit_transport_authoring(
         editor.set_duration(editor.clip.duration_sec + 0.5);
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     tb.add(
         ToolbarButton::new("Bind GUID")
             .tag(UI_DESIGNER_TAG_ANIM_BIND_GUID)
@@ -382,6 +388,7 @@ fn emit_transport_authoring(
         editor.remove_selected_key();
         notifier.tag_redraw(PanelId::UiDesigner);
     });
+    tb.vertical_divider(16.0, Color::rgba(0.22, 0.25, 0.32, 0.70));
     tb.add(
         ToolbarButton::from_args(format_args!("Curve: {}", easing_label(editor)))
             .tag(UI_DESIGNER_TAG_ANIM_EASING)
@@ -597,16 +604,22 @@ pub fn build_anim_timeline_pane(
     world: &ae_ecs::World,
     selected: &[ae_ecs::Entity],
     state: &mut UiDesignerState,
-    drafts: &mut UiDesignerDraftInputs,
+    designer: &mut UiDesignerPanelState,
     action_bus: &mut ActionBus<EngineUiAction>,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
     if !state.anim_editor.show_panel {
         return;
     }
+    emit_horizontal_drawer_splitter(
+        scope,
+        UI_DESIGNER_TAG_SPLIT_ANIM,
+        &mut designer.drawer_heights.anim,
+        notifier,
+    );
     scope.container_tagged(
         "UiDesignerAnimPanel",
-        timeline_panel_style(),
+        timeline_panel_style(designer.drawer_heights.anim),
         WidgetRole::Default,
         UI_DESIGNER_TAG_ANIM_PANEL,
         |panel| {
@@ -615,7 +628,7 @@ pub fn build_anim_timeline_pane(
                 world,
                 selected,
                 &mut state.anim_editor,
-                drafts,
+                &mut designer.drafts,
                 action_bus,
                 notifier,
             )

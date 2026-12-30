@@ -130,22 +130,10 @@ pub fn build_ui_designer_panel(
         },
     );
     build_anim_timeline_pane(
-        scope,
-        world,
-        selected,
-        state,
-        &mut designer.drafts,
-        action_bus,
-        notifier,
+        scope, world, selected, state, designer, action_bus, notifier,
     );
     build_logic_editors_pane(
-        scope,
-        world,
-        selected,
-        state,
-        &mut designer.drafts,
-        action_bus,
-        notifier,
+        scope, world, selected, state, designer, action_bus, notifier,
     );
     build_ui_designer_overlays(scope, action_bus, notifier);
     designer.last_transform

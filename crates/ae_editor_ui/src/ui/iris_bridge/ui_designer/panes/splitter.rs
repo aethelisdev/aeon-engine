@@ -8,8 +8,11 @@ use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 
 pub(crate) const SPLITTER_WIDTH_PX: f32 = 6.0;
+pub(crate) const SPLITTER_HEIGHT_PX: f32 = 6.0;
 pub(crate) const MIN_SIDE_PANE_WIDTH: f32 = 180.0;
 pub(crate) const MAX_SIDE_PANE_WIDTH: f32 = 520.0;
+pub(crate) const MIN_DRAWER_HEIGHT: f32 = 140.0;
+pub(crate) const MAX_DRAWER_HEIGHT: f32 = 520.0;
 
 #[must_use]
 fn splitter_style() -> Style {
@@ -18,6 +21,28 @@ fn splitter_style() -> Style {
         .flex_shrink(0.0)
         .background(Color::rgba(0.11, 0.13, 0.17, 0.30))
         .hover_background(Color::rgba(0.16, 0.72, 0.66, 0.85))
+}
+
+#[must_use]
+fn horizontal_splitter_style() -> Style {
+    Style::new()
+        .height(SPLITTER_HEIGHT_PX)
+        .flex_shrink(0.0)
+        .background(Color::rgba(0.11, 0.13, 0.17, 0.45))
+        .hover_background(Color::rgba(0.16, 0.72, 0.66, 0.85))
+}
+
+/// Applies vertical pointer drag delta onto a bottom drawer height (dragging up increases height).
+#[must_use]
+pub(crate) fn apply_drawer_resize_delta(height: f32, delta_y: f32) -> f32 {
+    if !height.is_finite() || !delta_y.is_finite() {
+        return if height.is_finite() {
+            height.clamp(MIN_DRAWER_HEIGHT, MAX_DRAWER_HEIGHT)
+        } else {
+            MIN_DRAWER_HEIGHT
+        };
+    }
+    (height - delta_y).clamp(MIN_DRAWER_HEIGHT, MAX_DRAWER_HEIGHT)
 }
 
 /// Applies horizontal pointer drag delta onto `width`, clamping within `[min_width, max_width]`.
@@ -143,6 +168,49 @@ pub(crate) fn emit_vertical_pane_splitter(
             panel_id: PanelId::UiDesigner,
         },
         width,
+        notifier,
+    );
+}
+
+fn handle_horizontal_splitter_interaction(
+    interaction: (bool, bool, Option<Point>),
+    height: &mut f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    interaction.2.into_iter().for_each(|delta| {
+        if delta.y.abs() > f32::EPSILON && delta.y.is_finite() {
+            *height = apply_drawer_resize_delta(*height, delta.y);
+            notifier.tag_redraw(PanelId::UiDesigner);
+        }
+    });
+}
+
+fn apply_horizontal_splitter_from_id(
+    id: WidgetId,
+    scope: &UiScope<'_>,
+    height: &mut f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    handle_horizontal_splitter_interaction(scope.check_interaction(id), height, notifier);
+}
+
+/// Emits a 6px `RowResize` drag bar resizing a bottom UI Designer drawer declaratively.
+pub(crate) fn emit_horizontal_drawer_splitter(
+    scope: &mut UiScope<'_>,
+    tag: u64,
+    height: &mut f32,
+    notifier: &mut DeferredNotifier<PanelId>,
+) {
+    apply_horizontal_splitter_from_id(
+        scope.canvas_named(
+            "UiDesignerDrawerSplitter",
+            horizontal_splitter_style(),
+            WidgetRole::Default,
+            tag,
+            Some(WidgetCursor::RowResize),
+        ),
+        scope,
+        height,
         notifier,
     );
 }

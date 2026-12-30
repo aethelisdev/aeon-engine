@@ -762,3 +762,7 @@ pub const UI_DESIGNER_TAG_SPLIT_PROTO: u64 = UiTag::from_str("ui_designer.split.
 pub const UI_DESIGNER_TAG_SPLIT_DIFF: u64 = UiTag::from_str("ui_designer.split.diff").raw();
 /// Tag for the draggable splitter resizing the Live UI Debugger pane.
 pub const UI_DESIGNER_TAG_SPLIT_DEBUG: u64 = UiTag::from_str("ui_designer.split.debug").raw();
+/// Tag for the draggable splitter resizing the bottom `.aeuianim` timeline drawer.
+pub const UI_DESIGNER_TAG_SPLIT_ANIM: u64 = UiTag::from_str("ui_designer.split.anim").raw();
+/// Tag for the draggable splitter resizing the bottom Logic / State Machine drawer.
+pub const UI_DESIGNER_TAG_SPLIT_LOGIC: u64 = UiTag::from_str("ui_designer.split.logic").raw();

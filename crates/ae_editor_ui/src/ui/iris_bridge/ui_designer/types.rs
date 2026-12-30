@@ -267,6 +267,24 @@ impl Default for UiDesignerPaneWidths {
     }
 }
 
+/// Resizable logical heights (in pixels) for UI Designer bottom drawers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiDesignerDrawerHeights {
+    /// Height of the bottom `.aeuianim` timeline and curve drawer.
+    pub anim: f32,
+    /// Height of the bottom Logic / State Machine / Action Graph drawer.
+    pub logic: f32,
+}
+
+impl Default for UiDesignerDrawerHeights {
+    fn default() -> Self {
+        Self {
+            anim: 204.0,
+            logic: 224.0,
+        }
+    }
+}
+
 /// Persistent panel cache storing the most recently resolved pan/zoom transformation and search input.
 #[derive(Debug, Default, Clone)]
 pub struct UiDesignerPanelState {
@@ -280,4 +298,6 @@ pub struct UiDesignerPanelState {
     pub debugger: ae_ui::UiDebuggerState,
     /// Draggable logical widths for all resizable side panes.
     pub pane_widths: UiDesignerPaneWidths,
+    /// Draggable logical heights for the bottom `Anim` and `Logic` drawers.
+    pub drawer_heights: UiDesignerDrawerHeights,
 }
