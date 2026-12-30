@@ -446,3 +446,89 @@ fn test_workbench_outcome_into_action_only() {
     assert_eq!(action_only.invalidated_panel(), None);
     assert!(action_only.is_shell_dirty());
 }
+
+#[test]
+fn test_route_event_invalidation_idle_hover_inside_panel_is_dormant() {
+    let (mut tree, boundary_id, child_id, _) = create_test_tree();
+    let mut dock_frame = DockChromeFrame::default();
+    dock_frame
+        .leaf_containers
+        .push((TestTab::Inspector, boundary_id));
+
+    let mut dispatch = DispatchResult::ignored();
+    dispatch.target = Some(child_id);
+    dispatch.needs_redraw = true;
+    let move_ev = UiEvent::MouseMove {
+        point: Point::new(20.0, 20.0),
+    };
+
+    // Pure idle hover inside a panel must NOT trigger a full GranularPanels DOM rebuild.
+    assert_eq!(
+        route_event_invalidation(&tree, Some(&dock_frame), &move_ev, &dispatch),
+        EventInvalidationRoute::None
+    );
+
+    // Active drag inside the same panel MUST still route to Panel(Inspector).
+    tree.event_state.is_pointer_drag_active = true;
+    assert_eq!(
+        route_event_invalidation(&tree, Some(&dock_frame), &move_ev, &dispatch),
+        EventInvalidationRoute::Panel(TestTab::Inspector)
+    );
+}
+
+#[test]
+fn test_workbench_mouse_move_suppresses_redundant_cursor_ipc() {
+    struct CountingWindow {
+        calls: usize,
+    }
+    impl WindowInterface for CountingWindow {
+        fn set_cursor(&mut self, _icon: CursorIcon) {
+            self.calls += 1;
+        }
+        fn drag_resize_window(&mut self, _d: ResizeDirection) -> Result<(), WindowOpError> {
+            Ok(())
+        }
+        fn drag_window(&mut self) -> Result<(), WindowOpError> {
+            Ok(())
+        }
+        fn toggle_maximize(&mut self) {}
+        fn is_maximized(&self) -> bool {
+            false
+        }
+        fn minimize(&mut self) {}
+        fn close(&mut self) {}
+        fn logical_size(&self) -> Size {
+            Size::new(1024.0, 768.0)
+        }
+        fn scale_factor(&self) -> f64 {
+            1.0
+        }
+    }
+
+    let mut dock_tree = DockTree::new();
+    let leaf = dock_tree.create_leaf(vec![TestTab::Inspector]);
+    dock_tree.set_root(leaf);
+    let mut wb = Workbench::<TestTab, (), ()>::new(WorkbenchDescriptor::new(
+        "Cursor Cache",
+        DockState::new(dock_tree),
+    ));
+    let mut win = CountingWindow { calls: 0 };
+    let mut dock_state = wb.descriptor.dock_state.clone();
+
+    for i in 0..5 {
+        let _ = wb.handle_event_with_content(
+            &mut win,
+            &UiEvent::MouseMove {
+                point: Point::new(100.0 + i as f32 * 4.0, 100.0),
+            },
+            &mut dock_state,
+            |_| (false, None, Vec::new()),
+        );
+    }
+
+    assert!(
+        win.calls <= 1,
+        "Unchanged cursor across 5 MouseMove events must call set_cursor at most once, got {}",
+        win.calls
+    );
+}

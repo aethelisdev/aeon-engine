@@ -138,6 +138,30 @@ pub fn route_event_invalidation<TabId: Copy + Eq>(
         return EventInvalidationRoute::None;
     };
 
+    let is_continuous_motion = matches!(
+        event,
+        UiEvent::MouseMove { .. } | UiEvent::FileHovered { .. } | UiEvent::ModifiersChanged { .. }
+    );
+    let is_pointer_dragging = tree.event_state.is_pointer_drag_active;
+    let is_idle_inside_panel = matches!(
+        event,
+        UiEvent::MouseMove { .. } | UiEvent::ModifiersChanged { .. }
+    ) && !is_pointer_dragging
+        && tree.event_state.pressed.is_none()
+        && tree.event_state.pointer_capture.is_none()
+        && !tree.event_state.has_open_tooltip()
+        && !dispatch.popups_dismissed
+        && !dispatch.target.is_some_and(|id| {
+            tree.get(id)
+                .is_some_and(|n| n.role == irisui_core::node::WidgetRole::DropdownItem)
+        });
+
+    // Idle hover motion inside a dock panel updates paint flags via `apply_hover_flags`
+    // and must NOT escalate to a full `GranularPanels` DOM rebuild and Taffy layout pass.
+    if is_idle_inside_panel {
+        return EventInvalidationRoute::None;
+    }
+
     // 1. Direct target node invalidation boundary lookup
     if let Some(target_id) = dispatch.target
         && let Some(boundary_id) = tree.find_invalidation_boundary(target_id)
@@ -165,12 +189,6 @@ pub fn route_event_invalidation<TabId: Copy + Eq>(
 
     // 3. Unrouted event escalation: Discrete gestures or pointer dragging outside any dock leaf
     // (e.g. clicking top menubar, statusbar, modal dialogs, or moving a dragging window/popup)
-    let is_continuous_motion = matches!(
-        event,
-        UiEvent::MouseMove { .. } | UiEvent::FileHovered { .. } | UiEvent::ModifiersChanged { .. }
-    );
-    let is_pointer_dragging = tree.event_state.is_pointer_drag_active;
-
     if !is_continuous_motion || is_pointer_dragging {
         EventInvalidationRoute::Shell
     } else {

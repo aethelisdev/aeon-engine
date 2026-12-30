@@ -316,7 +316,7 @@ where
         {
             outcome.dropped_files = Some((paths.clone(), *point));
         }
-        if content.needs_redraw {
+        if content.needs_redraw && !matches!(content.route, Some(EventInvalidationRoute::None)) {
             outcome.layout_changed = true;
         }
         outcome.hover_target_changed = content.hover_target_changed;
@@ -335,11 +335,10 @@ where
                 | UiEvent::MouseScroll { .. }
         ) && !self.frameless_host.is_hovering_border()
         {
-            window.set_widget_cursor(
-                outcome
-                    .cursor
-                    .unwrap_or(irisui_core::node::WidgetCursor::Default),
-            );
+            let target_cursor = outcome
+                .cursor
+                .unwrap_or(irisui_core::node::WidgetCursor::Default);
+            self.apply_widget_cursor_cached(window, target_cursor);
         }
 
         if let Some(route) = content.route {
@@ -530,7 +529,7 @@ where
             DockArea::handle_event(dock_state, &tab_viewer, event, workspace_rect, &dock_config);
 
         if let Some(cursor) = dock_res.cursor_override {
-            window.set_widget_cursor(cursor);
+            self.apply_widget_cursor_cached(window, cursor);
         }
 
         if dock_res.consumed {
@@ -572,7 +571,7 @@ where
         let tab_viewer = self.panel_registry.tab_viewer();
         let res = dock_state.handle_floating_event(&tab_viewer, event, clamp_bounds);
         if let Some(cursor) = res.cursor {
-            window.set_widget_cursor(cursor);
+            self.apply_widget_cursor_cached(window, cursor);
         }
         res
     }

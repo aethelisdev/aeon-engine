@@ -640,6 +640,20 @@ where
         self.descriptor.dock_state = dock;
     }
 
+    /// Applies `cursor` to the native OS window only when it differs from the last synced cursor,
+    /// preventing redundant window-system IPC round-trips during continuous pointer motion.
+    #[inline]
+    pub(super) fn apply_widget_cursor_cached<W: WindowInterface>(
+        &mut self,
+        window: &mut W,
+        cursor: WidgetCursor,
+    ) {
+        if self.last_synced_window_cursor != Some(cursor) {
+            window.set_widget_cursor(cursor);
+            self.last_synced_window_cursor = Some(cursor);
+        }
+    }
+
     /// Synchronizes the platform window cursor only when the resolved cursor icon changes.
     pub fn sync_window_cursor<W: WindowInterface>(
         &mut self,
@@ -648,10 +662,7 @@ where
     ) {
         let target = self.resolve_window_cursor(dock);
         if let Some(cursor) = target {
-            if self.last_synced_window_cursor != Some(cursor) {
-                window.set_widget_cursor(cursor);
-                self.last_synced_window_cursor = Some(cursor);
-            }
+            self.apply_widget_cursor_cached(window, cursor);
         } else {
             self.last_synced_window_cursor = None;
         }
