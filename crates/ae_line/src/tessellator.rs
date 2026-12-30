@@ -25,7 +25,9 @@ use glam::Mat4;
 
 /// Builds a borrowed [`LineRibbonInput`] from an ECS [`LineRenderer`] with optional lighting override.
 #[inline]
-pub(crate) fn ribbon_input_from_component(
+/// Builds a [`LineRibbonInput`] directly from an ECS [`LineRenderer`] component and view matrix.
+#[must_use]
+pub fn ribbon_input_from_component(
     line: &LineRenderer,
     world_matrix: Mat4,
     lighting_override: Option<LineLightingMode>,

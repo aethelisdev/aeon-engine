@@ -23,7 +23,7 @@ pub use frame::{
 };
 pub use half::{SDF_EDGE_PACK_SCALE, f16_to_f32, f32_to_f16, pack_sdf_edge, unpack_sdf_edge};
 pub use spline::{catmull_rom_subdivide, simplify_polyline};
-pub use tessellator::{tessellate_line_renderer, tessellate_ribbon};
+pub use tessellator::{ribbon_input_from_component, tessellate_line_renderer, tessellate_ribbon};
 pub use types::{
     LineAabb, LineProjection, LineRibbonInput, LineScratchBuffer, LineTessellationStats,
     LineViewParams,
