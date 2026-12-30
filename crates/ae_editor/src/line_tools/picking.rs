@@ -20,29 +20,21 @@ fn vec3_finite(v: [f32; 3]) -> bool {
     v[0].is_finite() && v[1].is_finite() && v[2].is_finite()
 }
 
-/// Resolves an entity's world matrix while ignoring stale `GlobalTransform` when `TransformDirty`
-/// is present, walking the ancestor `Parent` chain so child lines retain parent transforms.
+/// Resolves an entity's world matrix while ignoring stale `GlobalTransform` whenever `entity`
+/// or any ancestor along its `Parent` chain carries `TransformDirty`.
 #[inline]
 #[must_use]
 pub fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32> {
-    let dirty = world.has::<TransformDirty>(entity);
-    if !dirty && let Ok(gt) = world.get_copied::<GlobalTransform>(entity) {
-        return gt.0;
-    }
     let mut local_chain = [entity; 32];
     let mut depth = 0usize;
+    let mut any_dirty = false;
     let mut cur = Some(entity);
-    let mut root_base: Option<Matrix4<f32>> = None;
     while let Some(node) = cur {
         if depth >= local_chain.len() {
             break;
         }
-        if node != entity
-            && !world.has::<TransformDirty>(node)
-            && let Ok(gt) = world.get_copied::<GlobalTransform>(node)
-        {
-            root_base = Some(gt.0);
-            break;
+        if world.has::<TransformDirty>(node) {
+            any_dirty = true;
         }
         local_chain[depth] = node;
         depth += 1;
@@ -51,7 +43,13 @@ pub fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32>
             .ok()
             .map(|p| p.0);
     }
-    let mut acc = root_base.unwrap_or_else(cgmath::SquareMatrix::identity);
+    if !any_dirty
+        && cur.is_none()
+        && let Ok(gt) = world.get_copied::<GlobalTransform>(entity)
+    {
+        return gt.0;
+    }
+    let mut acc = cgmath::SquareMatrix::identity();
     for &node in local_chain[..depth].iter().rev() {
         let local = ae_transform::resolve_world_matrix(
             None,

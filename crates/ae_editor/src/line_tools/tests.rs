@@ -473,6 +473,17 @@ fn test_point_attributes_stay_aligned_on_delete_simplify_and_dirty_parent_world_
     assert!((m[3][1] - 2.5).abs() < 1e-4);
     assert!((m[3][2] - (-3.0)).abs() < 1e-4);
 
+    // Clean child carrying a stale GlobalTransform under a dirty parent must ignore the stale cache.
+    let _ = world.remove_one::<TransformDirty>(child);
+    let _ = world.insert_one(
+        child,
+        ae_plugin_api::GlobalTransform(Matrix4::from_translation(Vector3::new(99.0, 99.0, 99.0))),
+    );
+    let m_stale = resolve_fresh_world_matrix(&world, child);
+    assert!((m_stale[3][0] - 11.0).abs() < 1e-4);
+    assert!((m_stale[3][1] - 2.5).abs() < 1e-4);
+    assert!((m_stale[3][2] - (-3.0)).abs() < 1e-4);
+
     // Deleting point 1 removes attr 1 so point 2 (width_scale = 3.0) shifts cleanly to index 1.
     let mut editor = EditorState::default();
     assert_eq!(

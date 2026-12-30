@@ -60,7 +60,7 @@ pub fn has_non_uniform_scale(m: Mat4) -> bool {
 pub fn can_use_gpu_local_transform(
     space: LineSpace,
     world_matrix: Mat4,
-    _scale_width_with_transform: bool,
+    scale_width_with_transform: bool,
 ) -> bool {
     if !matches!(space, LineSpace::Local) {
         return false;
@@ -69,7 +69,16 @@ pub fn can_use_gpu_local_transform(
     if !det.is_finite() || det <= 0.0 {
         return false;
     }
-    !has_non_uniform_scale(world_matrix)
+    if has_non_uniform_scale(world_matrix) {
+        return false;
+    }
+    if !scale_width_with_transform {
+        let sx = world_matrix.x_axis.truncate().length();
+        if (sx - 1.0).abs() > 1e-3 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Returns `true` when a static ribbon can be tessellated once in local space and transformed

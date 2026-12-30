@@ -48,7 +48,8 @@ fn test_gpu_local_transform_eligibility_and_aabb_projection() {
 
     assert!(!can_use_gpu_local_transform(LineSpace::World, moved, true));
     assert!(can_use_gpu_local_transform(LineSpace::Local, moved, false));
-    assert!(can_use_gpu_local_transform(
+    assert!(can_use_gpu_local_transform(LineSpace::Local, uniform, true));
+    assert!(!can_use_gpu_local_transform(
         LineSpace::Local,
         uniform,
         false
@@ -78,9 +79,16 @@ fn test_gpu_local_transform_eligibility_and_aabb_projection() {
     );
     assert!(has_non_uniform_scale(shear));
     assert!(!can_use_gpu_local_transform(LineSpace::Local, shear, true));
-    // FixedNormal preserves GPU local on translation/uniform scale, falls back on rotation.
+    // FixedNormal preserves GPU local on rigid/uniform scale when scaling width, falls back on
+    // uniform scale with scale_width_with_transform == false, and falls back on rotation.
     let rotated = Mat4::from_rotation_y(core::f32::consts::FRAC_PI_2);
     assert!(crate::can_use_gpu_local_transform_aligned(
+        LineSpace::Local,
+        LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
+        uniform * moved,
+        true,
+    ));
+    assert!(!crate::can_use_gpu_local_transform_aligned(
         LineSpace::Local,
         LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
         uniform * moved,

@@ -286,10 +286,12 @@ impl LineRenderer {
         true
     }
 
-    /// Clears all control points and bumps [`Self::geometry_revision`] if non-empty.
+    /// Clears all control points and aligned per-point attributes, bumping [`Self::geometry_revision`]
+    /// if either was non-empty.
     pub fn clear_points(&mut self) {
-        if !self.points.is_empty() {
+        if !self.points.is_empty() || !self.point_attributes.is_empty() {
             self.points.clear();
+            self.point_attributes.clear();
             self.bump_revision();
         }
     }
