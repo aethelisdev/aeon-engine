@@ -5,9 +5,9 @@
 
 use crate::ui::iris_bridge::{
     VIEWPORT_TEXTURE_ID, assets::AssetsPanelState, console::ConsolePanelState,
-    editor_dock_style_with_tokens, inspector::state::sync_inspector_live_changes,
-    menubar::VIEW_PANEL_IDS, preferences::PreferencesDialogState, theme::ThemePreset,
-    viewport_hud::sync_viewport_play_hud,
+    editor_dock_style_with_tokens, icons::ICON_ROCKET,
+    inspector::state::sync_inspector_live_changes, menubar::VIEW_PANEL_IDS,
+    preferences::PreferencesDialogState, theme::ThemePreset, viewport_hud::sync_viewport_play_hud,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::panel_registry::{EditorPanelApp, build_editor_workbench_host};
@@ -15,7 +15,7 @@ use crate::ui::types::{
     EditorFrameData, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
     ExportDialogState,
 };
-use irisui::prelude::Color;
+use irisui::prelude::{Color, UiIcon};
 use irisui::workbench::{ProgressModalDescriptor, WorkbenchHost, WorkbenchHostFrameParams};
 use winit::window::Window;
 
@@ -128,7 +128,7 @@ impl EngineUi {
 
     fn loading_assets_modal() -> ProgressModalDescriptor<EngineUiAction> {
         ProgressModalDescriptor::new("Loading Assets")
-            .with_icon("🚀")
+            .with_icon(UiIcon::Atlas(ICON_ROCKET))
             .with_progress(0.65)
             .with_cancellable(false)
             .with_size(360.0, 140.0)

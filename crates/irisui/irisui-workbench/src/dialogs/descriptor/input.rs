@@ -24,7 +24,7 @@ pub struct InputDialogDescriptor {
     pub detail: Option<String>,
 
     /// Optional icon glyph or emoji shown alongside the title.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
 
     /// Caption presented on the primary action button (e.g. "Create", "Apply").
     pub confirm_label: String,
@@ -95,8 +95,8 @@ impl InputDialogDescriptor {
     /// Sets an optional icon glyph or emoji shown alongside the title.
     #[inline]
     #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    pub const fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -188,7 +188,7 @@ pub struct PromptDialogDescriptor<Action = ()> {
     pub detail: Option<String>,
 
     /// Optional icon glyph or emoji shown alongside the title.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
 
     /// Caption presented on the primary action button.
     pub confirm_label: String,
@@ -277,8 +277,8 @@ impl<Action> PromptDialogDescriptor<Action> {
     /// Sets an optional icon glyph or emoji shown alongside the title.
     #[inline]
     #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    pub const fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 

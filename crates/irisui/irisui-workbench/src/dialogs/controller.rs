@@ -145,13 +145,8 @@ impl ModalController {
                                     .align_items(AlignItems::Center)
                                     .gap(8.0),
                                 |title_row| {
-                                    if let Some(icon) = &descriptor.icon {
-                                        title_row.label_custom(
-                                            icon,
-                                            13.5,
-                                            header_col,
-                                            irisui_core::TextAlign::Left,
-                                        );
+                                    if let Some(icon) = descriptor.icon {
+                                        title_row.ui_icon(icon, header_col, 14.0);
                                     }
                                     title_row.label_custom(
                                         &descriptor.title,
@@ -262,13 +257,8 @@ impl ModalController {
                                 .align_items(AlignItems::Center)
                                 .gap(8.0),
                             |title_row| {
-                                if let Some(icon) = &descriptor.icon {
-                                    title_row.label_custom(
-                                        icon,
-                                        13.5,
-                                        header_col,
-                                        irisui_core::TextAlign::Left,
-                                    );
+                                if let Some(icon) = descriptor.icon {
+                                    title_row.ui_icon(icon, header_col, 14.0);
                                 }
                                 title_row.label_custom(
                                     &descriptor.title,
@@ -411,13 +401,8 @@ impl ModalController {
                                 .align_items(AlignItems::Center)
                                 .gap(8.0),
                             |title_row| {
-                                if let Some(icon) = &descriptor.icon {
-                                    title_row.label_custom(
-                                        icon,
-                                        13.5,
-                                        header_col,
-                                        irisui_core::TextAlign::Left,
-                                    );
+                                if let Some(icon) = descriptor.icon {
+                                    title_row.ui_icon(icon, header_col, 14.0);
                                 }
                                 title_row.label_custom(
                                     &descriptor.title,
@@ -559,13 +544,8 @@ impl ModalController {
                                 .align_items(AlignItems::Center)
                                 .gap(8.0),
                             |title_row| {
-                                if let Some(icon) = &descriptor.icon {
-                                    title_row.label_custom(
-                                        icon,
-                                        13.5,
-                                        header_col,
-                                        irisui_core::TextAlign::Left,
-                                    );
+                                if let Some(icon) = descriptor.icon {
+                                    title_row.ui_icon(icon, header_col, 14.0);
                                 }
                                 title_row.label_custom(
                                     &descriptor.title,
@@ -731,13 +711,8 @@ impl ModalController {
                                 .align_items(AlignItems::Center)
                                 .gap(8.0),
                             |title_row| {
-                                if let Some(icon) = &descriptor.icon {
-                                    title_row.label_custom(
-                                        icon,
-                                        13.5,
-                                        header_col,
-                                        irisui_core::TextAlign::Left,
-                                    );
+                                if let Some(icon) = descriptor.icon {
+                                    title_row.ui_icon(icon, header_col, 14.0);
                                 }
                                 title_row.label_custom(
                                     &descriptor.title,

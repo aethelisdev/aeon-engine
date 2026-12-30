@@ -37,7 +37,7 @@ where
     /// Optional subtitle or auxiliary description.
     pub subtitle: Option<String>,
     /// Optional header icon / glyph.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
     /// Modal card dimensions `(width, height)` in physical pixels.
     pub size: (f32, f32),
     /// Optional explicit viewport position. Centered when `None`.
@@ -146,8 +146,8 @@ impl<Action: 'static + Send + Sync> ProgressModalDescriptor<Action> {
 
     /// Sets an optional icon or glyph displayed next to the title in the header bar.
     #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    pub const fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 

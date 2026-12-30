@@ -41,7 +41,7 @@ pub struct ModalDescriptor {
     pub subtitle: Option<String>,
 
     /// Optional icon glyph displayed before the title caption.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
 
     /// Whether clicking the backdrop outside the card automatically dismisses the modal.
     pub dismiss_on_backdrop: bool,
@@ -129,8 +129,8 @@ impl ModalDescriptor {
     /// Sets an optional icon glyph displayed before the header title.
     #[inline]
     #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    pub const fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 

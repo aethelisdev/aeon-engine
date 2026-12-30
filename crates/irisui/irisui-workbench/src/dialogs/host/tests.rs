@@ -429,7 +429,7 @@ fn test_dialog_host_open_custom_descriptor_and_rendering() {
     )
     .with_position(Point::new(50.0, 50.0))
     .with_subtitle("Entity Properties")
-    .with_icon("🔍")
+    .with_icon(irisui_core::UiIcon::Glyph("🔍"))
     .with_dismiss_on_escape(true);
 
     host.open(desc);
@@ -440,7 +440,7 @@ fn test_dialog_host_open_custom_descriptor_and_rendering() {
     assert_eq!(active.title(), "Floating Inspector");
     assert_eq!(active.position, Some(Point::new(50.0, 50.0)));
     assert_eq!(active.subtitle.as_deref(), Some("Entity Properties"));
-    assert_eq!(active.icon.as_deref(), Some("🔍"));
+    assert_eq!(active.icon, Some(irisui_core::UiIcon::Glyph("🔍")));
 
     let mut tree = UiTree::new();
     let root = tree.create_node();

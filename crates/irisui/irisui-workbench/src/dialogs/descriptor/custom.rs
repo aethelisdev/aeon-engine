@@ -37,7 +37,7 @@ where
     pub subtitle: Option<String>,
 
     /// Optional icon glyph displayed before the title caption.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
 
     /// Optional custom fill color for the full-screen backdrop blocker scrim.
     pub backdrop_color: Option<Color>,
@@ -125,8 +125,8 @@ impl<Action: 'static + Send + Sync> CustomDialogDescriptor<Action> {
     /// Sets an optional icon glyph displayed before the header title.
     #[inline]
     #[must_use]
-    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
-        self.icon = Some(icon.into());
+    pub const fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 

@@ -96,7 +96,7 @@ pub fn build_top_menu_bar(
 #[must_use]
 pub fn about_engine_descriptor() -> irisui::workbench::InfoCardDialogDescriptor<()> {
     irisui::workbench::InfoCardDialogDescriptor::new("About Aeon Engine")
-        .with_icon("ℹ")
+        .with_icon(UiIcon::Atlas(ICON_INFO_PANEL))
         .with_app_name("Aeon Engine")
         .with_app_name_color(Color::rgba(0.0, 0.90, 1.0, 1.0))
         .with_version(concat!("v", env!("CARGO_PKG_VERSION")))

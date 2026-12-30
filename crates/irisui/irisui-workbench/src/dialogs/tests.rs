@@ -290,7 +290,7 @@ fn test_workbench_ui_scope_ext_modal_methods() {
 
     let modal = WorkbenchModal::new("Preferences", 700.0, 500.0)
         .with_position(irisui_core::geometry::Point::new(100.0, 80.0))
-        .with_icon("⚙️")
+        .with_icon(irisui_core::UiIcon::Glyph("⚙️"))
         .with_subtitle("Editor Settings");
 
     let outcome: ModalOutcome<i32> =
@@ -419,7 +419,7 @@ fn test_custom_dialog_descriptor_builder_and_options() {
     )
     .with_position(Point::new(100.0, 80.0))
     .with_subtitle("Configure graphics and controls")
-    .with_icon("⚙️")
+    .with_icon(irisui_core::UiIcon::Glyph("⚙️"))
     .with_backdrop_color(Color::rgba(0.0, 0.0, 0.0, 0.4))
     .with_header(false)
     .with_dismiss_on_backdrop(false)
@@ -434,7 +434,7 @@ fn test_custom_dialog_descriptor_builder_and_options() {
         custom.subtitle.as_deref(),
         Some("Configure graphics and controls")
     );
-    assert_eq!(custom.icon.as_deref(), Some("⚙️"));
+    assert_eq!(custom.icon, Some(irisui_core::UiIcon::Glyph("⚙️")));
     assert_eq!(custom.backdrop_color, Some(Color::rgba(0.0, 0.0, 0.0, 0.4)));
     assert!(!custom.show_header);
     assert!(!custom.dismiss_on_backdrop);
@@ -509,7 +509,7 @@ fn test_progress_modal_descriptor_builder_and_defaults() {
             .with_cancel_label("Abort Task")
             .with_on_cancel(TestAction::Close)
             .with_subtitle("Lighting Compilation")
-            .with_icon("💡")
+            .with_icon(irisui_core::UiIcon::Glyph("💡"))
             .with_size(500.0, 220.0)
             .with_backdrop_color(Color::rgba(0.0, 0.0, 0.0, 0.7))
             .with_dismiss_on_backdrop(false);
@@ -526,7 +526,7 @@ fn test_progress_modal_descriptor_builder_and_defaults() {
     assert_eq!(desc.cancel_label, "Abort Task");
     assert_eq!(desc.on_cancel, Some(TestAction::Close));
     assert_eq!(desc.subtitle.as_deref(), Some("Lighting Compilation"));
-    assert_eq!(desc.icon.as_deref(), Some("💡"));
+    assert_eq!(desc.icon, Some(irisui_core::UiIcon::Glyph("💡")));
     assert_eq!(desc.size, (500.0, 220.0));
     assert_eq!(desc.backdrop_color, Some(Color::rgba(0.0, 0.0, 0.0, 0.7)));
     assert!(!desc.dismiss_on_backdrop);

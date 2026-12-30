@@ -263,7 +263,7 @@ pub struct ActiveDialog<Action: 'static + Send + Sync> {
     /// Optional subtitle text displayed in the header.
     pub subtitle: Option<String>,
     /// Optional icon glyph displayed before the title.
-    pub icon: Option<String>,
+    pub icon: Option<irisui_core::UiIcon>,
     /// Optional custom fill color for the full-screen backdrop blocker scrim.
     pub backdrop_color: Option<Color>,
     /// Whether the standard top header title bar is rendered.
@@ -425,8 +425,8 @@ impl<Action: 'static + Send + Sync> ActiveDialog<Action> {
         if let Some(ref sub) = self.subtitle {
             desc = desc.with_subtitle(sub.as_str());
         }
-        if let Some(ref ic) = self.icon {
-            desc = desc.with_icon(ic.as_str());
+        if let Some(ic) = self.icon {
+            desc = desc.with_icon(ic);
         }
         if let Some(bg) = self.backdrop_color {
             desc = desc.with_backdrop_color(bg);
@@ -488,8 +488,8 @@ impl<Action: 'static + Send + Sync> ActiveDialog<Action> {
         if let Some(ref sub) = self.subtitle {
             desc = desc.with_subtitle(sub.as_str());
         }
-        if let Some(ref ic) = self.icon {
-            desc = desc.with_icon(ic.as_str());
+        if let Some(ic) = self.icon {
+            desc = desc.with_icon(ic);
         }
         if let Some(bg) = self.backdrop_color {
             desc = desc.with_backdrop_color(bg);
@@ -572,8 +572,8 @@ impl<Action: 'static + Send + Sync> ActiveDialog<Action> {
         if let Some(ref sub) = self.subtitle {
             desc = desc.with_subtitle(sub.as_str());
         }
-        if let Some(ref ic) = self.icon {
-            desc = desc.with_icon(ic.as_str());
+        if let Some(ic) = self.icon {
+            desc = desc.with_icon(ic);
         }
         if let Some(bg) = self.backdrop_color {
             desc = desc.with_backdrop_color(bg);

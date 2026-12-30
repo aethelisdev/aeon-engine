@@ -436,7 +436,7 @@ fn test_two_consecutive_clicks_inside_info_modal() {
 fn test_two_consecutive_clicks_inside_info_modal_with_tree_clear() {
     let workspace = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     let desc = InfoCardDialogDescriptor::new("About Aeon Engine")
-        .with_icon("ℹ")
+        .with_icon(irisui_core::UiIcon::Glyph("ℹ"))
         .with_app_name("Aeon Engine")
         .with_version("v0.9.0")
         .with_size(480.0, 250.0);
