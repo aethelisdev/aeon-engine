@@ -5,6 +5,7 @@
 
 pub mod component;
 pub mod curves;
+pub mod migration;
 pub mod types;
 
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod tests;
 
 pub use component::{LINE_RENDERER_SCHEMA_VERSION, LineRenderer};
 pub use curves::{ColorStop, LineColorGradient, LineTwistCurve, LineWidthCurve, WidthKey};
+pub use migration::LineRendererV1;
 pub use types::{
     LineAlignment, LineCapStyle, LineCornerStyle, LineCrossSection, LineLightingMode,
     LineMaskInteraction, LinePointAttributes, LineReflectionProbeMode, LineRenderMode,

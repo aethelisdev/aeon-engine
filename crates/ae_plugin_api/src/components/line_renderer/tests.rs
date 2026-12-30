@@ -462,3 +462,87 @@ fn test_all_geometry_setters_sanitize_inputs_and_skip_noop_set_point() {
     );
     assert!(line.geometry_revision >= rev0 + 8);
 }
+
+#[test]
+fn test_line_renderer_v1_to_v2_postcard_migration_via_registry() {
+    let v1 = LineRendererV1 {
+        enabled: true,
+        points: vec![[0.0, 1.0, 0.0], [3.0, 2.0, 0.0]],
+        space: LineSpace::World,
+        scale_width_with_transform: false,
+        closed_loop: true,
+        alignment: LineAlignment::TransformZ,
+        width_mode: LineWidthMode::World,
+        width_multiplier: 1.75,
+        min_screen_width_px: 1.5,
+        width_curve: LineWidthCurve::endpoints(0.5, 1.5),
+        color_gradient: LineColorGradient::endpoints([1.0, 0.2, 0.0, 1.0], [0.0, 0.5, 1.0, 0.5]),
+        emissive_intensity: 2.0,
+        render_mode: LineRenderMode::Cutout { alpha_cutoff: 0.4 },
+        lighting_mode: LineLightingMode::Lit,
+        shadow_mode: LineShadowMode::TwoSided,
+        shadow_bias: 0.02,
+        receive_shadows: false,
+        material_source: None,
+        custom_shader: None,
+        corner_style: LineCornerStyle::Bevel,
+        cap_style: LineCapStyle::Flat,
+        texture: None,
+        texture_is_premultiplied: true,
+        texture_scale: [2.0, 1.0],
+        texture_mode: LineTextureMode::Tile {
+            units_per_repeat: 0.5,
+        },
+        uv_scroll: [0.1, 0.0],
+        depth_test: true,
+        depth_fade_distance: 0.75,
+        sorting_fudge: 0.25,
+        subdivision: LineSubdivision::None,
+        sorting_layer: 3,
+        order_in_layer: -2,
+        edge_softness_px: 1.25,
+        mask_interaction: LineMaskInteraction::VisibleInsideMask,
+        reflection_probe_mode: LineReflectionProbeMode::BlendProbes,
+    };
+
+    let v1_bytes = postcard::to_stdvec(&v1).expect("encode v1");
+    let registry = engine_component_registry();
+    let handler = registry
+        .get_by_name("LineRenderer")
+        .expect("LineRenderer handler");
+    assert_eq!(handler.schema_version(), LINE_RENDERER_SCHEMA_VERSION);
+    assert_eq!(LINE_RENDERER_SCHEMA_VERSION, 2);
+
+    let mut world = World::new();
+    let entity = world.spawn(());
+    handler
+        .apply_versioned(&mut world, entity, 1, &v1_bytes)
+        .expect("migrate v1 -> v2");
+
+    let upgraded = world
+        .get_cloned::<LineRenderer>(entity)
+        .expect("upgraded component");
+    assert!(upgraded.enabled);
+    assert_eq!(upgraded.points, v1.points);
+    assert!(upgraded.closed_loop);
+    assert_eq!(upgraded.width_multiplier, 1.75);
+    assert_eq!(upgraded.emissive_intensity, 2.0);
+    assert_eq!(upgraded.render_mode, v1.render_mode);
+    assert_eq!(upgraded.lighting_mode, LineLightingMode::Lit);
+    assert_eq!(upgraded.shadow_mode, LineShadowMode::TwoSided);
+    assert_eq!(upgraded.sorting_layer, 3);
+    assert_eq!(upgraded.order_in_layer, -2);
+    assert_eq!(upgraded.cross_section, LineCrossSection::Planar);
+    assert!(upgraded.point_attributes.is_empty());
+    assert_eq!(upgraded.twist_curve, LineTwistCurve::default());
+    assert_eq!(upgraded.uv1, LineUvChannel::default());
+
+    // Negative: malformed v1 bytes return Err without inserting component.
+    let bad = world.spawn(());
+    assert!(
+        handler
+            .apply_versioned(&mut world, bad, 1, &[0xFF])
+            .is_err()
+    );
+    assert!(!world.has::<LineRenderer>(bad));
+}

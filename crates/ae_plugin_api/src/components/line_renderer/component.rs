@@ -406,11 +406,17 @@ impl LineRenderer {
         self.bump_revision();
     }
 
-    /// Replaces independent `uv1` channel settings (sanitizing values) and bumps revision.
+    /// Replaces independent `uv1` channel settings (sanitizing values).
+    ///
+    /// Only bumps [`Self::geometry_revision`] when `uv1.texture_mode` changes so GPU-only
+    /// updates (`texture_scale`, `uv_scroll`, `texture`) avoid CPU re-tessellation.
     pub fn set_uv1(&mut self, mut uv1: LineUvChannel) {
         uv1.sanitize();
+        let mode_changed = self.uv1.texture_mode != uv1.texture_mode;
         self.uv1 = uv1;
-        self.bump_revision();
+        if mode_changed {
+            self.bump_revision();
+        }
     }
 
     /// Sanitizes all scalar fields, alignment normals, enums, curves, and gradients in place.
