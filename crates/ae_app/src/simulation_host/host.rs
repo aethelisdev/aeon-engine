@@ -52,6 +52,8 @@ pub struct SimulationHost {
     pub script_manager: ScriptManager,
     /// Host bridge populating `SpriteReadCache`, non-blocking textures, and FIFO sprite commands.
     pub sprite_bridge: SpriteScriptBridge,
+    /// Host bridge populating `LineReadCache`, FIFO line commands, and deferred model bakes.
+    pub line_bridge: super::line::LineScriptBridge,
     /// Host bridge populating `AudioReadCache` and flushing FIFO runtime audio channel commands.
     pub audio_bridge: AudioScriptBridge,
     /// Runtime Play-session UI subsystems (`ViewModel`, `ScreenFlow`, themes, locales, focus, animations).
@@ -135,6 +137,7 @@ impl SimulationHost {
             state_manager: StateManager::new(),
             script_manager: ScriptManager::new(),
             sprite_bridge: SpriteScriptBridge::new(),
+            line_bridge: super::line::LineScriptBridge::new(),
             audio_bridge: AudioScriptBridge::new(),
             #[cfg(feature = "ui")]
             ui_runtime: UiRuntimeState::new(),
@@ -298,6 +301,8 @@ impl SimulationHost {
             asset_manager,
             self.script_manager.extensions_mut(),
         );
+        self.line_bridge
+            .begin_script_scope(&core.world, self.script_manager.extensions_mut());
         self.audio_bridge
             .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
         #[cfg(all(feature = "scripting", feature = "ui"))]
@@ -332,6 +337,8 @@ impl SimulationHost {
             &mut self.script_manager,
             true,
         );
+        self.line_bridge
+            .end_script_scope(&mut core.world, &mut self.script_manager);
         FixedStepTimings {
             physics_ms,
             fixed_script_ms,
@@ -354,6 +361,8 @@ impl SimulationHost {
                 &render.asset_manager,
                 self.script_manager.extensions_mut(),
             );
+            self.line_bridge
+                .begin_script_scope(&core.world, self.script_manager.extensions_mut());
             self.audio_bridge
                 .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
             #[cfg(all(feature = "scripting", feature = "ui"))]
@@ -388,6 +397,8 @@ impl SimulationHost {
                 &mut self.script_manager,
                 true,
             );
+            self.line_bridge
+                .end_script_scope(&mut core.world, &mut self.script_manager);
             self.physics_2d
                 .worlds
                 .main_mut()
@@ -455,6 +466,8 @@ impl SimulationHost {
             &render.asset_manager,
             self.script_manager.extensions_mut(),
         );
+        self.line_bridge
+            .begin_script_scope(&core.world, self.script_manager.extensions_mut());
         self.audio_bridge
             .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
         #[cfg(all(feature = "scripting", feature = "ui"))]
@@ -491,6 +504,8 @@ impl SimulationHost {
             &mut self.script_manager,
             false,
         );
+        self.line_bridge
+            .end_script_scope(&mut core.world, &mut self.script_manager);
         let fixed_anim_cmds = self
             .script_manager
             .drain_extension_commands::<AnimatorScriptCommand>();
@@ -559,6 +574,7 @@ impl SimulationHost {
         );
         self.sprite_bridge
             .reset(self.script_manager.extensions_mut());
+        self.line_bridge.reset(self.script_manager.extensions_mut());
         #[cfg(all(feature = "scripting", feature = "ui"))]
         self.ui_bridge
             .reset(&mut self.ui_runtime, self.script_manager.extensions_mut());

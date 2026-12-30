@@ -8,6 +8,7 @@
 
 pub mod audio_bridge;
 pub mod host;
+pub mod line;
 pub mod platform;
 pub mod play_step;
 pub mod sprite;
@@ -19,6 +20,7 @@ pub mod ui;
 
 pub use audio_bridge::AudioScriptBridge;
 pub use host::SimulationHost;
+pub use line::{LineScriptBridge, PendingLineBake};
 pub use platform::sync_world_transforms_and_physics;
 pub use sprite::SpriteScriptBridge;
 pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};

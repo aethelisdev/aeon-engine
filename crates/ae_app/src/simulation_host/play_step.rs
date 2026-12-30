@@ -251,6 +251,8 @@ impl SimulationHost {
                 &render.asset_manager,
                 self.script_manager.extensions_mut(),
             );
+            self.line_bridge
+                .begin_script_scope(&core.world, self.script_manager.extensions_mut());
             #[cfg(all(feature = "scripting", feature = "ui"))]
             self.ui_bridge.begin_script_scope(
                 &core.world,
@@ -350,6 +352,14 @@ impl SimulationHost {
                 &mut self.script_manager,
                 false,
             );
+            self.line_bridge
+                .end_script_scope(&mut core.world, &mut self.script_manager);
+            self.line_bridge.flush_model_bakes(
+                &mut core.world,
+                &render.render_state,
+                &mut render.asset_manager,
+                &render.camera,
+            );
             #[cfg(all(feature = "scripting", feature = "ui"))]
             self.step_ui_after_variable_scripts(core, render);
             #[cfg(all(not(feature = "scripting"), feature = "ui"))]
@@ -403,6 +413,8 @@ impl SimulationHost {
             &render.asset_manager,
             self.script_manager.extensions_mut(),
         );
+        self.line_bridge
+            .begin_script_scope(&core.world, self.script_manager.extensions_mut());
         self.audio_bridge
             .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
         #[cfg(all(feature = "scripting", feature = "ui"))]
@@ -465,6 +477,14 @@ impl SimulationHost {
                 &mut self.script_manager,
                 true,
             );
+            self.line_bridge
+                .end_script_scope(&mut core.world, &mut self.script_manager);
+            self.line_bridge.flush_model_bakes(
+                &mut core.world,
+                render_state,
+                asset_manager,
+                &render.camera,
+            );
             return outcome;
         }
 
@@ -503,6 +523,14 @@ impl SimulationHost {
             self.active_vfs.as_ref(),
             &mut self.script_manager,
             true,
+        );
+        self.line_bridge
+            .end_script_scope(&mut core.world, &mut self.script_manager);
+        self.line_bridge.flush_model_bakes(
+            &mut core.world,
+            render_state,
+            asset_manager,
+            &render.camera,
         );
         outcome
     }
@@ -594,6 +622,14 @@ impl SimulationHost {
                 self.active_vfs.as_ref(),
                 &mut self.script_manager,
                 false,
+            );
+            self.line_bridge
+                .end_script_scope(&mut core.world, &mut self.script_manager);
+            self.line_bridge.flush_model_bakes(
+                &mut core.world,
+                render_state,
+                asset_manager,
+                &render.camera,
             );
             self.ui_bridge.end_script_scope(
                 &mut core.world,
