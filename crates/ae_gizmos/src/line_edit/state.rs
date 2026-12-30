@@ -87,9 +87,7 @@ impl LineEditTool {
             self.simplify_cached_revision = None;
             self.simplify_cached_tolerance_bits = None;
             self.simplify_removed_indices.clear();
-            if entity_bits.is_none() {
-                self.mode = LineEditMode::Off;
-            }
+            self.mode = LineEditMode::Off;
         }
     }
 

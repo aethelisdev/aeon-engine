@@ -21,20 +21,47 @@ fn vec3_finite(v: [f32; 3]) -> bool {
 }
 
 /// Resolves an entity's world matrix while ignoring stale `GlobalTransform` when `TransformDirty`
-/// is present.
+/// is present, walking the ancestor `Parent` chain so child lines retain parent transforms.
 #[inline]
 #[must_use]
 pub fn resolve_fresh_world_matrix(world: &World, entity: Entity) -> Matrix4<f32> {
     let dirty = world.has::<TransformDirty>(entity);
-    let gt = (!dirty)
-        .then(|| world.get_copied::<GlobalTransform>(entity).ok())
-        .flatten();
-    ae_transform::resolve_world_matrix(
-        gt.as_ref(),
-        world.get_copied::<Position>(entity).ok().as_ref(),
-        world.get_copied::<Rotation>(entity).ok().as_ref(),
-        world.get_copied::<Scale>(entity).ok().as_ref(),
-    )
+    if !dirty && let Ok(gt) = world.get_copied::<GlobalTransform>(entity) {
+        return gt.0;
+    }
+    let mut local_chain = [entity; 32];
+    let mut depth = 0usize;
+    let mut cur = Some(entity);
+    let mut root_base: Option<Matrix4<f32>> = None;
+    while let Some(node) = cur {
+        if depth >= local_chain.len() {
+            break;
+        }
+        if node != entity
+            && !world.has::<TransformDirty>(node)
+            && let Ok(gt) = world.get_copied::<GlobalTransform>(node)
+        {
+            root_base = Some(gt.0);
+            break;
+        }
+        local_chain[depth] = node;
+        depth += 1;
+        cur = world
+            .get_copied::<ae_plugin_api::Parent>(node)
+            .ok()
+            .map(|p| p.0);
+    }
+    let mut acc = root_base.unwrap_or_else(cgmath::SquareMatrix::identity);
+    for &node in local_chain[..depth].iter().rev() {
+        let local = ae_transform::resolve_world_matrix(
+            None,
+            world.get_copied::<Position>(node).ok().as_ref(),
+            world.get_copied::<Rotation>(node).ok().as_ref(),
+            world.get_copied::<Scale>(node).ok().as_ref(),
+        );
+        acc = acc * local;
+    }
+    acc
 }
 
 /// Transforms a point by a `cgmath::Matrix4<f32>`.

@@ -241,10 +241,19 @@ fn pick_line_asset_slot(
         return (false, false);
     };
     let loaded: Result<ae_plugin_api::AssetHandle, String> = match slot {
-        LineAssetSlot::Texture | LineAssetSlot::Uv1Texture => Ok(engine
-            .render
-            .render_state
-            .load_texture(&mut engine.render.asset_manager, path_str)),
+        LineAssetSlot::Texture | LineAssetSlot::Uv1Texture => {
+            let handle = engine
+                .render
+                .render_state
+                .load_texture(&mut engine.render.asset_manager, path_str);
+            if handle != ae_plugin_api::AssetHandle::default()
+                && engine.render.asset_manager.textures.get(handle).is_some()
+            {
+                Ok(handle)
+            } else {
+                Err(format!("Failed to load texture '{path_str}'"))
+            }
+        }
         LineAssetSlot::CustomShader => engine
             .render
             .render_state

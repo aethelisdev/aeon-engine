@@ -276,6 +276,9 @@ pub fn delete_selected_points_with_undo(
         }
         if idx < new_line.points.len() {
             new_line.points.remove(idx);
+            if idx < new_line.point_attributes.len() {
+                new_line.point_attributes.remove(idx);
+            }
             removed += 1;
         }
     }

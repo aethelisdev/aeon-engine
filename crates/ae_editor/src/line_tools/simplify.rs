@@ -43,6 +43,9 @@ pub fn apply_simplify_with_undo(
     for &idx in removed.iter().rev() {
         if idx < new_line.points.len() {
             new_line.points.remove(idx);
+            if idx < new_line.point_attributes.len() {
+                new_line.point_attributes.remove(idx);
+            }
         }
     }
     super::editing::commit_line_change(world, editor, entity, &old_line, new_line)

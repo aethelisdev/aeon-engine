@@ -385,6 +385,9 @@ impl EditorSession {
 
     /// Undoes the last editor command and marks physics for resync.
     pub fn undo(&mut self) {
+        self.gizmos.line_edit.end_drag();
+        self.gizmos.line_edit.box_select_start = None;
+        self.gizmos.line_edit.box_select_end = None;
         ae_editor::history::undo(&mut self.editor, &mut self.core.world);
         self.sim.physics_sync_dirty = true;
         self.scripting.invalidate_inspector_cache();
@@ -393,6 +396,9 @@ impl EditorSession {
 
     /// Redoes the last undone editor command and marks physics for resync.
     pub fn redo(&mut self) {
+        self.gizmos.line_edit.end_drag();
+        self.gizmos.line_edit.box_select_start = None;
+        self.gizmos.line_edit.box_select_end = None;
         ae_editor::history::redo(&mut self.editor, &mut self.core.world);
         self.sim.physics_sync_dirty = true;
         self.scripting.invalidate_inspector_cache();

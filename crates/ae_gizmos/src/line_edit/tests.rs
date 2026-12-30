@@ -135,4 +135,10 @@ fn test_linear_closed_loop_simplify_closing_segment_and_marquee_helpers() {
     assert!(tool.cancel_or_exit_mode());
     assert!(!tool.dragging);
     assert_eq!(tool.end_drag(), None);
+
+    // Switching from entity 42 to entity 99 must disarm ContinuousAppend / SelectPoints.
+    tool.mode = LineEditMode::ContinuousAppend;
+    tool.sync_entity(Some(99));
+    assert!(tool.is_active_for(99));
+    assert_eq!(tool.mode, LineEditMode::Off);
 }

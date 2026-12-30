@@ -5,14 +5,14 @@
 //! preview & Undo/Redo round-trips, continuous append, grid snap, and surface raycast snap.
 
 use ae_ecs::World;
-use ae_plugin_api::{BoundingBox, Hidden, LineRenderer, LineSpace, Position};
+use ae_plugin_api::{BoundingBox, Hidden, LineRenderer, LineSpace, Position, TransformDirty};
 use cgmath::{Matrix4, Point3, Vector3};
 
 use super::{
     append_point_with_undo, apply_simplify_with_undo, compute_simplify_removed_indices,
     delete_selected_points_with_undo, move_selected_points_with_undo, pick_line_entity,
-    pick_line_point, ray_segment_distance, raycast_surface_point, select_points_in_screen_box,
-    snap_point_grid,
+    pick_line_point, ray_segment_distance, raycast_surface_point, resolve_fresh_world_matrix,
+    select_points_in_screen_box, snap_point_grid,
 };
 use crate::editor_state::EditorState;
 use crate::history::undo;
@@ -425,4 +425,93 @@ fn test_regression_audit_fixes_picking_ortho_snap_closed_delete_and_2d_sorting()
         ),
         Some(combo_ent)
     );
+}
+
+#[test]
+fn test_point_attributes_stay_aligned_on_delete_simplify_and_dirty_parent_world_matrix() {
+    use ae_plugin_api::{LinePointAttributes, Parent};
+
+    let mut world = World::new();
+    let parent = world.spawn((Position::new(10.0, 2.0, -3.0), TransformDirty));
+    let child = world.spawn((
+        Parent(parent),
+        Position::new(1.0, 0.5, 0.0),
+        TransformDirty,
+        LineRenderer {
+            space: LineSpace::Local,
+            points: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [3.0, 2.0, 0.0],
+            ],
+            point_attributes: vec![
+                LinePointAttributes {
+                    width_scale: 1.0,
+                    ..Default::default()
+                },
+                LinePointAttributes {
+                    width_scale: 2.0,
+                    ..Default::default()
+                },
+                LinePointAttributes {
+                    width_scale: 3.0,
+                    ..Default::default()
+                },
+                LinePointAttributes {
+                    width_scale: 4.0,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    ));
+
+    // Dirty child under dirty parent must still resolve full parent + child translation.
+    let m = resolve_fresh_world_matrix(&world, child);
+    assert!((m[3][0] - 11.0).abs() < 1e-4);
+    assert!((m[3][1] - 2.5).abs() < 1e-4);
+    assert!((m[3][2] - (-3.0)).abs() < 1e-4);
+
+    // Deleting point 1 removes attr 1 so point 2 (width_scale = 3.0) shifts cleanly to index 1.
+    let mut editor = EditorState::default();
+    assert_eq!(
+        delete_selected_points_with_undo(&mut world, &mut editor, child, &[1]),
+        1
+    );
+    let after_del = world.get_cloned::<LineRenderer>(child).unwrap();
+    assert_eq!(after_del.points.len(), 3);
+    assert_eq!(after_del.point_attributes.len(), 3);
+    assert!((after_del.point_attributes[1].width_scale - 3.0).abs() < 1e-6);
+
+    // Simplify on collinear interior point keeps point_attributes aligned with surviving points.
+    let col = world.spawn((
+        Position::new(0.0, 0.0, 0.0),
+        LineRenderer {
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            point_attributes: vec![
+                LinePointAttributes {
+                    width_scale: 1.0,
+                    ..Default::default()
+                },
+                LinePointAttributes {
+                    width_scale: 9.0,
+                    ..Default::default()
+                },
+                LinePointAttributes {
+                    width_scale: 5.0,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    ));
+    assert_eq!(
+        apply_simplify_with_undo(&mut world, &mut editor, col, 0.1),
+        Some(1)
+    );
+    let after_simp = world.get_cloned::<LineRenderer>(col).unwrap();
+    assert_eq!(after_simp.points.len(), 2);
+    assert_eq!(after_simp.point_attributes.len(), 2);
+    assert!((after_simp.point_attributes[1].width_scale - 5.0).abs() < 1e-6);
 }
