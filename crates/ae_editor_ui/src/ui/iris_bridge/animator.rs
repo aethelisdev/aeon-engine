@@ -12,6 +12,7 @@ pub mod blend_space_view;
 pub mod graph_canvas;
 pub mod graph_edges;
 mod graph_nodes;
+mod inspector_cards;
 pub mod inspector_side;
 pub mod layers_params;
 pub mod panel;

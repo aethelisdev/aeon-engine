@@ -24,7 +24,7 @@ const LAYER_LABEL_W: f32 = 80.0;
 const PARAM_CTRL_W: f32 = 80.0;
 const BLEND_MODE_OPTIONS: [&str; 3] = ["Override", "Additive (Local)", "Additive (Mesh)"];
 
-fn section_card_style(theme: Theme) -> Style {
+pub(super) fn section_card_style(theme: Theme) -> Style {
     Style::new()
         .flex_col()
         .gap(8.0)
@@ -34,7 +34,7 @@ fn section_card_style(theme: Theme) -> Style {
         .border(1.0, theme.card_border)
 }
 
-fn param_row_style(stripe: bool) -> Style {
+pub(super) fn param_row_style(stripe: bool) -> Style {
     Style::new()
         .flex_row()
         .align_items(AlignItems::Center)

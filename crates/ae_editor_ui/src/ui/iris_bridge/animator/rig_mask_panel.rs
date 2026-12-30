@@ -10,6 +10,7 @@
 //!    sliders alongside `JointMask::from_subtree`, and data-driven `HumanoidBoneRole` -> joint
 //!    mapping updating `RigAvatar::from_mappings` and live `root_scale` preview.
 
+use super::layers_params::{param_row_style, section_card_style};
 use super::types::{AnimatorPanelState, AnimatorUiAction, HUMANOID_MAPPING_ROLES, indexed_tag};
 use crate::ui::iris_bridge::ui_designer::panes::splitter::{
     PaneSplitterSpec, emit_vertical_pane_splitter_for_panel,
@@ -35,11 +36,14 @@ pub fn build_overrides_view(
             .flex_grow(1.0)
             .flex_col()
             .gap(8.0)
-            .padding(12.0)
+            .padding(8.0)
             .background(scope.theme().panel_bg),
         WidgetRole::Default,
         indexed_tag("animator.overrides.root", 1),
-        |panel| {
+        |outer| {
+            outer.container(
+                section_card_style(outer.theme()).flex_grow(1.0).min_height(0.0),
+                |panel| {
             panel.row(|r| {
                 r.heading("Clip Override Table");
                 r.empty_box(Style::new().flex_grow(1.0));
@@ -89,22 +93,10 @@ pub fn build_overrides_view(
                         });
                     });
                 });
+                },
+            );
         },
     );
-}
-
-fn table_row_style(stripe: bool, theme: Theme) -> Style {
-    Style::new()
-        .flex_row()
-        .align_items(AlignItems::Center)
-        .gap(8.0)
-        .padding_insets(Insets::new(3.0, 8.0, 3.0, 8.0))
-        .border_radius(4.0)
-        .background(if stripe {
-            theme.card_bg
-        } else {
-            Color::TRANSPARENT
-        })
 }
 
 fn render_override_slot_row(
@@ -113,7 +105,7 @@ fn render_override_slot_row(
     slot_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(table_row_style(slot_idx % 2 == 1, scope.theme()), |r| {
+    scope.container(param_row_style(slot_idx % 2 == 1), |r| {
         r.label_fixed(
             state.controller.clip_slots[slot_idx].name.as_str(),
             11.0,
@@ -193,7 +185,10 @@ pub fn build_rig_mask_view(
             .flex_row()
             .flex_grow(1.0)
             .min_height(0.0)
-            .min_width(0.0),
+            .min_width(0.0)
+            .padding(8.0)
+            .gap(4.0)
+            .background(scope.theme().panel_bg),
         |columns| {
             render_joint_mask_column(columns, state, notifier);
             emit_vertical_pane_splitter_for_panel(
@@ -221,16 +216,12 @@ fn render_joint_mask_column(
 ) {
     scope.container_tagged(
         "AnimatorJointMaskCol",
-        Style::new()
+        section_card_style(scope.theme())
             .width(state.rig_mask_left_width)
             .flex_shrink(0.0)
             .min_width(0.0)
-            .flex_col()
-            .gap(6.0)
-            .padding(10.0)
-            .clip_children(true)
-            .background(scope.theme().panel_bg)
-            .border(1.0, scope.theme().card_border),
+            .min_height(0.0)
+            .clip_children(true),
         WidgetRole::Default,
         indexed_tag("animator.mask.col", 1),
         |panel| {
@@ -339,7 +330,7 @@ fn render_skeleton_joint_row(
     j_idx: usize,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(table_row_style(j_idx % 2 == 1, scope.theme()), |r| {
+    scope.container(param_row_style(j_idx % 2 == 1), |r| {
         r.empty_box(
             Style::new()
                 .width((joint_depth(&state.active_skeleton, j_idx) as f32) * 14.0)
@@ -406,15 +397,11 @@ fn render_rig_avatar_column(
 ) {
     scope.container_tagged(
         "AnimatorRigAvatarCol",
-        Style::new()
+        section_card_style(scope.theme())
             .flex_grow(1.0)
             .min_width(280.0)
-            .flex_col()
-            .gap(6.0)
-            .padding(10.0)
-            .clip_children(true)
-            .background(scope.theme().panel_bg)
-            .border(1.0, scope.theme().card_border),
+            .min_height(0.0)
+            .clip_children(true),
         WidgetRole::Default,
         indexed_tag("animator.rig.col", 1),
         |panel| {
@@ -472,7 +459,7 @@ fn render_humanoid_role_row(
     label: &str,
     notifier: &mut DeferredNotifier<PanelId>,
 ) {
-    scope.container(table_row_style(r_idx % 2 == 1, scope.theme()), |r| {
+    scope.container(param_row_style(r_idx % 2 == 1), |r| {
         r.label_fixed(label, 11.0, Color::WHITE, 130.0, TextAlign::Left);
         r.container(Style::new().width(140.0).flex_shrink(0.0), |js| {
             js.add(

@@ -8,6 +8,8 @@
 //! weight readouts, the live `(X, Y)` cursor diamond, and Edit-mode preview scrubbing cleanly
 //! without production `let` statements.
 
+use super::inspector_cards::insp_f32;
+use super::layers_params::{param_row_style, section_card_style};
 use super::types::{
     ANIMATOR_TAG_BLEND2D_CANVAS, ANIMATOR_TAG_BLEND2D_MESH, ANIMATOR_TAG_BLEND2D_VP,
     AnimatorPanelState, AnimatorUiAction, indexed_tag,
@@ -177,66 +179,74 @@ fn render_blend2d_controls(
         Style::new()
             .flex_grow(1.0)
             .min_width(0.0)
+            .min_height(0.0)
             .flex_col()
-            .gap(6.0)
-            .padding(10.0)
+            .gap(8.0)
+            .padding(8.0)
             .background(scope.theme().panel_bg)
             .border(1.0, scope.theme().card_border),
         WidgetRole::Default,
         indexed_tag("animator.blend2d.controls", 1),
         |panel| {
-            panel.heading(
-                state.controller.state_machines[m_idx].states[s_idx]
-                    .name
-                    .as_str(),
-            );
-            panel.divider_themed();
-
             sync_cursor_from_live_if_playing(state, m_idx, s_idx, ctx.live_anim, ctx.is_editing);
 
-            panel.prop_f32_val(
-                "Preview X",
-                state.blend2d_cursor[0],
-                -1.2..=1.2,
-                0.02,
-                |x| {
-                    state.blend2d_cursor[0] = x;
-                    ctx.notifier.tag_redraw(PanelId::Animator);
-                },
-            );
-            panel.prop_f32_val(
-                "Preview Y",
-                state.blend2d_cursor[1],
-                -1.2..=1.2,
-                0.02,
-                |y| {
-                    state.blend2d_cursor[1] = y;
-                    ctx.notifier.tag_redraw(PanelId::Animator);
-                },
-            );
-            panel.prop_f32_val(
-                "Edit Scrub (s)",
-                state.edit_scrub_time,
-                0.0..=2.5,
-                0.01,
-                |next_t| {
-                    state.edit_scrub_time = next_t;
-                    emit_action_opt(
-                        ctx.action_bus,
-                        ctx.live_entity.map(|ent| {
-                            EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
-                                entity: ent,
-                                time_secs: next_t.max(0.0),
-                            })
-                        }),
-                    );
-                    ctx.notifier.tag_redraw(PanelId::Animator);
-                },
-            );
+            ScrollAreaView::new("AnimatorBlend2DScroll")
+                .scroll_key(indexed_tag("animator.blend2d.scroll", 1))
+                .show_scrolled(panel, |col| {
+                    col.container(section_card_style(col.theme()), |card| {
+                        card.heading(
+                            state.controller.state_machines[m_idx].states[s_idx]
+                                .name
+                                .as_str(),
+                        );
+                        card.divider_themed();
+                        insp_f32(
+                            card,
+                            "Preview X",
+                            &mut state.blend2d_cursor[0],
+                            -1.2..=1.2,
+                            0.02,
+                        )
+                        .on_change(|_| ctx.notifier.tag_redraw(PanelId::Animator));
+                        insp_f32(
+                            card,
+                            "Preview Y",
+                            &mut state.blend2d_cursor[1],
+                            -1.2..=1.2,
+                            0.02,
+                        )
+                        .on_change(|_| ctx.notifier.tag_redraw(PanelId::Animator));
+                        insp_f32(
+                            card,
+                            "Edit Scrub",
+                            &mut state.edit_scrub_time,
+                            0.0..=2.5,
+                            0.01,
+                        )
+                        .on_change(|_| {
+                            emit_action_opt(
+                                ctx.action_bus,
+                                ctx.live_entity.map(|ent| {
+                                    EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
+                                        entity: ent,
+                                        time_secs: state.edit_scrub_time.max(0.0),
+                                    })
+                                }),
+                            );
+                            ctx.notifier.tag_redraw(PanelId::Animator);
+                        });
+                        card.segmented_bar(&[(
+                            (state.edit_scrub_time / 2.5).clamp(0.0, 1.0),
+                            card.theme().accent,
+                        )]);
+                    });
 
-            panel.divider_themed();
-            panel.subheading("Active Point Weights");
-            render_point_weights_list(panel, state, m_idx, s_idx);
+                    col.container(section_card_style(col.theme()), |card| {
+                        card.heading("Active Point Weights");
+                        card.divider_themed();
+                        render_point_weights_list(card, state, m_idx, s_idx);
+                    });
+                });
         },
     );
 }
@@ -365,8 +375,9 @@ fn render_point_weights_list(
                 .enumerate()
                 .for_each(|(idx, (slot_id, weight, _))| {
                     scope.with_id(idx as u64 + 300, |rs| {
-                        rs.row(|r| {
-                            r.label_fixed(
+                        rs.container(param_row_style(idx % 2 == 1), |r| {
+                            r.label_styled_passive(
+                                "BlendPtLabel",
                                 state
                                     .controller
                                     .clip_slots
@@ -374,17 +385,12 @@ fn render_point_weights_list(
                                     .map_or("Clip", |c| c.name.as_str()),
                                 11.0,
                                 r.theme().text_primary,
-                                120.0,
                                 TextAlign::Left,
+                                Style::new().width(96.0).flex_shrink(0.0),
                             );
-                            r.progress_bar_named(
-                                "BlendPtTrack",
-                                "BlendPtWeight",
-                                90.0,
-                                8.0,
-                                weight.clamp(0.0, 1.0),
-                                r.theme().accent,
-                            );
+                            r.container(Style::new().flex_grow(1.0).min_width(0.0), |bar| {
+                                bar.segmented_bar(&[(weight.clamp(0.0, 1.0), bar.theme().accent)]);
+                            });
                         });
                     });
                 });

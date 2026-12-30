@@ -9,12 +9,12 @@
 //! `TransitionBlendMode`, `InterruptionSource`, `BlendProfile`, and Condition list) with
 //! zero production `let` statements.
 
+use super::inspector_cards::{insp_f32, render_edit_scrub_card, render_hub_inspector};
+use super::layers_params::section_card_style;
 use super::toolbar::emit_controller_sync;
 use super::types::{
-    ANIMATOR_TAG_OVERLAP_CANVAS, AnimatorPanelState, AnimatorSelection, AnimatorUiAction,
-    MachineHubKind, indexed_tag,
+    ANIMATOR_TAG_OVERLAP_CANVAS, AnimatorPanelState, AnimatorSelection, indexed_tag,
 };
-use crate::ui::iris_bridge::inspector::component_edit::emit_action_opt;
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use ae_animator::{
@@ -25,27 +25,6 @@ use ae_animator::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-
-const INSP_LABEL_W: f32 = 96.0;
-const INSP_BOX_W: f32 = 80.0;
-
-#[inline]
-fn insp_f32(
-    scope: &mut UiScope<'_>,
-    label: &str,
-    value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-    speed: f32,
-) -> irisui::widgets::declarative::widget::ScalarResponse {
-    scope.prop_f32_styled(
-        label,
-        value,
-        range,
-        speed,
-        Some(INSP_LABEL_W),
-        Some(INSP_BOX_W),
-    )
-}
 
 const TRANSITION_BLEND_LABELS: [&str; 2] = ["Crossfade", "Inertialization"];
 const CURVE_LABELS: [&str; 2] = ["Linear", "EaseInOut"];
@@ -175,21 +154,26 @@ pub fn build_animator_inspector_sidebar(
                         .show_scrolled(panel, |col| {
                             match state.selection.clone() {
                                 AnimatorSelection::None => {
-                                    col.heading("Animator Inspector");
-                                    col.empty_notice(
-                                "AnimatorNoSelection",
-                                "Select any node, hub, or transition arrow on the graph canvas.",
-                            );
+                                    col.container(section_card_style(col.theme()), |card| {
+                                        card.heading("Animator Inspector");
+                                        card.divider_themed();
+                                        card.empty_notice(
+                                            "AnimatorNoSelection",
+                                            "Select any node, hub, or transition arrow on the graph canvas.",
+                                        );
+                                    });
                                 }
                                 AnimatorSelection::Nodes(nodes) => {
-                                    render_nodes_inspector(
-                                        col,
-                                        state,
-                                        &nodes,
-                                        live_entity,
-                                        action_bus,
-                                        notifier,
-                                    );
+                                    col.container(section_card_style(col.theme()), |card| {
+                                        render_nodes_inspector(
+                                            card,
+                                            state,
+                                            &nodes,
+                                            live_entity,
+                                            action_bus,
+                                            notifier,
+                                        );
+                                    });
                                 }
                                 AnimatorSelection::Hub { machine_guid, kind } => {
                                     render_hub_inspector(col, state, machine_guid, kind, notifier);
@@ -198,66 +182,24 @@ pub fn build_animator_inspector_sidebar(
                                     machine_guid,
                                     index,
                                 } => {
-                                    render_transition_inspector(
-                                        col,
-                                        state,
-                                        machine_guid,
-                                        index,
-                                        action_bus,
-                                        notifier,
-                                    );
+                                    col.container(section_card_style(col.theme()), |card| {
+                                        render_transition_inspector(
+                                            card,
+                                            state,
+                                            machine_guid,
+                                            index,
+                                            action_bus,
+                                            notifier,
+                                        );
+                                    });
                                 }
                             }
-                            col.divider_themed();
                             render_edit_scrub_card(col, state, live_entity, action_bus, notifier);
                         });
                 },
             );
         },
     );
-}
-
-fn render_hub_inspector(
-    scope: &mut UiScope<'_>,
-    state: &mut AnimatorPanelState,
-    machine_guid: StableMachineId,
-    kind: MachineHubKind,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    scope.row(|r| {
-        r.heading(match kind {
-            MachineHubKind::AnyState => "Any State Hub",
-            MachineHubKind::Entry => "Entry Hub",
-            MachineHubKind::Exit => "Exit Hub",
-        });
-        r.empty_box(Style::new().flex_grow(1.0));
-        r.status_badge("Movable", r.theme().accent);
-    });
-    scope.on_any_change_with(
-        state,
-        |s, st| {
-            s.prop_f32(
-                "Canvas X",
-                &mut st.hub_layout_mut(machine_guid).pos_mut(kind)[0],
-                0.0..=1870.0,
-                2.0,
-            );
-            s.prop_f32(
-                "Canvas Y",
-                &mut st.hub_layout_mut(machine_guid).pos_mut(kind)[1],
-                0.0..=1340.0,
-                2.0,
-            );
-        },
-        |_| notifier.tag_redraw(PanelId::Animator),
-    );
-    scope
-        .add(ToolbarButton::new("Reset Hub Position").tag(indexed_tag("animator.hub.reset_pos", 1)))
-        .on_click(|| {
-            *state.hub_layout_mut(machine_guid).pos_mut(kind) =
-                super::types::MachineHubLayout::default().pos(kind);
-            notifier.tag_redraw(PanelId::Animator);
-        });
 }
 
 fn render_nodes_inspector(
@@ -737,35 +679,6 @@ fn render_conditions_editor(
                 );
             });
         });
-}
-
-fn render_edit_scrub_card(
-    scope: &mut UiScope<'_>,
-    state: &mut AnimatorPanelState,
-    live_entity: Option<ae_ecs::Entity>,
-    action_bus: &mut ActionBus<EngineUiAction>,
-    notifier: &mut DeferredNotifier<PanelId>,
-) {
-    scope.subheading("Edit-Mode Scene Scrubber");
-    insp_f32(
-        scope,
-        "Preview Time",
-        &mut state.edit_scrub_time,
-        0.0..=2.5,
-        0.01,
-    )
-    .on_change(|_| {
-        emit_action_opt(
-            action_bus,
-            live_entity.map(|ent| {
-                EngineUiAction::Animator(AnimatorUiAction::ScrubEditPreview {
-                    entity: ent,
-                    time_secs: state.edit_scrub_time.max(0.0),
-                })
-            }),
-        );
-        notifier.tag_redraw(PanelId::Animator);
-    });
 }
 
 fn cycle_condition_param(
