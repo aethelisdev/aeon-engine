@@ -266,7 +266,7 @@ pub fn spawn_world_records(
         let mut has_physics = false;
         for comp in &rec.components {
             if comp.type_hash == binding_hash {
-                if let Ok(binding) = comp.decode_as::<SceneAssetBinding>() {
+                if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
                     bind_entity_assets_from_binding(
                         world,
                         render_state,

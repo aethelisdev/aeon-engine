@@ -142,6 +142,22 @@ fn test_collect_used_asset_handles_retains_line_renderer_texture() {
 }
 
 #[test]
+fn test_collect_used_shader_handles_retains_line_custom_shader() {
+    let mut handle_pool = AssetStorage::<()>::new();
+    let custom_sh = handle_pool.insert(());
+    let unused_sh = handle_pool.insert(());
+    let mut world = World::new();
+    world.spawn((ae_plugin_api::LineRenderer {
+        custom_shader: Some(custom_sh),
+        ..Default::default()
+    },));
+    let used = collect_used_shader_handles(&world);
+    assert!(used.contains(&custom_sh));
+    assert!(!used.contains(&unused_sh));
+    assert_eq!(used.len(), 1);
+}
+
+#[test]
 fn test_garbage_collect_prunes_stale_path_maps() {
     let mut pool = AssetStorage::<()>::new();
     let dead_model = pool.insert(());

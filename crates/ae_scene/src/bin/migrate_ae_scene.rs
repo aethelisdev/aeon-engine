@@ -216,6 +216,8 @@ fn convert_legacy_scene(input: &Path, output: &Path) -> Result<usize, String> {
                 model_path: ent.model_path,
                 sprite_path: ent.sprite_path,
                 lod_group,
+                line_texture_path: None,
+                line_shader_path: None,
             };
             let comp_rec = ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 1, &binding)
                 .map_err(|e| e.to_string())?;

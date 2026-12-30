@@ -656,6 +656,24 @@ pub fn collect_used_asset_handles(
     (used_models, used_textures)
 }
 
+/// Collects all live custom shader [`AssetHandle`]s referenced by [`ae_plugin_api::LineRenderer`]
+/// components so shader caches and future GC passes preserve active custom WGSL shaders.
+#[must_use]
+pub fn collect_used_shader_handles(
+    world: &World,
+) -> std::collections::HashSet<ae_renderer::asset::AssetHandle> {
+    let mut used_shaders = std::collections::HashSet::new();
+    for (_ent, line) in world
+        .query::<(Entity, &ae_plugin_api::LineRenderer)>()
+        .iter()
+    {
+        if let Some(sh) = line.custom_shader {
+            used_shaders.insert(sh);
+        }
+    }
+    used_shaders
+}
+
 /// Sweeps [`AssetManager`] slots and removes models and textures that are no longer referenced
 /// by any live component in `world`, delegating storage/path-map/ref-count cleanup to
 /// [`AssetManager::sweep_unused`].

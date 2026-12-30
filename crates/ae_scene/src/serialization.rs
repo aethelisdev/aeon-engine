@@ -11,8 +11,8 @@ use ae_light::Light;
 use ae_plugin_api::{EntityGuid, LodGroup, ModelId, Parent, PlayerTag, Position, SpriteId};
 use ae_renderer::asset::AssetManager;
 use ae_world::{
-    AssetKind, ComponentRecord, EntityRecord, GuidGenerator, SCENE_ASSET_BINDING_TYPE,
-    SavedLodPaths, SceneAssetBinding, SpatialCellCoord, WorldDocument,
+    AssetKind, ComponentRecord, EntityRecord, GuidGenerator, SCENE_ASSET_BINDING_SCHEMA_VERSION,
+    SCENE_ASSET_BINDING_TYPE, SavedLodPaths, SceneAssetBinding, SpatialCellCoord, WorldDocument,
     asset_guid_from_virtual_path, resolve_partitioned_world_paths,
 };
 use std::collections::HashMap;
@@ -124,6 +124,22 @@ fn extract_and_register_asset_binding(
         .ok()
         .flatten();
 
+    let (line_texture_path, line_shader_path) = world
+        .inspect::<ae_plugin_api::LineRenderer, _>(entity, |line| {
+            let tex = line
+                .texture
+                .and_then(|tid| asset_manager.textures.get(tid))
+                .map(|asset| asset.source_path.clone());
+            let sh = line
+                .custom_shader
+                .and_then(|sid| asset_manager.shaders.get(sid))
+                .map(|asset| asset.source_path.clone())
+                .filter(|p| !p.is_empty());
+            (tex, sh)
+        })
+        .ok()
+        .unwrap_or((None, None));
+
     if let Some(ref mp) = model_path {
         world_doc
             .register_asset_ref(asset_guid_from_virtual_path(mp), AssetKind::Model, mp)
@@ -132,6 +148,16 @@ fn extract_and_register_asset_binding(
     if let Some(ref sp) = sprite_path {
         world_doc
             .register_asset_ref(asset_guid_from_virtual_path(sp), AssetKind::Texture, sp)
+            .map_err(std::io::Error::other)?;
+    }
+    if let Some(ref ltp) = line_texture_path {
+        world_doc
+            .register_asset_ref(asset_guid_from_virtual_path(ltp), AssetKind::Texture, ltp)
+            .map_err(std::io::Error::other)?;
+    }
+    if let Some(ref lsp) = line_shader_path {
+        world_doc
+            .register_asset_ref(asset_guid_from_virtual_path(lsp), AssetKind::Shader, lsp)
             .map_err(std::io::Error::other)?;
     }
     if let Some(ref lg) = lod_group {
@@ -154,7 +180,12 @@ fn extract_and_register_asset_binding(
         }
     }
 
-    if model_path.is_none() && sprite_path.is_none() && lod_group.is_none() {
+    if model_path.is_none()
+        && sprite_path.is_none()
+        && lod_group.is_none()
+        && line_texture_path.is_none()
+        && line_shader_path.is_none()
+    {
         return Ok(None);
     }
 
@@ -162,6 +193,8 @@ fn extract_and_register_asset_binding(
         model_path,
         sprite_path,
         lod_group,
+        line_texture_path,
+        line_shader_path,
     }))
 }
 
@@ -211,8 +244,12 @@ fn capture_entity_record(
     if let Some(binding) =
         extract_and_register_asset_binding(world, asset_manager, entity, world_doc)?
     {
-        let binding_record = ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 1, &binding)
-            .map_err(std::io::Error::other)?;
+        let binding_record = ComponentRecord::from_value(
+            SCENE_ASSET_BINDING_TYPE,
+            SCENE_ASSET_BINDING_SCHEMA_VERSION,
+            &binding,
+        )
+        .map_err(std::io::Error::other)?;
         record.components.push(binding_record);
     }
 
@@ -493,12 +530,43 @@ mod tests {
                 threshold_1: 25.0,
                 threshold_2: 75.0,
             }),
+            line_texture_path: Some("assets/textures/rope.png".to_string()),
+            line_shader_path: Some("assets/shaders/laser.wgsl".to_string()),
         };
 
-        let rec = ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 1, &binding)
-            .expect("encode asset binding");
-        let decoded: SceneAssetBinding = rec.decode_as().expect("decode asset binding");
+        let rec = ComponentRecord::from_value(
+            SCENE_ASSET_BINDING_TYPE,
+            SCENE_ASSET_BINDING_SCHEMA_VERSION,
+            &binding,
+        )
+        .expect("encode asset binding");
+        let decoded = SceneAssetBinding::decode_record(&rec).expect("decode asset binding");
         assert_eq!(decoded, binding);
+    }
+
+    #[test]
+    fn test_scene_asset_binding_migrates_v1_payload_cleanly() {
+        #[derive(serde::Serialize)]
+        struct LegacyV1 {
+            model_path: Option<String>,
+            sprite_path: Option<String>,
+            lod_group: Option<SavedLodPaths>,
+        }
+        let legacy = LegacyV1 {
+            model_path: Some("assets/models/old.glb".to_string()),
+            sprite_path: Some("assets/sprites/old.png".to_string()),
+            lod_group: None,
+        };
+        let rec = ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 1, &legacy)
+            .expect("encode v1 binding");
+        let decoded = SceneAssetBinding::decode_record(&rec).expect("decode v1 binding");
+        assert_eq!(decoded.model_path.as_deref(), Some("assets/models/old.glb"));
+        assert_eq!(
+            decoded.sprite_path.as_deref(),
+            Some("assets/sprites/old.png")
+        );
+        assert_eq!(decoded.line_texture_path, None);
+        assert_eq!(decoded.line_shader_path, None);
     }
 
     #[test]

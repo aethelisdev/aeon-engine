@@ -23,7 +23,8 @@ pub mod world_dir;
 
 pub use aligned_buffer::{AlignedBuffer, BUFFER_ALIGNMENT_BYTES};
 pub use component_record::{
-    ComponentRecord, EntityRecord, SCENE_ASSET_BINDING_TYPE, SavedLodPaths, SceneAssetBinding,
+    ComponentRecord, EntityRecord, SCENE_ASSET_BINDING_SCHEMA_VERSION, SCENE_ASSET_BINDING_TYPE,
+    SavedLodPaths, SceneAssetBinding,
 };
 pub use cooked::{
     COOKED_FORMAT_VERSION, CookedAlphaMode, CookedAudio, CookedMesh, CookedMipLevel, CookedSubmesh,

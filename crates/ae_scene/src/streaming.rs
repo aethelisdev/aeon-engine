@@ -331,7 +331,7 @@ impl RuntimeStreamingManager {
             let mut has_physics = false;
             for comp in &rec.components {
                 if comp.type_hash == binding_hash {
-                    if let Ok(binding) = comp.decode_as::<SceneAssetBinding>() {
+                    if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
                         on_asset_binding(world, asset_manager, entity, &binding);
                     }
                     continue;
@@ -525,20 +525,50 @@ pub fn bind_entity_assets_from_binding(
         }
     }
 
-    if let Some(ref sp) = binding.sprite_path {
-        let tid_opt = std::fs::canonicalize(sp)
+    let resolve_texture = |am: &mut AssetManager, path: &str| {
+        std::fs::canonicalize(path)
             .ok()
-            .and_then(|c| asset_manager.texture_path_map.get(&c).copied())
+            .and_then(|c| am.texture_path_map.get(&c).copied())
             .or_else(|| {
-                vfs.map(|provider| render_state.load_texture_from_vfs(asset_manager, provider, sp))
-                    .filter(|&h| asset_manager.textures.get(h).is_some())
+                vfs.map(|provider| render_state.load_texture_from_vfs(am, provider, path))
+                    .filter(|&h| am.textures.get(h).is_some())
+            })
+    };
+
+    if let Some(ref sp) = binding.sprite_path
+        && let Some(tid) = resolve_texture(asset_manager, sp)
+    {
+        asset_manager.retain_texture(tid);
+        let _ = world.insert_one(entity, SpriteId(tid));
+        if let Ok(sr) = world.get_mut::<ae_plugin_api::SpriteRenderer>(entity) {
+            sr.texture = Some(tid);
+        }
+    }
+
+    if let Some(ref ltp) = binding.line_texture_path
+        && let Some(tid) = resolve_texture(asset_manager, ltp)
+    {
+        asset_manager.retain_texture(tid);
+        if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+            line.texture = Some(tid);
+        }
+    }
+
+    if let Some(ref lsp) = binding.line_shader_path {
+        let sh_opt = std::fs::canonicalize(lsp)
+            .ok()
+            .and_then(|c| asset_manager.shader_path_map.get(&c).copied())
+            .or_else(|| {
+                vfs.and_then(|provider| {
+                    render_state
+                        .load_shader_from_vfs(asset_manager, provider, lsp)
+                        .ok()
+                })
             });
-        if let Some(tid) = tid_opt {
-            asset_manager.retain_texture(tid);
-            let _ = world.insert_one(entity, SpriteId(tid));
-            if let Ok(sr) = world.get_mut::<ae_plugin_api::SpriteRenderer>(entity) {
-                sr.texture = Some(tid);
-            }
+        if let Some(sh) = sh_opt
+            && let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity)
+        {
+            line.custom_shader = Some(sh);
         }
     }
 }
