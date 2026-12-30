@@ -16,6 +16,8 @@ use ae_plugin_api::PbrMaterial;
 
 /// Reusable bind-group layouts for line color (`@group(3)`) and cutout shadow (`@group(1)`) passes.
 pub struct LineBindGroupLayouts {
+    /// `@group(3)` depth-free layout for writable-depth `Opaque` and `Cutout` passes.
+    pub draw_bgl_no_depth: wgpu::BindGroupLayout,
     /// `@group(3)` layout for `msaa_samples == 1` or resolved `1x` depth (`texture_depth_2d`).
     pub draw_bgl_single: wgpu::BindGroupLayout,
     /// `@group(3)` layout for `msaa_samples > 1` (`texture_depth_multisampled_2d`).
@@ -25,10 +27,11 @@ pub struct LineBindGroupLayouts {
 }
 
 impl LineBindGroupLayouts {
-    /// Allocates both color-pass `@group(3)` layouts and the cutout shadow `@group(1)` layout.
+    /// Allocates all three color-pass `@group(3)` layouts and the cutout shadow `@group(1)` layout.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
+            draw_bgl_no_depth: create_draw_bgl(device, LineDepthMode::Disabled),
             draw_bgl_single: create_draw_bgl(device, LineDepthMode::SingleSample),
             draw_bgl_msaa: create_draw_bgl(device, LineDepthMode::Multisampled),
             shadow_cutout_bgl: create_shadow_cutout_bgl(device),
@@ -40,6 +43,7 @@ impl LineBindGroupLayouts {
     #[must_use]
     pub const fn draw_layout(&self, depth_mode: LineDepthMode) -> &wgpu::BindGroupLayout {
         match depth_mode {
+            LineDepthMode::Disabled => &self.draw_bgl_no_depth,
             LineDepthMode::SingleSample => &self.draw_bgl_single,
             LineDepthMode::Multisampled => &self.draw_bgl_msaa,
         }
@@ -73,39 +77,41 @@ fn texture_2d_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::BindGroupLayout {
-    let multisampled = matches!(depth_mode, LineDepthMode::Multisampled);
-    let label = if multisampled {
-        "line_draw_bind_group_layout_msaa"
-    } else {
-        "line_draw_bind_group_layout_single"
+    let label = match depth_mode {
+        LineDepthMode::Disabled => "line_draw_bind_group_layout_no_depth",
+        LineDepthMode::SingleSample => "line_draw_bind_group_layout_single",
+        LineDepthMode::Multisampled => "line_draw_bind_group_layout_msaa",
     };
+    let mut entries = Vec::with_capacity(9);
+    entries.push(uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)); // LineDrawUniform
+    entries.push(texture_2d_entry(1)); // line_texture
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 2,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    });
+    if !matches!(depth_mode, LineDepthMode::Disabled) {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 3,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                multisampled: matches!(depth_mode, LineDepthMode::Multisampled),
+                view_dimension: wgpu::TextureViewDimension::D2,
+                sample_type: wgpu::TextureSampleType::Depth,
+            },
+            count: None,
+        });
+    }
+    entries.push(uniform_entry(4, wgpu::ShaderStages::FRAGMENT)); // PbrMaterialUniform
+    entries.push(texture_2d_entry(5)); // t_normal
+    entries.push(texture_2d_entry(6)); // t_metallic_roughness
+    entries.push(texture_2d_entry(7)); // t_emissive
+    entries.push(texture_2d_entry(8)); // t_ao
+
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
-        entries: &[
-            uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT), // LineDrawUniform
-            texture_2d_entry(1),                                   // line_texture
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    multisampled,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    sample_type: wgpu::TextureSampleType::Depth,
-                },
-                count: None,
-            },
-            uniform_entry(4, wgpu::ShaderStages::FRAGMENT), // PbrMaterialUniform
-            texture_2d_entry(5),                            // t_normal
-            texture_2d_entry(6),                            // t_metallic_roughness
-            texture_2d_entry(7),                            // t_emissive
-            texture_2d_entry(8),                            // t_ao
-        ],
+        entries: &entries,
     })
 }
 
@@ -259,8 +265,8 @@ pub struct LineDrawBindGroupDesc<'a> {
     pub textures: LineMaterialTextures<'a>,
     /// Selected sampler matching `LineSamplerMode`.
     pub sampler: &'a wgpu::Sampler,
-    /// Read-only scene depth texture view (`1x` or multisampled matching `layout`).
-    pub scene_depth_view: &'a wgpu::TextureView,
+    /// Read-only scene depth view (`None` for [`LineDepthMode::Disabled`] `Opaque`/`Cutout`).
+    pub scene_depth_view: Option<&'a wgpu::TextureView>,
     /// `PbrMaterialUniform` GPU buffer bound to `@binding(4)`.
     pub material_uniform_buffer: &'a wgpu::Buffer,
 }
@@ -271,47 +277,50 @@ pub fn create_line_draw_bind_group(
     device: &wgpu::Device,
     desc: LineDrawBindGroupDesc<'_>,
 ) -> wgpu::BindGroup {
+    let mut entries = Vec::with_capacity(9);
+    entries.push(wgpu::BindGroupEntry {
+        binding: 0,
+        resource: desc.line_uniform_buffer.as_entire_binding(),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 1,
+        resource: wgpu::BindingResource::TextureView(desc.textures.albedo),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 2,
+        resource: wgpu::BindingResource::Sampler(desc.sampler),
+    });
+    if let Some(depth_view) = desc.scene_depth_view {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::TextureView(depth_view),
+        });
+    }
+    entries.push(wgpu::BindGroupEntry {
+        binding: 4,
+        resource: desc.material_uniform_buffer.as_entire_binding(),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 5,
+        resource: wgpu::BindingResource::TextureView(desc.textures.normal),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 6,
+        resource: wgpu::BindingResource::TextureView(desc.textures.metallic_roughness),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 7,
+        resource: wgpu::BindingResource::TextureView(desc.textures.emissive),
+    });
+    entries.push(wgpu::BindGroupEntry {
+        binding: 8,
+        resource: wgpu::BindingResource::TextureView(desc.textures.ao),
+    });
+
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("line_draw_bind_group"),
         layout: desc.layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: desc.line_uniform_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(desc.textures.albedo),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(desc.sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(desc.scene_depth_view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: desc.material_uniform_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: wgpu::BindingResource::TextureView(desc.textures.normal),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: wgpu::BindingResource::TextureView(desc.textures.metallic_roughness),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: wgpu::BindingResource::TextureView(desc.textures.emissive),
-            },
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: wgpu::BindingResource::TextureView(desc.textures.ao),
-            },
-        ],
+        entries: &entries,
     })
 }
 

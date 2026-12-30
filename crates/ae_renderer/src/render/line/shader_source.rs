@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Modular WGSL source composition and synchronous `naga` validation for built-in and
+//! Modular WGSL source composition and synchronous `naga` ABI validation for built-in and
 //! user-supplied `custom_shader` ribbon modules.
 
 use super::uniforms::LineDepthMode;
 use ae_plugin_api::LineLightingMode;
 
-const LINE_COMMON_WGSL: &str = include_str!("../../shaders/line_common.wgsl");
-const LINE_DEPTH_SINGLE_WGSL: &str = include_str!("../../shaders/line_depth_single.wgsl");
-const LINE_DEPTH_MSAA_WGSL: &str = include_str!("../../shaders/line_depth_msaa.wgsl");
-const LINE_RIBBON_WGSL: &str = include_str!("../../shaders/line_ribbon.wgsl");
-
 /// Standalone WGSL source for opaque depth-only and cutout `ShadowDepth` line pipelines.
 pub const LINE_SHADOW_SHADER_SOURCE: &str = include_str!("../../shaders/line_shadow.wgsl");
+
+const LINE_COLOR_NO_DEPTH_SOURCE: &str = concat!(
+    include_str!("../../shaders/line_common.wgsl"),
+    "\n",
+    include_str!("../../shaders/line_depth_none.wgsl"),
+    "\n",
+    include_str!("../../shaders/line_ribbon.wgsl"),
+);
 
 const LINE_COLOR_SINGLE_SOURCE: &str = concat!(
     include_str!("../../shaders/line_common.wgsl"),
@@ -38,6 +41,7 @@ const LINE_COLOR_MSAA_SOURCE: &str = concat!(
 #[must_use]
 pub const fn build_line_shader_source(depth_mode: LineDepthMode) -> &'static str {
     match depth_mode {
+        LineDepthMode::Disabled => LINE_COLOR_NO_DEPTH_SOURCE,
         LineDepthMode::SingleSample => LINE_COLOR_SINGLE_SOURCE,
         LineDepthMode::Multisampled => LINE_COLOR_MSAA_SOURCE,
     }
@@ -70,14 +74,104 @@ impl core::fmt::Display for CustomShaderValidationError {
 
 impl std::error::Error for CustomShaderValidationError {}
 
-/// Validates WGSL source text synchronously using `naga` and confirms the required vertex and
-/// fragment entry points exist before compiling a GPU [`wgpu::RenderPipeline`].
-///
-/// Prevents invalid user-authored `custom_shader` assets from triggering WGPU validation panics
-/// so [`super::LinePipelineCache`] can fall back safely to the built-in ribbon shader.
+fn collect_input_locations(
+    module: &naga::Module,
+    ty_handle: naga::Handle<naga::Type>,
+    out: &mut Vec<u32>,
+) {
+    if let naga::TypeInner::Struct { members, .. } = &module.types[ty_handle].inner {
+        for member in members {
+            if let Some(naga::Binding::Location { location, .. }) = member.binding {
+                out.push(location);
+            }
+        }
+    }
+}
+
+fn validate_vertex_inputs(
+    module: &naga::Module,
+    vs_ep: &naga::EntryPoint,
+    lighting_mode: LineLightingMode,
+) -> Result<(), CustomShaderValidationError> {
+    let mut locations = Vec::new();
+    for arg in &vs_ep.function.arguments {
+        match arg.binding {
+            Some(naga::Binding::Location { location, .. }) => locations.push(location),
+            None => collect_input_locations(module, arg.ty, &mut locations),
+            Some(naga::Binding::BuiltIn(_)) => {}
+        }
+    }
+    let max_allowed = match lighting_mode {
+        LineLightingMode::Unlit => 3,
+        LineLightingMode::Lit => 5,
+    };
+    if let Some(&bad) = locations.iter().find(|&&loc| loc > max_allowed) {
+        return Err(CustomShaderValidationError {
+            message: format!(
+                "vertex input @location({bad}) exceeds allowed range 0..={max_allowed} for {lighting_mode:?}"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn validate_global_bindings(
+    module: &naga::Module,
+    depth_mode: LineDepthMode,
+) -> Result<(), CustomShaderValidationError> {
+    for (_, global) in module.global_variables.iter() {
+        let Some(rb) = global.binding else {
+            continue;
+        };
+        if rb.group > 3 {
+            return Err(CustomShaderValidationError {
+                message: format!("binding @group({}) exceeds WebGPU 0..=3 limit", rb.group),
+            });
+        }
+        if rb.group == 3 && rb.binding == 3 {
+            let ty_inner = &module.types[global.ty].inner;
+            match (depth_mode, ty_inner) {
+                (LineDepthMode::Disabled, _) => {
+                    return Err(CustomShaderValidationError {
+                        message:
+                            "depth-free Opaque/Cutout shader must not bind @group(3) @binding(3)"
+                                .to_string(),
+                    });
+                }
+                (
+                    LineDepthMode::SingleSample,
+                    naga::TypeInner::Image {
+                        class: naga::ImageClass::Depth { multi: false },
+                        ..
+                    },
+                )
+                | (
+                    LineDepthMode::Multisampled,
+                    naga::TypeInner::Image {
+                        class: naga::ImageClass::Depth { multi: true },
+                        ..
+                    },
+                ) => {}
+                _ => {
+                    return Err(CustomShaderValidationError {
+                        message: format!(
+                            "@group(3) @binding(3) depth image type does not match {depth_mode:?}"
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validates WGSL source text synchronously using `naga`, confirming entry-point names,
+/// vertex `@location` bounds, and `@group(0..=3)` / scene-depth ABI compatibility before
+/// compiling a GPU [`wgpu::RenderPipeline`].
 pub fn validate_custom_line_shader(
     source: &str,
     lighting_mode: LineLightingMode,
+    depth_mode: LineDepthMode,
 ) -> Result<(), CustomShaderValidationError> {
     if source.trim().is_empty() {
         return Err(CustomShaderValidationError {
@@ -99,44 +193,29 @@ pub fn validate_custom_line_shader(
         })?;
 
     let (vs_entry, fs_entry) = line_color_entry_points(lighting_mode);
-    let has_vs = module
+    let vs_ep = module
         .entry_points
         .iter()
-        .any(|ep| ep.stage == naga::ShaderStage::Vertex && ep.name == vs_entry);
+        .find(|ep| ep.stage == naga::ShaderStage::Vertex && ep.name == vs_entry);
     let has_fs = module
         .entry_points
         .iter()
         .any(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == fs_entry);
-    if !has_vs || !has_fs {
+    let Some(vs_ep) = vs_ep else {
         return Err(CustomShaderValidationError {
             message: format!(
-                "missing required entry points (vertex='{vs_entry}': {has_vs}, fragment='{fs_entry}': {has_fs})"
+                "missing required entry points (vertex='{vs_entry}': false, fragment='{fs_entry}': {has_fs})"
+            ),
+        });
+    };
+    if !has_fs {
+        return Err(CustomShaderValidationError {
+            message: format!(
+                "missing required entry points (vertex='{vs_entry}': true, fragment='{fs_entry}': false)"
             ),
         });
     }
-    Ok(())
-}
 
-/// Composes the built-in line common prefix with a custom WGSL body when a shader author
-/// omits boilerplate `@group(0..=3)` bindings (test/preview helper).
-#[must_use]
-pub fn compose_line_shader_with_prefix(depth_mode: LineDepthMode, body: &str) -> String {
-    let depth_src = match depth_mode {
-        LineDepthMode::SingleSample => LINE_DEPTH_SINGLE_WGSL,
-        LineDepthMode::Multisampled => LINE_DEPTH_MSAA_WGSL,
-    };
-    let mut out = String::with_capacity(LINE_COMMON_WGSL.len() + depth_src.len() + body.len() + 4);
-    out.push_str(LINE_COMMON_WGSL);
-    out.push('\n');
-    out.push_str(depth_src);
-    out.push('\n');
-    out.push_str(body);
-    out
-}
-
-/// Returns the canonical built-in ribbon body source (useful for shader tooling & assertions).
-#[inline]
-#[must_use]
-pub const fn line_ribbon_body_source() -> &'static str {
-    LINE_RIBBON_WGSL
+    validate_vertex_inputs(&module, vs_ep, lighting_mode)?;
+    validate_global_bindings(&module, depth_mode)
 }

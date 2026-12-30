@@ -8,6 +8,8 @@ const LINE_PI: f32 = 3.14159265359;
 const LINE_SDF_PACK_SCALE: f32 = 2.0;
 const LINE_INV_SQRT2: f32 = 0.70710678;
 
+const LINE_FEATURE_IBL: u32 = 1u;
+
 const LINE_TEX_NORMAL: u32 = 2u;
 const LINE_TEX_METALLIC_ROUGHNESS: u32 = 4u;
 const LINE_TEX_AO: u32 = 8u;
@@ -163,20 +165,20 @@ fn line_depth_fade_factor(frag_pos: vec4<f32>) -> f32 {
     return clamp((scene_z - frag_z) / fade_dist, 0.0, 1.0);
 }
 
-// Unified double-premultiplication-safe color/emissive composition across all 5 render modes:
-// - Opaque / Cutout: returns un-premultiplied RGB scaled by emissive_intensity with alpha = 1.0.
-// - Alpha / Additive: vertex alpha fades emissive cleanly down to zero at ribbon tails.
-// - Premultiplied: a = 0 preserves pure additive glow while honoring pre-multiplied textures.
-fn line_compose_color(
-    base_rgb: vec3<f32>,
+// Lit composition keeps direct/IBL radiance unscaled by line.emissive_intensity so emission
+// gain boosts only emissive output without dimming sunlight or blowing out diffuse surfaces.
+fn line_compose_lit_color(
+    lit_rgb: vec3<f32>,
+    mat_emissive_rgb: vec3<f32>,
     tex_alpha: f32,
     vertex_alpha: f32,
     edge_alpha: f32,
     depth_alpha: f32,
 ) -> vec4<f32> {
-    let emissive = max(line_u.render_params.w, 0.0);
+    let emissive_gain = max(line_u.render_params.w, 0.0);
+    let combined_rgb = lit_rgb + mat_emissive_rgb * emissive_gain;
     if line_u.pass_flags.x > 0.5 {
-        return vec4<f32>(base_rgb * emissive, 1.0);
+        return vec4<f32>(combined_rgb, 1.0);
     }
     let tex_is_premul = line_u.mode_flags.z > 0.5;
     let tex_a_mask = select(tex_alpha, 1.0, tex_is_premul);
@@ -188,5 +190,27 @@ fn line_compose_color(
         select(coverage, geom_mask, tex_is_premul),
         line_u.mode_flags.y > 0.5,
     );
-    return vec4<f32>(base_rgb * rgb_factor * emissive, out_alpha);
+    return vec4<f32>(combined_rgb * rgb_factor, out_alpha);
+}
+
+// Unified double-premultiplication-safe unlit color/emissive composition across all 5 render modes:
+// - Opaque / Cutout: returns un-premultiplied RGB scaled by emissive_intensity with alpha = 1.0.
+// - Alpha / Additive: vertex alpha fades emissive cleanly down to zero at ribbon tails.
+// - Premultiplied: a = 0 preserves pure additive glow while honoring pre-multiplied textures.
+fn line_compose_color(
+    base_rgb: vec3<f32>,
+    tex_alpha: f32,
+    vertex_alpha: f32,
+    edge_alpha: f32,
+    depth_alpha: f32,
+) -> vec4<f32> {
+    let emissive = max(line_u.render_params.w, 0.0);
+    return line_compose_lit_color(
+        base_rgb * emissive,
+        vec3<f32>(0.0),
+        tex_alpha,
+        vertex_alpha,
+        edge_alpha,
+        depth_alpha,
+    );
 }

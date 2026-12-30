@@ -5,7 +5,6 @@
 // Matches ae_pbr::ShadowSystem light_space_bgl_vs at @group(0).
 
 const LINE_SHADOW_SDF_PACK_SCALE: f32 = 2.0;
-const LINE_SHADOW_INV_SQRT2: f32 = 0.70710678;
 
 struct CascadeUniform {
     matrix: mat4x4<f32>,
@@ -60,13 +59,9 @@ fn vs_line_shadow_cutout(v: LineShadowVertexInput) -> LineShadowCutoutOutput {
 @fragment
 fn fs_line_shadow_cutout(in: LineShadowCutoutOutput) {
     let scrolled_uv = in.uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
-    let dist = length(in.sdf_edge);
-    let fw = vec2<f32>(fwidth(in.sdf_edge.x), fwidth(in.sdf_edge.y));
-    let aa = max(length(fw) * LINE_SHADOW_INV_SQRT2 * max(line_u.render_params.y, 0.0), 1e-4);
-    let edge_alpha = 1.0 - smoothstep(max(1.0 - 2.0 * aa, 0.0), 1.0, dist);
     let tex_alpha = textureSample(line_texture, line_sampler, scrolled_uv).a;
-    let alpha = tex_alpha * in.vertex_alpha * edge_alpha;
-    if alpha < line_u.mode_flags.x {
+    let cutoff = max(line_u.mode_flags.x, 0.01);
+    if length(in.sdf_edge) > 1.0 || (tex_alpha * in.vertex_alpha) < cutoff {
         discard;
     }
 }

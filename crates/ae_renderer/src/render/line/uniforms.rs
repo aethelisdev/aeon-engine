@@ -54,10 +54,15 @@ impl LineDrawUniform {
         let scroll_u = finite_or(line.uv_scroll[0], 0.0);
         let scroll_v = finite_or(line.uv_scroll[1], 0.0);
         let softness = finite_or(line.edge_softness_px, 1.0).max(0.0);
-        let fade_dist = finite_or(line.depth_fade_distance, 0.0).max(0.0);
         let emissive = finite_or(line.emissive_intensity, 1.0).max(0.0);
         let cutout = line.render_mode.cutout_threshold();
         let is_opaque_or_cutout = line.render_mode.writes_depth();
+        // Opaque and Cutout write depth and never sample scene depth.
+        let fade_dist = if is_opaque_or_cutout {
+            0.0
+        } else {
+            finite_or(line.depth_fade_distance, 0.0).max(0.0)
+        };
 
         Self {
             uv_transform: [scale_u, scale_v, scroll_u, scroll_v],
@@ -87,12 +92,14 @@ pub enum LinePassKind {
     ShadowDepth,
 }
 
-/// Scene depth texture binding variant matching the active MSAA sample count.
+/// Scene depth texture binding variant matching pass depth-write semantics and MSAA count.
 ///
-/// Avoids depth copies on textures without `COPY_SRC` by reading either a `1x` depth view
-/// or a multisampled depth view directly inside a `depth_read_only: true` pass.
+/// Avoids depth copies on textures without `COPY_SRC` and prevents `DEPTH_STENCIL_ATTACHMENT`
+/// + `TEXTURE_BINDING` conflicts on writable-depth `Opaque`/`Cutout` draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineDepthMode {
+    /// No scene depth binding (`Opaque`, `Cutout`, and `ShadowDepth` passes).
+    Disabled,
     /// Single-sample `texture_depth_2d` (`msaa_samples == 1` or resolved `1x` prepass depth).
     SingleSample,
     /// Multisampled `texture_depth_multisampled_2d` (`msaa_samples > 1` without `1x` resolve).
@@ -212,12 +219,19 @@ impl LinePipelineKey {
     ) -> Self {
         let mode = LineRenderModeKey::from_mode(line.render_mode);
         let samples = if msaa_samples == 0 { 1 } else { msaa_samples };
+        let depth_mode = if mode.writes_depth() {
+            LineDepthMode::Disabled
+        } else {
+            LineDepthMode::from_msaa(samples, has_resolved_1x_depth)
+        };
         Self {
             pass_kind: LinePassKind::Color,
             render_mode: mode,
             lighting_mode: line.lighting_mode,
-            depth_mode: LineDepthMode::from_msaa(samples, has_resolved_1x_depth),
-            two_sided: !mode.writes_depth(),
+            depth_mode,
+            // Flat ribbons in color passes render two-sided so opposing views stay visible
+            // and `fs_lit` flips shading normals via `@builtin(front_facing)`.
+            two_sided: true,
             depth_test: line.depth_test,
             msaa_samples: samples,
             scene_format,
@@ -227,19 +241,25 @@ impl LinePipelineKey {
 
     /// Builds a normalized `ShadowDepth` pipeline key when `line.shadow_mode` casts shadows.
     ///
+    /// Non-`Cutout` modes normalize to [`LineRenderModeKey::Opaque`] and `shadow_bias` clamps
+    /// to the saturation ceiling (`0.032`) so identical depth-only pipelines never duplicate.
     /// Returns `None` when `line.shadow_mode == LineShadowMode::Off`.
     #[must_use]
     pub fn for_shadow(line: &LineRenderer) -> Option<Self> {
         if !line.shadow_mode.casts_shadows() {
             return None;
         }
-        let bias = finite_or(line.shadow_bias, 0.002).clamp(0.0, 1.0);
+        let bias = finite_or(line.shadow_bias, 0.002).clamp(0.0, 0.032);
         let steps = (bias * 10_000.0).round() as u32;
+        let mode = match LineRenderModeKey::from_mode(line.render_mode) {
+            LineRenderModeKey::Cutout => LineRenderModeKey::Cutout,
+            _ => LineRenderModeKey::Opaque,
+        };
         Some(Self {
             pass_kind: LinePassKind::ShadowDepth,
-            render_mode: LineRenderModeKey::from_mode(line.render_mode),
+            render_mode: mode,
             lighting_mode: LineLightingMode::Unlit,
-            depth_mode: LineDepthMode::SingleSample,
+            depth_mode: LineDepthMode::Disabled,
             two_sided: line.shadow_mode.is_two_sided_shadow(),
             depth_test: true,
             msaa_samples: 1,

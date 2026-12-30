@@ -55,7 +55,9 @@ fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
     let edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
     let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
 
-    if line_u.pass_flags.y > 0.5 && (base_sample.a * in.color.a * edge_alpha) < line_u.mode_flags.x {
+    if line_u.pass_flags.y > 0.5
+        && (base_sample.a * in.color.a * edge_alpha) < max(line_u.mode_flags.x, 0.01)
+    {
         discard;
     }
 
@@ -88,6 +90,18 @@ fn line_fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
     return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
 }
 
+fn line_v_smith_ggx_correlated(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
+    let a2 = alpha * alpha;
+    let lambda_v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
+    let lambda_l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
+    return 0.5 / max(lambda_v + lambda_l, 1e-6);
+}
+
+fn line_fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let one_minus_r = max(vec3<f32>(1.0 - roughness), f0);
+    return f0 + (one_minus_r - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
 fn line_eval_direct_light(
     n: vec3<f32>,
     v: vec3<f32>,
@@ -110,17 +124,16 @@ fn line_eval_direct_light(
     let f = line_fresnel_schlick(h_dot_v, f0);
     let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
     let diffuse = kd * (albedo / LINE_PI);
-    let spec_vis = 0.25 / max(n_dot_l * n_dot_v + 0.05, 0.05);
-    let specular = f * line_d_ggx(n_dot_h, alpha) * spec_vis;
+    let specular = f * line_d_ggx(n_dot_h, alpha) * line_v_smith_ggx_correlated(n_dot_v, n_dot_l, alpha);
     return (diffuse + specular) * n_dot_l * radiance;
 }
 
-fn line_sample_csm_shadow(world_pos: vec3<f32>, n: vec3<f32>) -> f32 {
+fn line_sample_csm_shadow(world_pos: vec3<f32>) -> f32 {
     if line_u.mode_flags.w <= 0.5 || light_space.shadow_enabled == 0u || light_space.cascade_count == 0u {
         return 1.0;
     }
     let cam_dist = distance(world_pos, camera.camera_pos.xyz);
-    let count = i32(light_space.cascade_count);
+    let count = clamp(i32(light_space.cascade_count), 1, 4);
     var cascade_idx: i32 = count - 1;
     if count > 0 && cam_dist < light_space.cascade_splits.x {
         cascade_idx = 0;
@@ -129,44 +142,67 @@ fn line_sample_csm_shadow(world_pos: vec3<f32>, n: vec3<f32>) -> f32 {
     } else if count > 2 && cam_dist < light_space.cascade_splits.z {
         cascade_idx = 2;
     }
-    let light_dir = line_safe_normalize(light.direction, vec3<f32>(0.0, 1.0, 0.0));
-    let ndl = max(dot(n, light_dir), 0.0);
-    let bias = max(light_space.shadow_bias * (1.0 - ndl), light_space.shadow_bias * 0.25);
+    if cascade_idx >= 3 && cam_dist > light_space.cascade_splits.w {
+        return 1.0;
+    }
     let clip = light_space.matrices[cascade_idx] * vec4<f32>(world_pos, 1.0);
     let ndc = clip.xyz / max(abs(clip.w), 1e-6);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
         return 1.0;
     }
-    return textureSampleCompareLevel(
-        shadow_map,
-        shadow_sampler,
-        uv,
-        cascade_idx,
-        ndc.z - bias,
-    );
+    let cascade_bias_mult = array<f32, 4>(1.0, 1.5, 2.2, 3.0);
+    let compare_depth = ndc.z - light_space.shadow_bias * cascade_bias_mult[cascade_idx];
+    let dim = vec2<f32>(textureDimensions(shadow_map));
+    let texel_size = 1.0 / max(dim, vec2<f32>(1.0));
+    let radius = clamp(light_space.pcf_radius, 0, 2);
+    var sum = 0.0;
+    var samples = 0.0;
+    for (var x: i32 = -radius; x <= radius; x = x + 1) {
+        for (var y: i32 = -radius; y <= radius; y = y + 1) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel_size;
+            sum += textureSampleCompareLevel(
+                shadow_map,
+                shadow_sampler,
+                uv + offset,
+                cascade_idx,
+                compare_depth,
+            );
+            samples += 1.0;
+        }
+    }
+    return sum / max(samples, 1.0);
 }
 
 @fragment
 fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let scrolled_uv = line_scrolled_uv(in.uv);
+    let has_mat = line_u.pass_flags.z > 0.5;
+    let pbr_uv = select(
+        scrolled_uv,
+        scrolled_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw,
+        has_mat,
+    );
     let edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
     let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
-    let normal_sample = textureSample(t_normal, line_sampler, scrolled_uv).xyz * 2.0 - vec3<f32>(1.0);
-    let mr_sample = textureSample(t_metallic_roughness, line_sampler, scrolled_uv);
-    let emissive_sample = textureSample(t_emissive, line_sampler, scrolled_uv).rgb;
-    let ao_sample = textureSample(t_ao, line_sampler, scrolled_uv).r;
+    let normal_sample = textureSample(t_normal, line_sampler, pbr_uv).xyz * 2.0 - vec3<f32>(1.0);
+    let mr_sample = textureSample(t_metallic_roughness, line_sampler, pbr_uv);
+    let emissive_sample = textureSample(t_emissive, line_sampler, pbr_uv).rgb;
+    let ao_sample = textureSample(t_ao, line_sampler, pbr_uv).r;
 
-    if line_u.pass_flags.y > 0.5 && (base_sample.a * in.color.a * edge_alpha) < line_u.mode_flags.x {
+    if line_u.pass_flags.y > 0.5
+        && (base_sample.a * in.color.a * edge_alpha) < max(line_u.mode_flags.x, 0.01)
+    {
         discard;
     }
 
     let depth_alpha = line_depth_fade_factor(in.clip_position);
-    let has_mat = line_u.pass_flags.z > 0.5;
     let mat_mask = material.flags.y;
     let flip = select(-1.0, 1.0, is_front);
     let geom_n = line_safe_normalize(in.world_normal * flip, vec3<f32>(0.0, 0.0, 1.0));
-    let geom_t = line_safe_normalize(in.world_tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+    let raw_t = line_safe_normalize(in.world_tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+    // Gram-Schmidt re-orthogonalization prevents tangent drift on curved ribbons.
+    let geom_t = line_safe_normalize(raw_t - geom_n * dot(geom_n, raw_t), raw_t);
     let geom_b = cross(geom_n, geom_t) * (in.world_tangent.w * flip);
 
     var n = geom_n;
@@ -201,30 +237,55 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
 
     let v = line_safe_normalize(camera.camera_pos.xyz - in.world_pos, vec3<f32>(0.0, 0.0, 1.0));
     let sun_dir = line_safe_normalize(light.direction, vec3<f32>(0.0, 1.0, 0.0));
-    let shadow = line_sample_csm_shadow(in.world_pos, n);
+    let shadow = line_sample_csm_shadow(in.world_pos);
     var lit_rgb = line_eval_direct_light(n, v, sun_dir, light.color * shadow, albedo, metallic, roughness, f0);
 
+    // Match ae_pbr point-light attenuation: PI * (1 - (d^2/R^2)^2)^2 / (1 + d^2).
     let active_points = min(light.point_light_count, 8u);
     for (var idx: u32 = 0u; idx < active_points; idx = idx + 1u) {
         let pl = light.point_lights[idx];
         let to_l = pl.position_range.xyz - in.world_pos;
         let dist_sq = dot(to_l, to_l);
-        let range = max(pl.position_range.w, 1e-4);
-        let atten = clamp(1.0 - dist_sq / (range * range), 0.0, 1.0);
-        let rad = pl.color_intensity.rgb * (pl.color_intensity.w * atten * atten / max(dist_sq, 0.05));
-        let l_dir = line_safe_normalize(to_l, n);
-        lit_rgb += line_eval_direct_light(n, v, l_dir, rad, albedo, metallic, roughness, f0);
+        let range = max(pl.position_range.w, 0.001);
+        let range_sq = range * range;
+        if dist_sq < range_sq {
+            let ratio_sq = dist_sq / range_sq;
+            let smooth_window = max(1.0 - ratio_sq * ratio_sq, 0.0);
+            let atten = (smooth_window * smooth_window) / (1.0 + dist_sq);
+            let rad = pl.color_intensity.rgb * (pl.color_intensity.w * LINE_PI * atten);
+            let l_dir = to_l / sqrt(max(dist_sq, 1e-6));
+            lit_rgb += line_eval_direct_light(n, v, l_dir, rad, albedo, metallic, roughness, f0);
+        }
     }
 
-    let irr = textureSampleLevel(ibl_irradiance, ibl_sampler, n, 0.0).rgb;
-    let ambient_src = max(irr * pbr_config.ibl_intensity, light.ambient_color);
-    let diffuse_ambient = (1.0 - metallic) * albedo * ambient_src * ao;
+    var ambient_ibl = (1.0 - metallic) * albedo * light.ambient_color * ao;
+    if (pbr_config.feature_flags & LINE_FEATURE_IBL) != 0u {
+        let probe_gain = select(1.0, probe_box.box_max_intensity.w, probe_box.box_min_enabled.w > 0.5);
+        let ibl_scale = pbr_config.ibl_intensity * max(probe_gain, 0.0);
+        let n_dot_v = max(dot(n, v), 1e-4);
+        let f_ibl = line_fresnel_schlick_roughness(n_dot_v, f0, roughness);
+        let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
+        let irr = textureSampleLevel(ibl_irradiance, ibl_sampler, n, 0.0).rgb * ibl_scale;
+        let refl_dir = reflect(-v, n);
+        let mip = roughness * max(pbr_config.max_reflection_mip, 0.0);
+        let prefiltered = textureSampleLevel(ibl_prefiltered, ibl_sampler, refl_dir, mip).rgb * ibl_scale;
+        let brdf = textureSampleLevel(ibl_brdf_lut, ibl_sampler, vec2<f32>(n_dot_v, roughness), 0.0).rg;
+        let ibl_spec = prefiltered * (f_ibl * brdf.x + vec3<f32>(brdf.y));
+        ambient_ibl = (kd_ibl * albedo * irr + ibl_spec) * ao;
+    }
+
     let em_tex = select(vec3<f32>(1.0), emissive_sample, has_mat && (mat_mask & LINE_TEX_EMISSIVE) != 0u);
     let mat_emissive = select(
         vec3<f32>(0.0),
         em_tex * material.emissive_factor_intensity.rgb * material.emissive_factor_intensity.w,
         has_mat,
     );
-    let shaded_rgb = lit_rgb + diffuse_ambient + mat_emissive;
-    return line_compose_color(shaded_rgb, base_sample.a, in.color.a, edge_alpha, depth_alpha);
+    return line_compose_lit_color(
+        lit_rgb + ambient_ibl,
+        mat_emissive,
+        base_sample.a,
+        in.color.a,
+        edge_alpha,
+        depth_alpha,
+    );
 }

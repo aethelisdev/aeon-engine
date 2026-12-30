@@ -5,6 +5,8 @@
 //! for unified 2D/3D [`ae_plugin_api::LineRenderer`] ribbons.
 
 pub mod bindings;
+#[cfg(test)]
+mod gpu_tests;
 pub mod pipeline_cache;
 pub mod shader_source;
 #[cfg(test)]

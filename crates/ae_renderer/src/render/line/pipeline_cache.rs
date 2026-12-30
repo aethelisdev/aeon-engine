@@ -37,6 +37,14 @@ struct PipelineCacheKey {
     custom_shader: Option<(AssetHandle, u64)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct CustomShaderValidationKey {
+    handle: AssetHandle,
+    source_hash: u64,
+    lighting_mode: LineLightingMode,
+    depth_mode: LineDepthMode,
+}
+
 /// Computes a deterministic 64-bit FNV-1a hash of custom WGSL source to detect hot-reloads.
 fn hash_shader_source(source: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -49,19 +57,23 @@ fn hash_shader_source(source: &str) -> u64 {
 
 /// Persistent GPU cache compiling and retaining all [`LinePipelineKey`] render pipelines.
 pub struct LinePipelineCache {
-    /// Reusable `@group(3)` color and `@group(1)` cutout shadow layouts.
+    /// Reusable `@group(3)` color (no-depth, 1x, MSAA) and `@group(1)` cutout shadow layouts.
     pub layouts: LineBindGroupLayouts,
     /// Dual wrap samplers (`ClampUV` and `RepeatUClampV`).
     pub samplers: LineSamplers,
+    color_layout_no_depth: wgpu::PipelineLayout,
     color_layout_single: wgpu::PipelineLayout,
     color_layout_msaa: wgpu::PipelineLayout,
     shadow_opaque_layout: wgpu::PipelineLayout,
     shadow_cutout_layout: wgpu::PipelineLayout,
+    builtin_no_depth_shader: wgpu::ShaderModule,
     builtin_single_shader: wgpu::ShaderModule,
     builtin_msaa_shader: wgpu::ShaderModule,
     builtin_shadow_shader: wgpu::ShaderModule,
     pipelines: HashMap<PipelineCacheKey, wgpu::RenderPipeline>,
-    rejected_custom_shaders: HashMap<(AssetHandle, u64, LineLightingMode), ()>,
+    /// Memoizes both accepted (`true`) and rejected (`false`) custom shaders to avoid re-running
+    /// `naga` parsing/validation on subsequent frames.
+    custom_shader_states: HashMap<CustomShaderValidationKey, bool>,
 }
 
 impl LinePipelineCache {
@@ -84,6 +96,10 @@ impl LinePipelineCache {
             })
         };
 
+        let color_layout_no_depth = make_color_layout(
+            "Line Color Pipeline Layout (No Depth)",
+            LineDepthMode::Disabled,
+        );
         let color_layout_single = make_color_layout(
             "Line Color Pipeline Layout (1x)",
             LineDepthMode::SingleSample,
@@ -106,6 +122,12 @@ impl LinePipelineCache {
             immediate_size: 0,
         });
 
+        let builtin_no_depth_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Line Ribbon Shader (No Depth)"),
+            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(build_line_shader_source(
+                LineDepthMode::Disabled,
+            ))),
+        });
         let builtin_single_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Line Ribbon Shader (Single Depth)"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(build_line_shader_source(
@@ -126,15 +148,17 @@ impl LinePipelineCache {
         Self {
             layouts,
             samplers,
+            color_layout_no_depth,
             color_layout_single,
             color_layout_msaa,
             shadow_opaque_layout,
             shadow_cutout_layout,
+            builtin_no_depth_shader,
             builtin_single_shader,
             builtin_msaa_shader,
             builtin_shadow_shader,
             pipelines: HashMap::new(),
-            rejected_custom_shaders: HashMap::new(),
+            custom_shader_states: HashMap::new(),
         }
     }
 
@@ -187,6 +211,22 @@ impl LinePipelineCache {
         self.pipelines.is_empty()
     }
 
+    /// Evicts cached pipelines and validation memoization entries referencing `handle`
+    /// (called on shader unload or hot-reload).
+    pub fn evict_custom_shader(&mut self, handle: AssetHandle) {
+        self.pipelines
+            .retain(|k, _| k.custom_shader.is_none_or(|(h, _)| h != handle));
+        self.custom_shader_states.retain(|k, _| k.handle != handle);
+    }
+
+    /// Returns the number of memoized custom shader validation records currently cached.
+    #[cfg(test)]
+    #[inline]
+    #[must_use]
+    pub fn custom_validation_cache_len(&self) -> usize {
+        self.custom_shader_states.len()
+    }
+
     fn resolve_valid_custom_key(
         &mut self,
         key: LinePipelineKey,
@@ -199,20 +239,30 @@ impl LinePipelineCache {
         let handle = custom_shader?;
         let asset = shaders.get(handle)?;
         let src_hash = hash_shader_source(&asset.source_code);
-        let reject_key = (handle, src_hash, key.lighting_mode);
-        if self.rejected_custom_shaders.contains_key(&reject_key) {
-            return None;
+        let state_key = CustomShaderValidationKey {
+            handle,
+            source_hash: src_hash,
+            lighting_mode: key.lighting_mode,
+            depth_mode: key.depth_mode,
+        };
+        if let Some(&is_valid) = self.custom_shader_states.get(&state_key) {
+            return is_valid.then_some((handle, src_hash));
         }
-        if let Err(err) = validate_custom_line_shader(&asset.source_code, key.lighting_mode) {
-            log::error!(
-                "[LineRenderer] Custom shader '{}' rejected, falling back to built-in: {}",
-                asset.name,
-                err
-            );
-            self.rejected_custom_shaders.insert(reject_key, ());
-            return None;
+        match validate_custom_line_shader(&asset.source_code, key.lighting_mode, key.depth_mode) {
+            Ok(()) => {
+                self.custom_shader_states.insert(state_key, true);
+                Some((handle, src_hash))
+            }
+            Err(err) => {
+                log::error!(
+                    "[LineRenderer] Custom shader '{}' rejected, falling back to built-in: {}",
+                    asset.name,
+                    err
+                );
+                self.custom_shader_states.insert(state_key, false);
+                None
+            }
         }
-        Some((handle, src_hash))
     }
 
     fn compile_pipeline(
@@ -228,6 +278,7 @@ impl LinePipelineCache {
                 let shader = custom_key
                     .and_then(|(h, _)| shaders.get(h).map(|s| &s.module))
                     .unwrap_or(match key.depth_mode {
+                        LineDepthMode::Disabled => &self.builtin_no_depth_shader,
                         LineDepthMode::SingleSample => &self.builtin_single_shader,
                         LineDepthMode::Multisampled => &self.builtin_msaa_shader,
                     });
@@ -244,6 +295,7 @@ impl LinePipelineCache {
         is_custom: bool,
     ) -> wgpu::RenderPipeline {
         let layout = match key.depth_mode {
+            LineDepthMode::Disabled => &self.color_layout_no_depth,
             LineDepthMode::SingleSample => &self.color_layout_single,
             LineDepthMode::Multisampled => &self.color_layout_msaa,
         };
