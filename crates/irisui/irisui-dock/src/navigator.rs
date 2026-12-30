@@ -476,8 +476,8 @@ pub struct FloatingTabBadgeParams<'a> {
     pub cursor_pos: Point,
     /// Display text title of the dragged tab.
     pub title: &'a str,
-    /// Optional leading symbol or icon glyph string.
-    pub icon: Option<&'a str>,
+    /// Optional leading icon (`Glyph` or `Atlas`).
+    pub icon: Option<irisui_core::UiIcon>,
 }
 
 /// Builds a floating tab capsule badge following the cursor during active tab dragging.
@@ -527,10 +527,9 @@ pub fn build_floating_tab_badge(
     let label_id = tree.create_node();
     if let Some(node) = tree.get_mut(label_id) {
         node.set_name("IrisDockFloatingBadgeLabel");
-        let display_text = if let Some(icon_str) = params.icon {
-            format!("{icon_str} {}", params.title)
-        } else {
-            params.title.to_string()
+        let display_text = match params.icon {
+            Some(irisui_core::UiIcon::Glyph(icon_str)) => format!("{icon_str} {}", params.title),
+            Some(irisui_core::UiIcon::Atlas(_)) | None => params.title.to_string(),
         };
         node.set_style(
             Style::new()

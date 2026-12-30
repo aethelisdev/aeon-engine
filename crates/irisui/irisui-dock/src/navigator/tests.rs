@@ -110,7 +110,7 @@ fn test_floating_tab_badge_construction() {
         FloatingTabBadgeParams {
             cursor_pos: Point::new(150.0, 200.0),
             title: "Hierarchy",
-            icon: Some("🏗️"),
+            icon: Some(irisui_core::UiIcon::Glyph("🏗️")),
         },
     );
 
