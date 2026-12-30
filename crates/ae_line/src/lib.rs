@@ -18,6 +18,8 @@ pub mod vertex;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_advanced;
 
 pub use adaptive::{AdaptiveSubdivideConfig, adaptive_subdivide};
 pub use bake::{

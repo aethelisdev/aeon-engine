@@ -88,6 +88,10 @@ pub fn adaptive_subdivide(
         stack.push((0.0, 1.0, 0));
         while let Some((u0, u1, depth)) = stack.pop() {
             if depth >= max_depth {
+                if u1 < 1.0 {
+                    out.push(eval_catmull_rom(p0, p1, p2, p3, u1, 0.5));
+                    out_src_param.push(i as f32 + u1);
+                }
                 continue;
             }
             let um = 0.5 * (u0 + u1);
@@ -102,8 +106,14 @@ pub fn adaptive_subdivide(
             let angle_split = d0.length_squared() > 0.5
                 && d1.length_squared() > 0.5
                 && d0.dot(d1) < cos_threshold;
-            let px_split =
-                max_px_err > 0.0 && dev_world * view.pixels_per_world_unit(m) > max_px_err;
+            let in_front_of_cam =
+                !matches!(
+                    view.projection,
+                    crate::types::LineProjection::Perspective { .. }
+                ) || (m - view.camera_pos).dot(view.camera_forward.normalize_or(Vec3::NEG_Z)) > 0.0;
+            let px_split = max_px_err > 0.0
+                && in_front_of_cam
+                && dev_world * view.pixels_per_world_unit(m) > max_px_err;
 
             if angle_split || px_split {
                 stack.push((um, u1, depth + 1));

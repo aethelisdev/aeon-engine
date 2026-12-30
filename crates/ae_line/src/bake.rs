@@ -139,6 +139,9 @@ pub fn bake_to_model_data_in_space(
 
 /// Bakes `line`'s spine (with optional subdivision and RDP simplification) into 2D `[x, y]`
 /// vertices ready for `ColliderShape2D::Polyline`.
+///
+/// When `line.subdivision` is `LineSubdivision::Adaptive`, camera-dependent `max_screen_error_px`
+/// is ignored during headless collider baking and only `max_angle_deg` drives subdivision.
 #[must_use]
 pub fn bake_to_polyline_collider_2d(
     line: &LineRenderer,

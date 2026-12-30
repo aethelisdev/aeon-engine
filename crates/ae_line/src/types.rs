@@ -204,6 +204,7 @@ pub struct LineRibbonInput<'a> {
 #[derive(Debug, Default)]
 pub struct LineScratchBuffer {
     pub(crate) sanitized_pts: Vec<Vec3>,
+    pub(crate) sanitized_src_indices: Vec<usize>,
     pub(crate) spine_pts: Vec<Vec3>,
     pub(crate) spine_src_t: Vec<f32>,
     pub(crate) arc_lengths: Vec<f32>,
@@ -217,6 +218,7 @@ pub struct LineScratchBuffer {
     pub(crate) uv1_coords: Vec<f32>,
     pub(crate) adaptive_stack: Vec<(f32, f32, u8)>,
     pub(crate) profile_scratch: Vec<[f32; 2]>,
+    pub(crate) profile_v_coords: Vec<f32>,
     pub(crate) current_u1: f32,
     /// Output base ribbon vertices (`32` B each).
     pub vertices: Vec<LineVertex>,
@@ -239,6 +241,7 @@ impl LineScratchBuffer {
     /// Clears all internal and output slices while retaining heap capacities.
     pub fn clear(&mut self) {
         self.sanitized_pts.clear();
+        self.sanitized_src_indices.clear();
         self.spine_pts.clear();
         self.spine_src_t.clear();
         self.arc_lengths.clear();
@@ -252,6 +255,7 @@ impl LineScratchBuffer {
         self.uv1_coords.clear();
         self.adaptive_stack.clear();
         self.profile_scratch.clear();
+        self.profile_v_coords.clear();
         self.current_u1 = 0.0;
         self.vertices.clear();
         self.lighting_vertices.clear();
@@ -263,6 +267,7 @@ impl LineScratchBuffer {
     #[must_use]
     pub fn total_capacity_elements(&self) -> usize {
         self.sanitized_pts.capacity()
+            + self.sanitized_src_indices.capacity()
             + self.spine_pts.capacity()
             + self.spine_src_t.capacity()
             + self.arc_lengths.capacity()
@@ -276,6 +281,7 @@ impl LineScratchBuffer {
             + self.uv1_coords.capacity()
             + self.adaptive_stack.capacity()
             + self.profile_scratch.capacity()
+            + self.profile_v_coords.capacity()
             + self.vertices.capacity()
             + self.lighting_vertices.capacity()
             + self.uv1_vertices.capacity()

@@ -16,7 +16,7 @@ use crate::joins::{
     CapVertexParams, CornerMiterInput, compute_corner_miter, emit_corner_join, emit_end_cap,
     push_vertex,
 };
-use crate::sanitize::sanitize_control_points;
+use crate::sanitize::sanitize_control_points_with_indices;
 use crate::spline::catmull_rom_subdivide;
 use crate::types::{
     LineAabb, LineRibbonInput, LineScratchBuffer, LineTessellationStats, LineViewParams,
@@ -88,12 +88,13 @@ pub fn tessellate_ribbon(
     scratch: &mut LineScratchBuffer,
 ) -> LineTessellationStats {
     scratch.clear();
-    sanitize_control_points(
+    sanitize_control_points_with_indices(
         input.points,
         input.space,
         input.world_matrix,
         input.closed_loop,
         &mut scratch.sanitized_pts,
+        &mut scratch.sanitized_src_indices,
     );
     if scratch.sanitized_pts.len() < 2 {
         return empty_stats();
@@ -128,6 +129,23 @@ pub fn tessellate_ribbon(
     );
 
     populate_widths_colors_and_twist(input, view, total_len, scratch);
+    // On closed loops, redistribute any non-2pi twist mismatch linearly across arc length so the
+    // seam normal closes continuously without ripping `Planar`, `MultiPlane`, or `Tube` geometry.
+    if closed_seam && scratch.twist_rads.len() >= 2 && total_len > 1e-6 {
+        let t0 = scratch.twist_rads[0];
+        let t_end = scratch.twist_rads[scratch.twist_rads.len() - 1];
+        let tau = core::f32::consts::TAU;
+        let rem = (t_end - t0) - ((t_end - t0) / tau).round() * tau;
+        if rem.abs() > 1e-5 {
+            for (tw, &arc) in scratch
+                .twist_rads
+                .iter_mut()
+                .zip(scratch.arc_lengths.iter())
+            {
+                *tw -= rem * (arc / total_len);
+            }
+        }
+    }
     apply_frame_twist(
         &scratch.tangents,
         &mut scratch.normals,
@@ -346,15 +364,17 @@ fn compute_arc_lengths_and_uvs(input: &LineRibbonInput<'_>, scratch: &mut LineSc
 
 fn sample_point_attributes(
     attrs: &[LinePointAttributes],
+    src_indices: &[usize],
     src_param: f32,
     closed_seam: bool,
     src_count: usize,
 ) -> LinePointAttributes {
-    if attrs.is_empty() || !src_param.is_finite() {
+    if attrs.is_empty() || !src_param.is_finite() || src_count == 0 {
         return LinePointAttributes::default();
     }
-    let get = |idx: usize| -> LinePointAttributes {
-        let mut a = attrs.get(idx).copied().unwrap_or_default();
+    let get = |compact_idx: usize| -> LinePointAttributes {
+        let orig_idx = src_indices.get(compact_idx).copied().unwrap_or(compact_idx);
+        let mut a = attrs.get(orig_idx).copied().unwrap_or_default();
         a.sanitize();
         a
     };
@@ -366,13 +386,9 @@ fn sample_point_attributes(
     let p = src_param.clamp(0.0, max_idx as f32);
     let i0 = p.floor() as usize;
     let frac = p - (i0 as f32);
-    let a0 = get(if closed_seam && src_count > 0 {
-        i0 % src_count
-    } else {
-        i0
-    });
+    let a0 = get(if closed_seam { i0 % src_count } else { i0 });
     let i1 = i0 + 1;
-    let a1 = get(if closed_seam && src_count > 0 {
+    let a1 = get(if closed_seam {
         i1 % src_count
     } else {
         i1.min(src_count.saturating_sub(1))
@@ -430,7 +446,13 @@ fn populate_widths_colors_and_twist(
     {
         let t = (arc / total_len).clamp(0.0, 1.0);
         let src_p = scratch.spine_src_t.get(idx).copied().unwrap_or(idx as f32);
-        let attr = sample_point_attributes(input.point_attributes, src_p, closed_seam, src_count);
+        let attr = sample_point_attributes(
+            input.point_attributes,
+            &scratch.sanitized_src_indices,
+            src_p,
+            closed_seam,
+            src_count,
+        );
         let curve_w = input.width_curve.sample(t) * attr.width_scale * width_mul * transform_scale;
         let base_c = input.color_gradient.sample(t);
         let mut color = [

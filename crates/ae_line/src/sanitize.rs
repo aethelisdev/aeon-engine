@@ -92,9 +92,24 @@ pub fn sanitize_control_points(
     closed_loop: bool,
     out: &mut Vec<Vec3>,
 ) {
+    let mut ignored = Vec::new();
+    sanitize_control_points_with_indices(raw, space, world_matrix, closed_loop, out, &mut ignored);
+}
+
+/// Same as [`sanitize_control_points`] but also records the original `raw` index for each
+/// surviving point so parallel `point_attributes` never shift after dropping `NaN` or duplicates.
+pub fn sanitize_control_points_with_indices(
+    raw: &[[f32; 3]],
+    space: LineSpace,
+    world_matrix: Mat4,
+    closed_loop: bool,
+    out: &mut Vec<Vec3>,
+    out_src_indices: &mut Vec<usize>,
+) {
     out.clear();
+    out_src_indices.clear();
     let transform = matches!(space, LineSpace::Local);
-    for p in raw {
+    for (orig_idx, p) in raw.iter().enumerate() {
         let local = Vec3::new(p[0], p[1], p[2]);
         if !local.is_finite() {
             continue;
@@ -114,11 +129,13 @@ pub fn sanitize_control_points(
             continue;
         }
         out.push(world);
+        out_src_indices.push(orig_idx);
     }
 
     if closed_loop {
         while out.len() > 2 && out[0].distance_squared(out[out.len() - 1]) < MIN_POINT_DIST_SQ {
             out.pop();
+            out_src_indices.pop();
         }
     }
 }

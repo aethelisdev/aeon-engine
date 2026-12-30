@@ -160,31 +160,31 @@ fn emit_swept_profile(
     let ring_verts = if closed_profile { m + 1 } else { m };
     let n = scratch.spine_pts.len();
 
-    // Compute perimeter cumulative arc length for distortion-free V coordinates.
-    let mut v_coords = [0.0_f32; 65];
+    // Compute perimeter cumulative arc length for distortion-free V coordinates (zero-alloc reuse).
+    scratch.profile_v_coords.clear();
     let mut perim = 0.0_f32;
-    let use_stack = ring_verts <= v_coords.len();
-    let mut heap_v = if use_stack {
-        Vec::new()
-    } else {
-        Vec::with_capacity(ring_verts)
-    };
-    if use_stack {
-        v_coords[0] = 0.0;
-    } else {
-        heap_v.push(0.0);
-    }
+    scratch.profile_v_coords.push(0.0);
     for k in 1..ring_verts {
         let a = scratch.profile_scratch[(k - 1) % m];
         let b = scratch.profile_scratch[k % m];
         perim += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        if use_stack {
-            v_coords[k] = perim;
-        } else {
-            heap_v.push(perim);
-        }
+        scratch.profile_v_coords.push(perim);
     }
     let inv_perim = if perim > 1e-6 { 1.0 / perim } else { 1.0 };
+
+    // Normalize closed custom profiles to CCW winding via shoelace signed area so outward
+    // normals and triangle windings stay front-facing even for CW input coordinates.
+    if closed_profile && !is_unit_circle {
+        let mut area2 = 0.0_f32;
+        for k in 0..m {
+            let a = scratch.profile_scratch[k];
+            let b = scratch.profile_scratch[(k + 1) % m];
+            area2 += a[0] * b[1] - b[0] * a[1];
+        }
+        if area2 < 0.0 {
+            scratch.profile_scratch.reverse();
+        }
+    }
 
     let base_vertex = scratch.vertices.len() as u32;
     for i in 0..n {
@@ -199,11 +199,7 @@ fn emit_swept_profile(
 
         for k in 0..ring_verts {
             let p2 = scratch.profile_scratch[k % m];
-            let v_coord = if use_stack {
-                v_coords[k] * inv_perim
-            } else {
-                heap_v[k] * inv_perim
-            };
+            let v_coord = scratch.profile_v_coords[k] * inv_perim;
             let world_offset = (side * p2[0] + normal * p2[1]) * half_w;
             let local_n = if is_unit_circle {
                 (side * p2[0] + normal * p2[1]).normalize_or(normal)
@@ -276,11 +272,20 @@ fn emit_profile_cap(
     let cap_n = if is_start { -tangent } else { tangent };
     let lighting = emit_lighting.then_some((cap_n, side));
 
+    // Use profile centroid so offset/shifted closed profiles cap cleanly without crossing origin.
+    let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
+    for pt in scratch.profile_scratch.iter().take(m) {
+        cx += pt[0];
+        cy += pt[1];
+    }
+    let inv_m = 1.0 / (m.max(1) as f32);
+    let cap_center = center + (side * (cx * inv_m) + normal * (cy * inv_m)) * half_w;
+
     let center_idx = scratch.vertices.len() as u32;
     push_vertex(
         scratch,
         aabb,
-        center,
+        cap_center,
         color,
         [u0, 0.5],
         [0.0, 0.0],
@@ -300,13 +305,15 @@ fn emit_profile_cap(
             lighting,
         );
     }
+    // Left-handed frame (`side = tangent x normal`): `side x normal = -tangent`,
+    // so start cap (`-tangent`) winds `(center, v0, v1)` and end cap (`+tangent`) winds `(center, v1, v0)`.
     for k in 0..m {
         let v0 = rim_start + k as u32;
         let v1 = rim_start + ((k + 1) % m) as u32;
         if is_start {
-            scratch.indices.extend_from_slice(&[center_idx, v1, v0]);
-        } else {
             scratch.indices.extend_from_slice(&[center_idx, v0, v1]);
+        } else {
+            scratch.indices.extend_from_slice(&[center_idx, v1, v0]);
         }
     }
 }
