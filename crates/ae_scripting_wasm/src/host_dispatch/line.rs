@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Host-side `LineRenderer` FIFO command buffering with contiguous `ptr/len` guest memory
+//! slice copies shared identically across `Wasmi` and `Wasmtime`.
+
+use super::buffers::HostStateBuffer;
+use crate::abi_contract::read_guest_pod_vec;
+use ae_ecs::Entity;
+use ae_scripting::{
+    LineScriptCommand, MAX_LINE_POINTS_PER_CALL, sanitize_line_emissive, sanitize_line_point,
+    sanitize_line_points_2d, sanitize_line_points_3d, sanitize_line_tolerance,
+    sanitize_line_uv_scroll, sanitize_line_width,
+};
+
+impl HostStateBuffer {
+    /// Queues `LineScriptCommand::SetEnabled` for a valid entity.
+    pub fn queue_line_set_enabled(&mut self, entity_bits: u64, enabled: bool) {
+        if Entity::from_bits(entity_bits).is_some() {
+            self.push_ext_cmd(LineScriptCommand::SetEnabled {
+                entity_bits,
+                enabled,
+            });
+        }
+    }
+
+    /// Reads a contiguous `[f32; 3]` slice from guest linear memory in one pass and queues
+    /// `LineScriptCommand::SetPoints` (`1` = queued, `0` = rejected/invalid).
+    pub fn queue_line_set_points(
+        &mut self,
+        mem: &[u8],
+        entity_bits: u64,
+        ptr: i32,
+        len: i32,
+    ) -> i32 {
+        if Entity::from_bits(entity_bits).is_none() {
+            return 0;
+        }
+        let Ok(raw) = read_guest_pod_vec::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
+        else {
+            return 0;
+        };
+        let Some(points) = sanitize_line_points_3d(&raw, MAX_LINE_POINTS_PER_CALL) else {
+            return 0;
+        };
+        self.push_ext_cmd(LineScriptCommand::SetPoints {
+            entity_bits,
+            points,
+        });
+        1
+    }
+
+    /// Reads a contiguous `[f32; 2]` slice from guest linear memory in one pass (avoiding dummy
+    /// `z = 0` guest packing) and queues `LineScriptCommand::SetPoints2D` (`1` / `0`).
+    pub fn queue_line_set_points_2d(
+        &mut self,
+        mem: &[u8],
+        entity_bits: u64,
+        ptr: i32,
+        len: i32,
+        z: f32,
+    ) -> i32 {
+        if Entity::from_bits(entity_bits).is_none() {
+            return 0;
+        }
+        let Ok(raw) = read_guest_pod_vec::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
+        else {
+            return 0;
+        };
+        let Some(points) = sanitize_line_points_2d(&raw, z, MAX_LINE_POINTS_PER_CALL) else {
+            return 0;
+        };
+        self.push_ext_cmd(LineScriptCommand::SetPoints2D {
+            entity_bits,
+            points,
+            z,
+        });
+        1
+    }
+
+    /// Queues `LineScriptCommand::SetPoint` for one valid index and finite coordinate.
+    pub fn queue_line_set_point(&mut self, entity_bits: u64, index: i32, point: [f32; 3]) {
+        if index < 0 || Entity::from_bits(entity_bits).is_none() {
+            return;
+        }
+        if let Some(clean) = sanitize_line_point(point) {
+            self.push_ext_cmd(LineScriptCommand::SetPoint {
+                entity_bits,
+                index: index as usize,
+                point: clean,
+            });
+        }
+    }
+
+    /// Queues `LineScriptCommand::SetWidthMultiplier` when finite and non-negative.
+    pub fn queue_line_set_width_multiplier(&mut self, entity_bits: u64, width: f32) {
+        if Entity::from_bits(entity_bits).is_some()
+            && let Some(clean) = sanitize_line_width(width)
+        {
+            self.push_ext_cmd(LineScriptCommand::SetWidthMultiplier {
+                entity_bits,
+                width: clean,
+            });
+        }
+    }
+
+    /// Queues `LineScriptCommand::SetUvScroll` when finite.
+    pub fn queue_line_set_uv_scroll(&mut self, entity_bits: u64, scroll: [f32; 2]) {
+        if Entity::from_bits(entity_bits).is_some()
+            && let Some(clean) = sanitize_line_uv_scroll(scroll)
+        {
+            self.push_ext_cmd(LineScriptCommand::SetUvScroll {
+                entity_bits,
+                scroll: clean,
+            });
+        }
+    }
+
+    /// Queues `LineScriptCommand::SetEmissiveIntensity` when finite and non-negative.
+    pub fn queue_line_set_emissive_intensity(&mut self, entity_bits: u64, intensity: f32) {
+        if Entity::from_bits(entity_bits).is_some()
+            && let Some(clean) = sanitize_line_emissive(intensity)
+        {
+            self.push_ext_cmd(LineScriptCommand::SetEmissiveIntensity {
+                entity_bits,
+                intensity: clean,
+            });
+        }
+    }
+
+    /// Queues `LineScriptCommand::SetClosedLoop`.
+    pub fn queue_line_set_closed_loop(&mut self, entity_bits: u64, closed: bool) {
+        if Entity::from_bits(entity_bits).is_some() {
+            self.push_ext_cmd(LineScriptCommand::SetClosedLoop {
+                entity_bits,
+                closed,
+            });
+        }
+    }
+
+    /// Queues `LineScriptCommand::SetSorting`.
+    pub fn queue_line_set_sorting(&mut self, entity_bits: u64, layer: i32, order: i32) {
+        if Entity::from_bits(entity_bits).is_some() {
+            self.push_ext_cmd(LineScriptCommand::SetSorting {
+                entity_bits,
+                sorting_layer: Some(layer),
+                order_in_layer: Some(order),
+            });
+        }
+    }
+
+    /// Queues fire-and-forget `LineScriptCommand::BakeToModel` executed at frame end.
+    pub fn queue_line_bake_to_model(&mut self, entity_bits: u64, target_entity_bits: u64) {
+        if Entity::from_bits(entity_bits).is_some()
+            && Entity::from_bits(target_entity_bits).is_some()
+        {
+            self.push_ext_cmd(LineScriptCommand::BakeToModel {
+                entity_bits,
+                target_entity_bits,
+            });
+        }
+    }
+
+    /// Queues fire-and-forget `LineScriptCommand::BakeToCollider2D` executed at frame end.
+    pub fn queue_line_bake_to_collider_2d(&mut self, entity_bits: u64, tolerance: f32) {
+        if Entity::from_bits(entity_bits).is_some()
+            && let Some(clean) = sanitize_line_tolerance(tolerance)
+        {
+            self.push_ext_cmd(LineScriptCommand::BakeToCollider2D {
+                entity_bits,
+                tolerance: clean,
+            });
+        }
+    }
+}

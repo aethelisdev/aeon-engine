@@ -6,6 +6,7 @@
 
 pub mod animator;
 pub mod buffers;
+pub mod line;
 pub mod physics_2d;
 pub mod physics_2d_joint_abi;
 pub mod physics_2d_queries;
