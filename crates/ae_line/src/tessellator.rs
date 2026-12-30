@@ -288,8 +288,10 @@ fn build_spine(
                 closed_seam,
                 &mut scratch.spine_pts,
             );
-            for i in 0..scratch.spine_pts.len() {
-                scratch.spine_src_t.push(i as f32);
+            if !input.point_attributes.is_empty() {
+                for i in 0..scratch.spine_pts.len() {
+                    scratch.spine_src_t.push(i as f32);
+                }
             }
         }
         LineSubdivision::CatmullRom {
@@ -485,12 +487,20 @@ fn emit_ribbon_geometry(
     let mut prev_l = 0u32;
     let mut prev_r = 0u32;
     let mut prev_seg: Option<PrevSegmentCache> = None;
+    let mut last_color: Option<([f32; 4], [u16; 4])> = None;
 
     for i in 0..n {
         let pos = scratch.spine_pts[i];
         let half_w = scratch.half_widths[i];
         let color = scratch.colors[i];
-        let packed_color = pack_hdr_rgba_f16(color);
+        let packed_color = match last_color {
+            Some((prev_c, packed)) if prev_c == color => packed,
+            _ => {
+                let packed = pack_hdr_rgba_f16(color);
+                last_color = Some((color, packed));
+                packed
+            }
+        };
         let u = scratch.u_coords[i];
         scratch.current_u1 = scratch.uv1_coords[i];
         let side = scratch.sides[i];

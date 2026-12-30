@@ -162,6 +162,7 @@ pub fn redistribute_closed_loop_twist(
 
 fn compute_tangents(spine: &[Vec3], arc_lengths: &[f32], closed_seam: bool, out: &mut Vec<Vec3>) {
     let n = spine.len();
+    let mut prev_dir = Vec3::ZERO;
     for i in 0..n {
         let raw = if i == 0 {
             if closed_seam && n >= 3 {
@@ -176,18 +177,23 @@ fn compute_tangents(spine: &[Vec3], arc_lengths: &[f32], closed_seam: bool, out:
                 spine[n - 1] - spine[n - 2]
             }
         } else {
-            let prev_len = arc_lengths[i] - arc_lengths[i - 1];
-            let next_len = arc_lengths[i + 1] - arc_lengths[i];
-            let prev = if prev_len > 1e-6 {
-                (spine[i] - spine[i - 1]) * (1.0 / prev_len)
+            let prev = if i == 1 {
+                let prev_len = arc_lengths[1] - arc_lengths[0];
+                if prev_len > 1e-6 {
+                    (spine[1] - spine[0]) * (1.0 / prev_len)
+                } else {
+                    Vec3::ZERO
+                }
             } else {
-                Vec3::ZERO
+                prev_dir
             };
+            let next_len = arc_lengths[i + 1] - arc_lengths[i];
             let next = if next_len > 1e-6 {
                 (spine[i + 1] - spine[i]) * (1.0 / next_len)
             } else {
                 Vec3::ZERO
             };
+            prev_dir = next;
             let avg = prev + next;
             if avg.length_squared() > 1e-8 {
                 avg

@@ -166,7 +166,7 @@ pub fn sanitize_control_points_with_indices(
 ) {
     out.clear();
     out_src_indices.clear();
-    let transform = matches!(space, LineSpace::Local);
+    let transform = matches!(space, LineSpace::Local) && world_matrix != Mat4::IDENTITY;
     for (orig_idx, p) in raw.iter().enumerate() {
         let local = Vec3::new(p[0], p[1], p[2]);
         if !local.is_finite() {

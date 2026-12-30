@@ -190,6 +190,7 @@ pub(crate) fn populate_widths_colors_and_twist(
     };
     let inv_total_len = 1.0 / total_len.max(1e-6);
 
+    let push_twist = has_attrs || has_twist_curve;
     for (idx, (pt, &arc)) in scratch
         .spine_pts
         .iter()
@@ -200,7 +201,7 @@ pub(crate) fn populate_widths_colors_and_twist(
         let curve_w_base = const_width
             .unwrap_or_else(|| input.width_curve.sample(t) * width_mul * transform_scale);
         let base_c = const_color.unwrap_or_else(|| input.color_gradient.sample(t));
-        let (curve_w, mut color, twist) = if has_attrs || has_twist_curve {
+        let (curve_w, mut color, twist) = if push_twist {
             let src_p = scratch.spine_src_t.get(idx).copied().unwrap_or(idx as f32);
             let attr = if has_attrs {
                 sample_point_attributes(
@@ -263,6 +264,8 @@ pub(crate) fn populate_widths_colors_and_twist(
 
         scratch.half_widths.push(world_w.max(0.0) * 0.5);
         scratch.colors.push(color);
-        scratch.twist_rads.push(twist);
+        if push_twist {
+            scratch.twist_rads.push(twist);
+        }
     }
 }
