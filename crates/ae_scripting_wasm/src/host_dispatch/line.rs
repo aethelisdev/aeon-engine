@@ -9,8 +9,8 @@ use crate::abi_contract::read_guest_pod_vec;
 use ae_ecs::Entity;
 use ae_scripting::{
     LineScriptCommand, MAX_LINE_POINTS_PER_CALL, sanitize_line_emissive, sanitize_line_point,
-    sanitize_line_points_2d, sanitize_line_points_3d, sanitize_line_tolerance,
-    sanitize_line_uv_scroll, sanitize_line_width,
+    sanitize_line_tolerance, sanitize_line_uv_scroll, sanitize_line_width, validate_line_points_2d,
+    validate_line_points_3d,
 };
 
 impl HostStateBuffer {
@@ -24,8 +24,11 @@ impl HostStateBuffer {
         }
     }
 
-    /// Reads a contiguous `[f32; 3]` slice from guest linear memory in one pass and queues
+    /// Reads a contiguous `[f32; 3]` slice from guest linear memory in one allocation and queues
     /// `LineScriptCommand::SetPoints` (`1` = queued, `0` = rejected/invalid).
+    ///
+    /// Empty slices (`len == 0`) are accepted and clear the ribbon's control points; single-point
+    /// slices are accepted so scripts can append sequentially without error.
     pub fn queue_line_set_points(
         &mut self,
         mem: &[u8],
@@ -36,13 +39,13 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let Ok(raw) = read_guest_pod_vec::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
+        let Ok(points) = read_guest_pod_vec::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
         else {
             return 0;
         };
-        let Some(points) = sanitize_line_points_3d(&raw, MAX_LINE_POINTS_PER_CALL) else {
+        if !validate_line_points_3d(&points, MAX_LINE_POINTS_PER_CALL) {
             return 0;
-        };
+        }
         self.push_ext_cmd(LineScriptCommand::SetPoints {
             entity_bits,
             points,
@@ -50,8 +53,8 @@ impl HostStateBuffer {
         1
     }
 
-    /// Reads a contiguous `[f32; 2]` slice from guest linear memory in one pass (avoiding dummy
-    /// `z = 0` guest packing) and queues `LineScriptCommand::SetPoints2D` (`1` / `0`).
+    /// Reads a contiguous `[f32; 2]` slice from guest linear memory in one allocation (avoiding
+    /// dummy `z = 0` guest packing) and queues `LineScriptCommand::SetPoints2D` (`1` / `0`).
     pub fn queue_line_set_points_2d(
         &mut self,
         mem: &[u8],
@@ -63,13 +66,13 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let Ok(raw) = read_guest_pod_vec::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
+        let Ok(points) = read_guest_pod_vec::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
         else {
             return 0;
         };
-        let Some(points) = sanitize_line_points_2d(&raw, z, MAX_LINE_POINTS_PER_CALL) else {
+        if !validate_line_points_2d(&points, z, MAX_LINE_POINTS_PER_CALL) {
             return 0;
-        };
+        }
         self.push_ext_cmd(LineScriptCommand::SetPoints2D {
             entity_bits,
             points,

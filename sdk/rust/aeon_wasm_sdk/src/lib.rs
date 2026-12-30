@@ -15,6 +15,7 @@ extern crate self as aeon_wasm_sdk;
 pub mod animator;
 pub mod ffi;
 pub mod gameplay;
+pub mod line;
 pub mod physics_2d;
 pub mod prelude;
 pub mod runtime;
@@ -46,6 +47,11 @@ pub use gameplay::{
     is_mouse_button_pressed, log_error, log_info, log_warn, move_character, physics_overlap_sphere,
     physics_raycast, play_audio, set_angular_velocity, set_camera_fov, set_cursor_locked,
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
+};
+pub use line::{
+    line_bake_to_collider_2d, line_bake_to_model, line_set_closed_loop,
+    line_set_emissive_intensity, line_set_enabled, line_set_point, line_set_points,
+    line_set_points_2d, line_set_sorting, line_set_uv_scroll, line_set_width_multiplier,
 };
 pub use physics_2d::{
     Physics2DFilter, add_force_2d, add_force_at_point_2d, add_torque_2d, apply_angular_impulse_2d,

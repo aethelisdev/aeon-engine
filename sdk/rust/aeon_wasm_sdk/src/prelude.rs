@@ -29,6 +29,11 @@ pub use crate::gameplay::{
     set_light_params, set_pbr_params, set_ui_progress, set_ui_text, set_velocity, set_visible,
     stop_audio_channel,
 };
+pub use crate::line::{
+    line_bake_to_collider_2d, line_bake_to_model, line_set_closed_loop,
+    line_set_emissive_intensity, line_set_enabled, line_set_point, line_set_points,
+    line_set_points_2d, line_set_sorting, line_set_uv_scroll, line_set_width_multiplier,
+};
 pub use crate::physics_2d::{
     JointAttachDescV1, Physics2DFilter, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,
     WASM_JOINT_DESC_V1_BYTES, WASM_JOINT_FLAG_BREAK_FORCE, WASM_JOINT_FLAG_BREAK_TORQUE,

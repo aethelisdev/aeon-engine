@@ -5,22 +5,28 @@
 //! 2D `[f32; 2]` slices, fire-and-forget bake commands, negative OOB/NaN/limit rejection,
 //! and 4-thread `Wasmi` ↔ `Wasmtime` determinism.
 
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 use ae_core::events::DynamicEventBus;
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 use ae_ecs::World;
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 use ae_plugin_api::{Position, ScriptAttachment, ScriptLanguageKind, ScriptStack};
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 use ae_scripting::{
     LineScriptCommand, MAX_LINE_POINTS_PER_CALL, ScriptBackend, ScriptManager, ScriptTickInputs,
 };
 
-#[cfg(any(feature = "backend-wasmi", feature = "backend-wasmtime"))]
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 fn build_line_guest_wasm() -> Vec<u8> {
     // 2D points at offset 0 (2 * [f32; 2] = 16 B): (0.0, 0.0), (3.0, 4.0)
     // 3D points at offset 32 (2 * [f32; 3] = 24 B): (1.0, 2.0, 3.0), (4.0, 5.0, 6.0)
     // NaN 3D point at offset 64 (12 B)
     let mut wat = String::from(
         r#"(module
+          (import "aeon" "ae_line_set_enabled" (func $enabled (param i64 i32)))
           (import "aeon" "ae_line_set_points" (func $set3 (param i64 i32 i32) (result i32)))
           (import "aeon" "ae_line_set_points_2d" (func $set2 (param i64 i32 i32 f32) (result i32)))
+          (import "aeon" "ae_line_set_point" (func $set_pt (param i64 i32 f32 f32 f32)))
           (import "aeon" "ae_line_set_width_multiplier" (func $width (param i64 f32)))
           (import "aeon" "ae_line_set_uv_scroll" (func $scroll (param i64 f32 f32)))
           (import "aeon" "ae_line_set_emissive_intensity" (func $emissive (param i64 f32)))
@@ -43,12 +49,15 @@ fn build_line_guest_wasm() -> Vec<u8> {
             (call $width (local.get $self) (f32.const -0.5))
             (call $emissive (local.get $self) (f32.const -1.0))
             (call $bake_col (local.get $self) (f32.const -0.1))
+            (call $set_pt (local.get $self) (i32.const -1) (f32.const 1.0) (f32.const 2.0) (f32.const 3.0))
 
             ;; Valid contiguous writes & fire-and-forget bakes
+            (call $enabled (local.get $self) (i32.const 0))
             (if (i32.ne (call $set2 (local.get $self) (i32.const 0) (i32.const 2) (f32.const 1.5)) (i32.const 1))
               (then (unreachable)))
             (if (i32.ne (call $set3 (local.get $self) (i32.const 32) (i32.const 2)) (i32.const 1))
               (then (unreachable)))
+            (call $set_pt (local.get $self) (i32.const 0) (f32.const 9.0) (f32.const 8.0) (f32.const 7.0))
             (call $width (local.get $self) (f32.const 0.75))
             (call $scroll (local.get $self) (f32.const 0.25) (f32.const -0.5))
             (call $emissive (local.get $self) (f32.const 2.5))
@@ -78,7 +87,7 @@ fn build_line_guest_wasm() -> Vec<u8> {
     wat::parse_str(&wat).expect("valid line guest wat")
 }
 
-#[cfg(any(feature = "backend-wasmi", feature = "backend-wasmtime"))]
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 fn run_line_guest_4_threads(backend: Box<dyn ScriptBackend>) -> Vec<Vec<LineScriptCommand>> {
     let wasm = build_line_guest_wasm();
     let mut world = World::new();
@@ -120,7 +129,7 @@ fn run_line_guest_4_threads(backend: Box<dyn ScriptBackend>) -> Vec<Vec<LineScri
         .collect()
 }
 
-#[cfg(any(feature = "backend-wasmi", feature = "backend-wasmtime"))]
+#[cfg(all(feature = "backend-wasmi", feature = "backend-wasmtime"))]
 fn line_cmd_entity(cmd: &LineScriptCommand) -> u64 {
     match cmd {
         LineScriptCommand::SetEnabled { entity_bits, .. }
@@ -146,25 +155,27 @@ fn test_line_wasm_4_thread_wasmi_wasmtime_determinism_and_fault_rejection() {
     assert_eq!(wasmi.len(), 4);
     assert_eq!(wasmi, wasmtime);
     for lane in &wasmi {
-        // Exact 9 valid commands; all 8 invalid/NaN/OOB/limit calls rejected!
-        assert_eq!(lane.len(), 9);
-        assert!(matches!(lane[0], LineScriptCommand::SetPoints2D { .. }));
-        assert!(matches!(lane[1], LineScriptCommand::SetPoints { .. }));
-        assert!(matches!(
-            lane[2],
-            LineScriptCommand::SetWidthMultiplier { .. }
-        ));
-        assert!(matches!(lane[3], LineScriptCommand::SetUvScroll { .. }));
+        // Exact 11 valid commands; all invalid/NaN/OOB/limit/negative-index calls rejected!
+        assert_eq!(lane.len(), 11);
+        assert!(matches!(lane[0], LineScriptCommand::SetEnabled { .. }));
+        assert!(matches!(lane[1], LineScriptCommand::SetPoints2D { .. }));
+        assert!(matches!(lane[2], LineScriptCommand::SetPoints { .. }));
+        assert!(matches!(lane[3], LineScriptCommand::SetPoint { .. }));
         assert!(matches!(
             lane[4],
+            LineScriptCommand::SetWidthMultiplier { .. }
+        ));
+        assert!(matches!(lane[5], LineScriptCommand::SetUvScroll { .. }));
+        assert!(matches!(
+            lane[6],
             LineScriptCommand::SetEmissiveIntensity { .. }
         ));
-        assert!(matches!(lane[5], LineScriptCommand::SetClosedLoop { .. }));
-        assert!(matches!(lane[6], LineScriptCommand::SetSorting { .. }));
+        assert!(matches!(lane[7], LineScriptCommand::SetClosedLoop { .. }));
+        assert!(matches!(lane[8], LineScriptCommand::SetSorting { .. }));
         assert!(matches!(
-            lane[7],
+            lane[9],
             LineScriptCommand::BakeToCollider2D { .. }
         ));
-        assert!(matches!(lane[8], LineScriptCommand::BakeToModel { .. }));
+        assert!(matches!(lane[10], LineScriptCommand::BakeToModel { .. }));
     }
 }
