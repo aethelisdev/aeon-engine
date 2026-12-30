@@ -129,6 +129,7 @@ pub struct TypedComponentHandler<T> {
     name: &'static str,
     schema_ver: u16,
     default_fn: Option<fn() -> T>,
+    on_apply: Option<fn(Option<&T>, &mut T)>,
     legacy_decoders: Vec<(u16, LegacyComponentDecoder<T>)>,
     _marker: std::marker::PhantomData<T>,
 }
@@ -140,6 +141,7 @@ impl<T: 'static> TypedComponentHandler<T> {
             name,
             schema_ver: 1,
             default_fn: None,
+            on_apply: None,
             legacy_decoders: Vec::new(),
             _marker: std::marker::PhantomData,
         }
@@ -151,9 +153,21 @@ impl<T: 'static> TypedComponentHandler<T> {
             name,
             schema_ver: 1,
             default_fn: Some(default_fn),
+            on_apply: None,
             legacy_decoders: Vec::new(),
             _marker: std::marker::PhantomData,
         }
+    }
+
+    /// Registers a post-decode hook invoked before inserting `T` during `apply`/`apply_versioned`.
+    ///
+    /// Receives the previous component snapshot on `entity` (if present) alongside `&mut next`,
+    /// enabling types with `#[serde(skip)]` revision counters or invariants to stay authoritative
+    /// across Inspector edits, Undo/Redo, prefab restores, and external inspection writes.
+    #[must_use]
+    pub fn with_on_apply(mut self, hook: fn(Option<&T>, &mut T)) -> Self {
+        self.on_apply = Some(hook);
+        self
     }
 
     /// Sets the active binary schema revision emitted when capturing this component (`>= 1`).
@@ -278,7 +292,13 @@ impl<T: Component + serde::Serialize + serde::de::DeserializeOwned + Clone> Comp
         schema_ver: u16,
         data: &[u8],
     ) -> Result<(), String> {
-        let comp = self.decode_payload(schema_ver, data)?;
+        let mut comp = self.decode_payload(schema_ver, data)?;
+        if let Some(hook) = self.on_apply {
+            let _ = world.inspect::<T, _>(entity, |prev| hook(Some(prev), &mut comp));
+            if !world.has::<T>(entity) {
+                hook(None, &mut comp);
+            }
+        }
         world
             .insert_one(entity, comp)
             .map_err(|e| format!("{e:?}"))?;

@@ -217,6 +217,21 @@ impl LineRenderer {
         self.geometry_revision = self.geometry_revision.wrapping_add(1);
     }
 
+    /// Sanitizes `next` and preserves or increments [`Self::geometry_revision`] relative to `prev`
+    /// when deserializing through `ComponentRegistry::apply` / Undo-Redo (since `geometry_revision`
+    /// is `#[serde(skip)]` and resets to `0` on decode).
+    pub fn sync_revision_on_apply(prev: Option<&Self>, next: &mut Self) {
+        next.sanitize();
+        if let Some(old) = prev {
+            next.geometry_revision =
+                if old.structural_geometry_hash() != next.structural_geometry_hash() {
+                    old.geometry_revision.wrapping_add(1)
+                } else {
+                    old.geometry_revision
+                };
+        }
+    }
+
     /// Replaces control points and bumps [`Self::geometry_revision`].
     pub fn set_points(&mut self, points: Vec<[f32; 3]>) {
         self.points = points;

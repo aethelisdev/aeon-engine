@@ -376,6 +376,33 @@ fn test_component_registry_roundtrip_and_serialization() {
     // geometry_revision is skipped during serialization.
     assert_eq!(restored.geometry_revision, 0);
 
+    // Re-applying an unchanged payload onto an existing entity must preserve its revision.
+    let mut existing = restored;
+    existing.geometry_revision = 7;
+    let same_world = {
+        let mut w = World::new();
+        let e = w.spawn((existing.clone(),));
+        handler.apply(&mut w, e, &bytes).expect("re-apply same");
+        assert_eq!(
+            w.get_cloned::<LineRenderer>(e)
+                .expect("read same")
+                .geometry_revision,
+            7,
+            "unchanged registry apply must preserve geometry_revision"
+        );
+        // Changing geometry must increment geometry_revision even though postcard skips it.
+        let mut changed = existing;
+        changed.width_multiplier = 2.5;
+        let changed_bytes = postcard::to_stdvec(&changed).expect("encode changed");
+        handler
+            .apply(&mut w, e, &changed_bytes)
+            .expect("apply changed");
+        w.get_cloned::<LineRenderer>(e)
+            .expect("read changed")
+            .geometry_revision
+    };
+    assert_eq!(same_world, 8);
+
     // Negative: malformed bytes safely error without attaching component.
     let bad = dst_world.spawn(());
     assert!(

@@ -217,7 +217,8 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     );
     registry.register_handler(
         TypedComponentHandler::<LineRenderer>::with_default("LineRenderer", LineRenderer::default)
-            .with_schema_version(LINE_RENDERER_SCHEMA_VERSION),
+            .with_schema_version(LINE_RENDERER_SCHEMA_VERSION)
+            .with_on_apply(LineRenderer::sync_revision_on_apply),
     );
     registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
