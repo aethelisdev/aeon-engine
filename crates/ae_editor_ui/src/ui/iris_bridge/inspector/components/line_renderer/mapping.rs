@@ -4,9 +4,9 @@
 //! Pure stateless enum-to-combobox index mappers for the `LineRenderer` Inspector card.
 
 use ae_plugin_api::{
-    LineAlignment, LineCapStyle, LineCornerStyle, LineLightingMode, LineMaskInteraction,
-    LineReflectionProbeMode, LineRenderMode, LineShadowMode, LineSpace, LineSubdivision,
-    LineTextureMode, LineWidthMode,
+    LineAlignment, LineCapStyle, LineCornerStyle, LineCrossSection, LineLightingMode,
+    LineMaskInteraction, LineReflectionProbeMode, LineRenderMode, LineShadowMode, LineSpace,
+    LineSubdivision, LineTextureMode, LineWidthMode,
 };
 
 /// Combobox labels for [`LineSpace`].
@@ -30,7 +30,10 @@ pub(crate) const CAP_STYLE_LABELS: [&str; 3] = ["Flat", "Square", "Round"];
 /// Combobox labels for [`LineTextureMode`].
 pub(crate) const TEXTURE_MODE_LABELS: [&str; 4] = ["Stretch", "Tile", "PerSegment", "RepeatPerSeg"];
 /// Combobox labels for [`LineSubdivision`].
-pub(crate) const SUBDIVISION_LABELS: [&str; 2] = ["None", "CatmullRom"];
+pub(crate) const SUBDIVISION_LABELS: [&str; 3] = ["None", "CatmullRom", "Adaptive"];
+/// Combobox labels for [`LineCrossSection`].
+pub(crate) const CROSS_SECTION_LABELS: [&str; 4] =
+    ["Planar", "MultiPlane", "Tube", "CustomProfile"];
 /// Combobox labels for [`LineMaskInteraction`].
 pub(crate) const MASK_LABELS: [&str; 3] = ["None", "InsideMask", "OutsideMask"];
 /// Combobox labels for [`LineReflectionProbeMode`].
@@ -249,6 +252,7 @@ pub(crate) const fn subdivision_to_idx(sub: &LineSubdivision) -> usize {
     match sub {
         LineSubdivision::None => 0,
         LineSubdivision::CatmullRom { .. } => 1,
+        LineSubdivision::Adaptive { .. } => 2,
     }
 }
 
@@ -261,7 +265,41 @@ pub(crate) const fn idx_to_subdivision(idx: usize) -> LineSubdivision {
             subdivisions_per_segment: 6,
             alpha: 0.5,
         },
+        2 => LineSubdivision::Adaptive {
+            max_angle_deg: 12.0,
+            max_screen_error_px: 1.5,
+            max_depth: 5,
+        },
         _ => LineSubdivision::None,
+    }
+}
+
+/// Maps [`LineCrossSection`] to its combobox index.
+#[inline]
+#[must_use]
+pub(crate) const fn cross_section_to_idx(section: &LineCrossSection) -> usize {
+    match section {
+        LineCrossSection::Planar => 0,
+        LineCrossSection::MultiPlane { .. } => 1,
+        LineCrossSection::Tube { .. } => 2,
+        LineCrossSection::CustomProfile(_) => 3,
+    }
+}
+
+/// Maps a combobox index back to [`LineCrossSection`].
+#[inline]
+#[must_use]
+pub(crate) fn idx_to_cross_section(idx: usize) -> LineCrossSection {
+    match idx {
+        1 => LineCrossSection::MultiPlane { planes: 2 },
+        2 => LineCrossSection::Tube { sides: 8 },
+        3 => LineCrossSection::CustomProfile(vec![
+            [-0.5, -0.5],
+            [0.5, -0.5],
+            [0.5, 0.5],
+            [-0.5, 0.5],
+        ]),
+        _ => LineCrossSection::Planar,
     }
 }
 

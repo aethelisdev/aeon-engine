@@ -155,11 +155,20 @@ fn draw_subdivision_params(scope: &mut UiScope<'_>, sub: &mut LineSubdivision) {
             draw_u8_field(scope, "Subdiv/Seg", subdivisions_per_segment, 1..=32);
             fields::prop_f32(scope, "Spline Alpha", alpha, 0.0..=1.0, 0.02);
         }
+        LineSubdivision::Adaptive {
+            max_angle_deg,
+            max_screen_error_px,
+            max_depth,
+        } => {
+            fields::prop_f32(scope, "Max Angle", max_angle_deg, 0.5..=90.0, 0.5);
+            fields::prop_f32(scope, "Max Err Px", max_screen_error_px, 0.0..=32.0, 0.1);
+            draw_u8_field(scope, "Max Depth", max_depth, 1..=8);
+        }
         LineSubdivision::None => {}
     }
 }
 
-fn draw_u8_field(
+pub(crate) fn draw_u8_field(
     scope: &mut UiScope<'_>,
     label: &str,
     val: &mut u8,
@@ -585,6 +594,7 @@ fn draw_line_renderer_body(
         &mut line.closed_loop,
     );
     draw_alignment_fields(card, &mut line.alignment);
+    super::advanced::draw_cross_section_fields(card, line);
     fields::prop_combobox(
         card,
         "Width Mode",
@@ -615,6 +625,8 @@ fn draw_line_renderer_body(
         0.05,
     );
     draw_points_controls(card, line);
+    super::advanced::draw_twist_and_attrs_section(card, line);
+    super::advanced::draw_uv1_section(card, line);
     fields::sub_foldout(card, "line_width_curve", "Width Curve", true, |s| {
         draw_width_curve_editor(s, entity, line, ui_state);
     });
