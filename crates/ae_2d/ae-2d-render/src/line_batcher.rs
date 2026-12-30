@@ -60,8 +60,9 @@ impl Line2DBlendMode {
                     dst_factor: wgpu::BlendFactor::One,
                     operation: wgpu::BlendOperation::Add,
                 },
+                // Match 3D line_blend_state: additive glow preserves destination alpha.
                 alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
+                    src_factor: wgpu::BlendFactor::Zero,
                     dst_factor: wgpu::BlendFactor::One,
                     operation: wgpu::BlendOperation::Add,
                 },
@@ -286,6 +287,8 @@ pub struct Line2DBatch {
     pub sort_layer_order: (i32, i32),
     /// Entity identifier indexing the cached uniform buffer and bind group.
     pub entity_id: u64,
+    /// Disambiguates duplicate direct `push_line` calls sharing the same `entity_id`.
+    pub uniform_slot: u32,
     /// Blend variant selecting the active render pipeline.
     pub blend_mode: Line2DBlendMode,
     /// Starting index offset inside the shared GPU index buffer.
@@ -303,6 +306,7 @@ struct Line2DBindGroupKey {
 
 struct CachedLine2DUniform {
     buffer: wgpu::Buffer,
+    last_uniform: Line2DUniform,
     bind_group_key: Option<Line2DBindGroupKey>,
     bind_group: Option<wgpu::BindGroup>,
     last_frame: u64,
@@ -310,6 +314,7 @@ struct CachedLine2DUniform {
 
 struct Line2DSubmission {
     desc: Line2DDrawDesc,
+    uniform_slot: u32,
     src_vertex_start: usize,
     vertex_count: usize,
     src_index_start: usize,
@@ -325,8 +330,10 @@ pub struct Line2DBatcher {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     white_texture_view: wgpu::TextureView,
-    uniform_cache: HashMap<u64, CachedLine2DUniform>,
+    uniform_cache: HashMap<(u64, u32), CachedLine2DUniform>,
+    slot_counts: HashMap<u64, u32>,
     frame_stamp: u64,
+    last_uniform_writes: u64,
     staging_vertices: Vec<Line2DVertex>,
     staging_indices: Vec<u32>,
     submissions: Vec<Line2DSubmission>,
@@ -340,6 +347,8 @@ impl Line2DBatcher {
     pub const INITIAL_VERTICES: usize = 2048;
     /// Initial shared index capacity before geometric growth.
     pub const INITIAL_INDICES: usize = 4096;
+    /// Grace window in frames before idle per-entity uniform buffers/bind groups are evicted.
+    pub const MAX_IDLE_FRAMES: u64 = 120;
 
     /// Constructs a [`Line2DBatcher`] paired with `pipeline`.
     #[must_use]
@@ -388,7 +397,9 @@ impl Line2DBatcher {
             camera_bind_group,
             white_texture_view,
             uniform_cache: HashMap::new(),
+            slot_counts: HashMap::new(),
             frame_stamp: 0,
+            last_uniform_writes: 0,
             staging_vertices: Vec::with_capacity(Self::INITIAL_VERTICES),
             staging_indices: Vec::with_capacity(Self::INITIAL_INDICES),
             submissions: Vec::with_capacity(64),
@@ -401,6 +412,8 @@ impl Line2DBatcher {
     /// Resets CPU staging vectors without freeing capacity and advances the cache frame stamp.
     pub fn begin_frame(&mut self) {
         self.frame_stamp = self.frame_stamp.wrapping_add(1);
+        self.last_uniform_writes = 0;
+        self.slot_counts.clear();
         self.staging_vertices.clear();
         self.staging_indices.clear();
         self.submissions.clear();
@@ -425,8 +438,12 @@ impl Line2DBatcher {
         let src_index_start = self.staging_indices.len();
         self.staging_vertices.extend_from_slice(vertices);
         self.staging_indices.extend_from_slice(&indices[..tri_len]);
+        let slot = self.slot_counts.entry(desc.entity_id).or_insert(0);
+        let uniform_slot = *slot;
+        *slot = slot.wrapping_add(1);
         self.submissions.push(Line2DSubmission {
             desc,
+            uniform_slot,
             src_vertex_start,
             vertex_count: vertices.len(),
             src_index_start,
@@ -475,20 +492,29 @@ impl Line2DBatcher {
                     texture_revision: d.texture_revision,
                     sampler_mode: d.sampler_mode,
                 };
-                let entry =
-                    self.uniform_cache
-                        .entry(d.entity_id)
-                        .or_insert_with(|| CachedLine2DUniform {
-                            buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                label: Some("Line2D Draw Uniform Buffer"),
-                                contents: bytemuck::bytes_of(&d.uniform),
-                                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                            }),
-                            bind_group_key: None,
-                            bind_group: None,
-                            last_frame: stamp,
-                        });
-                queue.write_buffer(&entry.buffer, 0, bytemuck::bytes_of(&d.uniform));
+                let cache_key = (d.entity_id, sub.uniform_slot);
+                let mut created = false;
+                let entry = self.uniform_cache.entry(cache_key).or_insert_with(|| {
+                    created = true;
+                    CachedLine2DUniform {
+                        buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("Line2D Draw Uniform Buffer"),
+                            contents: bytemuck::bytes_of(&d.uniform),
+                            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        }),
+                        last_uniform: d.uniform,
+                        bind_group_key: None,
+                        bind_group: None,
+                        last_frame: stamp,
+                    }
+                });
+                if created {
+                    self.last_uniform_writes += 1;
+                } else if entry.last_uniform != d.uniform {
+                    queue.write_buffer(&entry.buffer, 0, bytemuck::bytes_of(&d.uniform));
+                    entry.last_uniform = d.uniform;
+                    self.last_uniform_writes += 1;
+                }
                 entry.last_frame = stamp;
 
                 if entry.bind_group_key != Some(bg_key) || entry.bind_group.is_none() {
@@ -518,8 +544,24 @@ impl Line2DBatcher {
             }
         }
 
-        // Prune stale per-entity uniform buffers/bind groups so despawned lines never leak VRAM.
-        self.uniform_cache.retain(|_, v| v.last_frame == stamp);
+        // Evict idle uniform buffers/bind groups after MAX_IDLE_FRAMES so single-frame hides do
+        // not churn GPU allocations while despawned lines are reclaimed deterministically.
+        self.uniform_cache
+            .retain(|_, v| stamp.wrapping_sub(v.last_frame) <= Self::MAX_IDLE_FRAMES);
+    }
+
+    /// Returns the number of cached per-entity uniform buffers/bind groups currently retained.
+    #[inline]
+    #[must_use]
+    pub fn cached_uniform_count(&self) -> usize {
+        self.uniform_cache.len()
+    }
+
+    /// Returns how many uniform buffer uploads occurred during the most recent `finish_and_upload`.
+    #[inline]
+    #[must_use]
+    pub fn last_uniform_writes(&self) -> u64 {
+        self.last_uniform_writes
     }
 
     fn grow_geometry_buffers_if_needed(&mut self, device: &wgpu::Device) {
@@ -571,7 +613,7 @@ impl Line2DBatcher {
         };
         let Some(bg) = self
             .uniform_cache
-            .get(&batch.entity_id)
+            .get(&(batch.entity_id, batch.uniform_slot))
             .and_then(|c| c.bind_group.as_ref())
         else {
             return;
@@ -665,7 +707,7 @@ fn pack_sorted_line_batches(
         return;
     }
 
-    submissions.sort_by_key(|s| (s.desc.sort_key, s.desc.entity_id));
+    submissions.sort_by_key(|s| (s.desc.sort_key, s.desc.entity_id, s.uniform_slot));
 
     for sub in submissions.iter() {
         let base_vertex = out_vertices.len() as u32;
@@ -683,6 +725,7 @@ fn pack_sorted_line_batches(
         out_batches.push(Line2DBatch {
             sort_layer_order: sub.desc.sort_key.layer_and_order(),
             entity_id: sub.desc.entity_id,
+            uniform_slot: sub.uniform_slot,
             blend_mode: sub.desc.blend_mode,
             first_index,
             index_count: sub.index_count as u32,

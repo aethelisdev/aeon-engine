@@ -132,13 +132,13 @@ impl Mesh2DPipeline {
     }
 }
 
-/// Coalesced indexed draw batch sharing `(sorting_layer, order_in_layer)` and texture handle.
+/// Coalesced indexed draw batch sharing `(sorting_layer, order_in_layer)` and full texture key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mesh2DBatch {
     /// Signed `(sorting_layer, order_in_layer)` decoded from [`SpriteSortKey`].
     pub sort_layer_order: (i32, i32),
-    /// Bound texture FFI handle key (`0` uses fallback white texture).
-    pub texture_id: u32,
+    /// Full 64-bit `slotmap` FFI texture handle key (`0` uses fallback white texture).
+    pub texture_id: u64,
     /// Starting offset into the uploaded GPU index buffer.
     pub first_index: u32,
     /// Number of indices (`triangles * 3`) drawn by this batch.
@@ -148,6 +148,7 @@ pub struct Mesh2DBatch {
 #[derive(Debug, Clone, Copy)]
 struct Mesh2DSubmission {
     sort_key: SpriteSortKey,
+    texture_ffi: u64,
     src_vertex_start: usize,
     vertex_count: usize,
     src_index_start: usize,
@@ -246,10 +247,11 @@ impl Mesh2DBatcher {
         self.batches.clear();
     }
 
-    /// Queues a single deformed triangulated mesh ordered by `sort_key`.
+    /// Queues a single deformed triangulated mesh ordered by `sort_key` with full `texture_ffi`.
     pub fn push_mesh(
         &mut self,
         sort_key: SpriteSortKey,
+        texture_ffi: u64,
         vertices: &[Mesh2DVertex],
         indices: &[u16],
     ) {
@@ -263,6 +265,7 @@ impl Mesh2DBatcher {
         self.staging_indices.extend_from_slice(&indices[..tri_len]);
         self.submissions.push(Mesh2DSubmission {
             sort_key,
+            texture_ffi,
             src_vertex_start: v_start,
             vertex_count: vertices.len(),
             src_index_start: i_start,
@@ -349,7 +352,7 @@ impl Mesh2DBatcher {
         batch_idx: usize,
         lookup_texture: F,
     ) where
-        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+        F: Fn(u64) -> Option<&'a wgpu::BindGroup>,
     {
         let Some(batch) = self.batches.get(batch_idx) else {
             return;
@@ -370,7 +373,7 @@ impl Mesh2DBatcher {
         pipeline: &'a Mesh2DPipeline,
         lookup_texture: F,
     ) where
-        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+        F: Fn(u64) -> Option<&'a wgpu::BindGroup>,
     {
         if self.batches.is_empty() {
             return;
@@ -397,7 +400,7 @@ fn pack_sorted_mesh_batches(
         return;
     }
 
-    submissions.sort_by_key(|s| s.sort_key);
+    submissions.sort_by_key(|s| (s.sort_key, s.texture_ffi));
 
     for sub in submissions.iter() {
         let base_vertex = out_vertices.len() as u32;
@@ -413,7 +416,7 @@ fn pack_sorted_mesh_batches(
         }
 
         let layer_order = sub.sort_key.layer_and_order();
-        let tex_id = sub.sort_key.texture_id();
+        let tex_id = sub.texture_ffi;
         if let Some(last) = out_batches.last_mut()
             && last.sort_layer_order == layer_order
             && last.texture_id == tex_id
@@ -463,6 +466,7 @@ mod tests {
         let mut subs = vec![
             Mesh2DSubmission {
                 sort_key: SpriteSortKey::from_layer_order_texture(2, 0, 10),
+                texture_ffi: 10,
                 src_vertex_start: 0,
                 vertex_count: 3,
                 src_index_start: 0,
@@ -470,6 +474,7 @@ mod tests {
             },
             Mesh2DSubmission {
                 sort_key: SpriteSortKey::from_layer_order_texture(0, 0, 10),
+                texture_ffi: 10,
                 src_vertex_start: 3,
                 vertex_count: 3,
                 src_index_start: 3,
@@ -505,10 +510,11 @@ mod tests {
             ]
         );
 
-        // Matching (layer, order, texture) submissions coalesce into one indexed draw call.
+        // Matching (layer, order, texture_ffi) submissions coalesce into one indexed draw call.
         let mut same_subs = vec![
             Mesh2DSubmission {
                 sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                texture_ffi: (1u64 << 32) | 10,
                 src_vertex_start: 0,
                 vertex_count: 3,
                 src_index_start: 0,
@@ -516,6 +522,7 @@ mod tests {
             },
             Mesh2DSubmission {
                 sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                texture_ffi: (1u64 << 32) | 10,
                 src_vertex_start: 3,
                 vertex_count: 3,
                 src_index_start: 3,
@@ -534,10 +541,40 @@ mod tests {
             out_b,
             vec![Mesh2DBatch {
                 sort_layer_order: (1, 4),
-                texture_id: 10,
+                texture_id: (1u64 << 32) | 10,
                 first_index: 0,
                 index_count: 6,
             }]
         );
+
+        // Distinct slotmap generations with identical lower 32 bits must stay split!
+        let mut gen_subs = vec![
+            Mesh2DSubmission {
+                sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                texture_ffi: (1u64 << 32) | 10,
+                src_vertex_start: 0,
+                vertex_count: 3,
+                src_index_start: 0,
+                index_count: 3,
+            },
+            Mesh2DSubmission {
+                sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                texture_ffi: (3u64 << 32) | 10,
+                src_vertex_start: 3,
+                vertex_count: 3,
+                src_index_start: 3,
+                index_count: 3,
+            },
+        ];
+        pack_sorted_mesh_batches(
+            &mut gen_subs,
+            &staging_v,
+            &staging_i,
+            &mut out_v,
+            &mut out_i,
+            &mut out_b,
+        );
+        assert_eq!(out_b.len(), 2);
+        assert_ne!(out_b[0].texture_id, out_b[1].texture_id);
     }
 }

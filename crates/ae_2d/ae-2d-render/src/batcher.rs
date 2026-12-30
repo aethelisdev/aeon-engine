@@ -33,14 +33,14 @@ const QUAD_VERTICES: [SpriteVertex; 4] = [
 /// Triangle index indices forming two triangles for the quad.
 const QUAD_INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
 
-/// Represents a single render batch sharing a `(sorting_layer, order_in_layer)` and texture.
+/// Represents a single render batch sharing a `(sorting_layer, order_in_layer)` and full texture key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpriteBatch {
     /// Signed `(sorting_layer, order_in_layer)` decoded from [`SpriteSortKey`].
     pub sort_layer_order: (i32, i32),
 
-    /// Texture bind group index or key.
-    pub texture_id: u32,
+    /// Full 64-bit `slotmap` FFI texture handle key (`0` uses fallback white texture).
+    pub texture_id: u64,
 
     /// Start instance index in the instance buffer.
     pub start_instance: u32,
@@ -62,8 +62,11 @@ pub struct SpriteBatcher {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
 
-    /// Reusable CPU scratchpad for sorting keys to avoid allocations in hot loop.
-    scratch_keys: Vec<(SpriteSortKey, SpriteInstance)>,
+    /// Reusable CPU scratchpad for sorting keys and full 64-bit texture handles.
+    scratch_keys: Vec<(SpriteSortKey, u64, SpriteInstance)>,
+
+    /// Reusable packed GPU instance staging buffer preventing per-frame heap allocations.
+    packed_instances: Vec<SpriteInstance>,
 
     /// Reusable batch ranges.
     batches: Vec<SpriteBatch>,
@@ -130,6 +133,7 @@ impl SpriteBatcher {
             camera_buffer,
             camera_bind_group,
             scratch_keys: Vec::with_capacity(Self::INITIAL_CAPACITY),
+            packed_instances: Vec::with_capacity(Self::INITIAL_CAPACITY),
             batches: Vec::with_capacity(32),
             white_texture_bind_group,
         }
@@ -140,12 +144,21 @@ impl SpriteBatcher {
     /// Reuses vector allocation capacity without deallocating.
     pub fn begin_frame(&mut self) {
         self.scratch_keys.clear();
+        self.packed_instances.clear();
         self.batches.clear();
     }
 
-    /// Submits a sprite instance into the batcher.
-    pub fn push_instance(&mut self, key: SpriteSortKey, instance: SpriteInstance) {
-        self.scratch_keys.push((key, instance));
+    /// Submits a sprite instance paired with its full 64-bit `slotmap` FFI texture key.
+    ///
+    /// Preserving the full 64-bit key prevents stale generation lookups when texture slots are
+    /// freed and reused across frames.
+    pub fn push_instance(
+        &mut self,
+        key: SpriteSortKey,
+        texture_ffi: u64,
+        instance: SpriteInstance,
+    ) {
+        self.scratch_keys.push((key, texture_ffi, instance));
     }
 
     /// Updates the camera view-projection uniform buffer.
@@ -162,8 +175,9 @@ impl SpriteBatcher {
             return;
         }
 
-        // Sort instances by their 64-bit key (layer, order/Y, texture)
-        self.scratch_keys.sort_by_key(|(key, _)| *key);
+        // Sort instances by their 64-bit key (layer, order/Y, texture) then full generation key.
+        self.scratch_keys
+            .sort_by_key(|(key, tex_ffi, _)| (*key, *tex_ffi));
 
         let total_instances = self.scratch_keys.len();
 
@@ -179,17 +193,16 @@ impl SpriteBatcher {
             });
         }
 
-        // Build continuous batch ranges partitioned by (layer, order, texture) for exact interleaving.
-        let mut packed_instances = Vec::with_capacity(total_instances);
+        // Build continuous batch ranges partitioned by (layer, order, full texture FFI).
+        self.packed_instances.clear();
         let mut current_layer_order = self.scratch_keys[0].0.layer_and_order();
-        let mut current_texture_id = self.scratch_keys[0].0.texture_id();
+        let mut current_texture_id = self.scratch_keys[0].1;
         let mut start_idx = 0u32;
         let mut count = 0u32;
 
-        for (idx, (key, instance)) in self.scratch_keys.iter().enumerate() {
+        for (idx, (key, tex_id, instance)) in self.scratch_keys.iter().enumerate() {
             let layer_order = key.layer_and_order();
-            let tex_id = key.texture_id();
-            if layer_order != current_layer_order || tex_id != current_texture_id {
+            if layer_order != current_layer_order || *tex_id != current_texture_id {
                 self.batches.push(SpriteBatch {
                     sort_layer_order: current_layer_order,
                     texture_id: current_texture_id,
@@ -197,11 +210,11 @@ impl SpriteBatcher {
                     instance_count: count,
                 });
                 current_layer_order = layer_order;
-                current_texture_id = tex_id;
+                current_texture_id = *tex_id;
                 start_idx = idx as u32;
                 count = 0;
             }
-            packed_instances.push(*instance);
+            self.packed_instances.push(*instance);
             count += 1;
         }
 
@@ -217,7 +230,7 @@ impl SpriteBatcher {
         queue.write_buffer(
             &self.instance_buffer,
             0,
-            bytemuck::cast_slice(&packed_instances),
+            bytemuck::cast_slice(&self.packed_instances),
         );
     }
 
@@ -249,7 +262,7 @@ impl SpriteBatcher {
         batch_idx: usize,
         lookup_texture: F,
     ) where
-        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+        F: Fn(u64) -> Option<&'a wgpu::BindGroup>,
     {
         let Some(batch) = self.batches.get(batch_idx) else {
             return;
@@ -265,14 +278,15 @@ impl SpriteBatcher {
 
     /// Renders all batches into the provided render pass.
     ///
-    /// The `lookup_texture` closure retrieves the texture bind group corresponding to a texture id.
+    /// The `lookup_texture` closure retrieves the texture bind group corresponding to a full
+    /// 64-bit `slotmap` FFI texture key.
     pub fn render<'a, F>(
         &'a self,
         rpass: &mut wgpu::RenderPass<'a>,
         pipeline: &'a Sprite2DPipeline,
         lookup_texture: F,
     ) where
-        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+        F: Fn(u64) -> Option<&'a wgpu::BindGroup>,
     {
         if self.batches.is_empty() {
             return;
