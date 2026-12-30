@@ -8,12 +8,12 @@
 //! Strictly adheres to Rule 1.6 (zero imperative `let` statements) and Rule 5.3 (`<= 16` spaces).
 
 use ae_plugin_api::{
-    AssetHandle, LineCrossSection, LinePointAttributes, LineRenderer, LineTextureMode, WidthKey,
+    LineCrossSection, LinePointAttributes, LineRenderer, LineTextureMode, WidthKey,
 };
 use irisui::core::StackString;
 use irisui::prelude::*;
 
-use super::card::{draw_slot_row, draw_u8_field};
+use super::card::{draw_slot_row, draw_u8_field, fmt_asset_handle};
 use super::mapping;
 use crate::ui::iris_bridge::inspector::fields;
 
@@ -26,10 +26,6 @@ fn fmt_count_label(prefix: &str, count: usize) -> StackString<32> {
 
 fn fmt_indexed_label(prefix: &str, idx: usize) -> StackString<16> {
     StackString::from_args(format_args!("{prefix}{idx}"))
-}
-
-fn fmt_asset_handle(h: AssetHandle) -> StackString<32> {
-    StackString::from_args(format_args!("Tex #{}", h.as_ffi_u32()))
 }
 
 /// Draws the `"Cross Section"` selector and active parameter controls.

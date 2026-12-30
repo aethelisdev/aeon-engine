@@ -216,7 +216,7 @@ fn draw_slot_row_inner<T: Copy>(
     });
 }
 
-fn fmt_asset_handle(h: ae_plugin_api::AssetHandle) -> StackString<32> {
+pub(crate) fn fmt_asset_handle(h: ae_plugin_api::AssetHandle) -> StackString<32> {
     StackString::from_args(format_args!("Asset #{}", h.as_ffi_u32()))
 }
 
