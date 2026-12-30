@@ -57,13 +57,29 @@ pub struct SceneAssetParseRequest {
     pub world_label: String,
 }
 
-/// Collects and validates unique GLTF/texture asset paths referenced by decoded entities.
-pub fn collect_scene_asset_paths(
+/// Deduplicated, traversal-validated asset dependency paths extracted from scene records.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SceneAssetPathSet {
+    /// Unique validated model/mesh paths (including `LodGroup` tiers).
+    pub models: Vec<String>,
+    /// Unique validated texture paths (sprites and `LineRenderer` texture slots).
+    pub textures: Vec<String>,
+    /// Unique validated custom WGSL shader paths (`LineRenderer::custom_shader`).
+    pub shaders: Vec<String>,
+}
+
+/// Collects and validates unique model, texture, and custom shader paths referenced by `entities`.
+///
+/// # Errors
+/// Returns `InvalidData` on corrupted `SceneAssetBinding` records or `PermissionDenied` when any
+/// referenced path fails [`is_safe_path`].
+pub fn collect_scene_asset_path_set(
     entities: &[EntityRecord],
-) -> std::io::Result<(Vec<String>, Vec<String>)> {
+) -> std::io::Result<SceneAssetPathSet> {
     let binding_hash = component_type_hash(SCENE_ASSET_BINDING_TYPE);
     let mut unique_models = HashSet::new();
     let mut unique_textures = HashSet::new();
+    let mut unique_shaders = HashSet::new();
 
     for rec in entities {
         for comp in &rec.components {
@@ -103,13 +119,14 @@ pub fn collect_scene_asset_paths(
                 }
                 unique_textures.insert(line_tex);
             }
-            if let Some(lsp) = binding.line_shader_path
-                && !is_safe_path(&lsp)
-            {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    format!("Security Error: Unsafe line shader path detected: {lsp}"),
-                ));
+            if let Some(lsp) = binding.line_shader_path {
+                if !is_safe_path(&lsp) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!("Security Error: Unsafe line shader path detected: {lsp}"),
+                    ));
+                }
+                unique_shaders.insert(lsp);
             }
             if let Some(lg) = binding.lod_group {
                 if is_safe_path(&lg.lod_0_path) {
@@ -129,10 +146,19 @@ pub fn collect_scene_asset_paths(
         }
     }
 
-    Ok((
-        unique_models.into_iter().collect(),
-        unique_textures.into_iter().collect(),
-    ))
+    Ok(SceneAssetPathSet {
+        models: unique_models.into_iter().collect(),
+        textures: unique_textures.into_iter().collect(),
+        shaders: unique_shaders.into_iter().collect(),
+    })
+}
+
+/// Collects and validates unique GLTF/texture asset paths referenced by decoded entities.
+pub fn collect_scene_asset_paths(
+    entities: &[EntityRecord],
+) -> std::io::Result<(Vec<String>, Vec<String>)> {
+    let set = collect_scene_asset_path_set(entities)?;
+    Ok((set.models, set.textures))
 }
 
 /// Spawns a `rayon` background task that parses all models and textures referenced by a scene archive
@@ -199,7 +225,7 @@ mod tests {
             sprite_path: Some("assets/textures/albedo.png".to_string()),
             line_texture_path: None,
             line_uv1_texture_path: None,
-            line_shader_path: None,
+            line_shader_path: Some("assets/shaders/glow.wgsl".to_string()),
             lod_group: Some(SavedLodPaths {
                 lod_0_path: "assets/models/hero.glb".to_string(),
                 lod_1_path: Some("assets/models/hero_lod1.glb".to_string()),
@@ -212,11 +238,17 @@ mod tests {
             guid: ids.next_entity_guid(),
             parent_guid: None,
             components: vec![
-                ComponentRecord::from_value(SCENE_ASSET_BINDING_TYPE, 1, &binding_a)
-                    .expect("encode binding"),
+                ComponentRecord::from_value(
+                    SCENE_ASSET_BINDING_TYPE,
+                    ae_world::SCENE_ASSET_BINDING_SCHEMA_VERSION,
+                    &binding_a,
+                )
+                .expect("encode binding"),
             ],
         };
 
+        let set = collect_scene_asset_path_set(std::slice::from_ref(&rec_a)).expect("collect set");
+        assert_eq!(set.shaders, vec!["assets/shaders/glow.wgsl".to_string()]);
         let (models, textures) = collect_scene_asset_paths(&[rec_a]).expect("collect paths");
         assert_eq!(models.len(), 2);
         assert!(models.contains(&"assets/models/hero.glb".to_string()));

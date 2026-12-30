@@ -14,10 +14,12 @@ pub mod ingestion;
 pub mod pipeline;
 pub mod scanner;
 pub mod scene_assets;
+pub mod scene_preload;
 pub mod sprite_outline;
 pub mod thumbnails;
 pub mod types;
 pub mod ui_assets;
+pub mod vfs_world;
 
 pub use clip_import::{
     GltfClipImportOptions, ImportedClipResult, ImportedGltfAnimationBundle,
@@ -31,7 +33,13 @@ pub use pipeline::{
 };
 pub use scene_assets::{
     ParsedTextureEntry, ParsedTextureItem, PendingSceneData, SceneAssetParseRequest,
-    collect_scene_asset_paths, spawn_scene_asset_parse,
+    SceneAssetPathSet, collect_scene_asset_path_set, collect_scene_asset_paths,
+    spawn_scene_asset_parse,
+};
+pub use scene_preload::{
+    DecodedModelPayload, DecodedScenePayload, DecodedTexturePayload, DecodedVfsModel,
+    DecodedVfsShader, DecodedVfsTexture, MAX_PRELOAD_SHADER_BYTES, PreloadPhase, PreloadProgress,
+    ScenePreloadHandle, VfsScenePreloadRequest, spawn_vfs_scene_preload,
 };
 pub use sprite_outline::{
     SpriteOutlineConfig, build_sprite_outline_shape, extract_sprite_alpha_outlines,
@@ -60,3 +68,4 @@ pub use ui_assets::{
     save_ui_locale_table, save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree,
     scan_ui_asset_usage_graph, stable_design_id, write_imported_design_bundle,
 };
+pub use vfs_world::{MAX_SCENE_ENTITIES, MAX_SCENE_FILE_SIZE, decode_world_document_from_vfs};
