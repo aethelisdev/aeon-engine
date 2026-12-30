@@ -215,6 +215,10 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
             ..Default::default()
         }),
     );
+    registry.register_handler(
+        TypedComponentHandler::<LineRenderer>::with_default("LineRenderer", LineRenderer::default)
+            .with_schema_version(LINE_RENDERER_SCHEMA_VERSION),
+    );
     registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
     registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);

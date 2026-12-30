@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Unit tests verifying [`LineRenderer`] invariants, curve/gradient sampling, cache contracts,
+//! serialization round-trips, and `ComponentRegistry` integration.
+
+use super::*;
+use crate::registry::engine_component_registry;
+use ae_ecs::World;
+
+#[test]
+fn test_width_curve_linear_hermite_and_negative_inputs() {
+    let linear = LineWidthCurve::endpoints(2.0, 6.0);
+    assert!((linear.sample(0.0) - 2.0).abs() < 1e-6);
+    assert!((linear.sample(0.25) - 3.0).abs() < 1e-6);
+    assert!((linear.sample(1.0) - 6.0).abs() < 1e-6);
+    // Out-of-range and non-finite inputs clamp deterministically.
+    assert!((linear.sample(-5.0) - 2.0).abs() < 1e-6);
+    assert!((linear.sample(9.0) - 6.0).abs() < 1e-6);
+    assert!((linear.sample(f32::NAN) - 2.0).abs() < 1e-6);
+
+    // Cubic Hermite golden reference: p0=0, m0=4, p1=1, m1=0 at t=0.5:
+    // h00=0.5, h10=0.125, h01=0.5, h11=-0.125 => 0.5*0 + 0.125*4 + 0.5*1 + 0 = 1.0.
+    let hermite = LineWidthCurve {
+        keys: vec![
+            WidthKey {
+                t: 0.0,
+                value: 0.0,
+                in_tangent: 0.0,
+                out_tangent: 4.0,
+            },
+            WidthKey {
+                t: 1.0,
+                value: 1.0,
+                in_tangent: 0.0,
+                out_tangent: 0.0,
+            },
+        ],
+    };
+    assert!((hermite.sample(0.5) - 1.0).abs() < 1e-5);
+
+    // Unsorted / negative / NaN keys sanitize cleanly.
+    let mut dirty = LineWidthCurve {
+        keys: vec![
+            WidthKey::new(1.5, -3.0),
+            WidthKey::new(f32::NAN, f32::INFINITY),
+        ],
+    };
+    dirty.sanitize();
+    assert_eq!(dirty.keys[0].t, 0.0);
+    assert_eq!(dirty.keys[0].value, 1.0);
+    assert_eq!(dirty.keys[1].t, 1.0);
+    assert_eq!(dirty.keys[1].value, 0.0);
+
+    // Empty curve falls back to neutral 1.0.
+    let empty = LineWidthCurve { keys: Vec::new() };
+    assert_eq!(empty.sample(0.5), 1.0);
+}
+
+#[test]
+fn test_color_gradient_sampling_and_sanitization() {
+    let grad = LineColorGradient::endpoints([1.0, 0.0, 0.0, 1.0], [0.0, 2.0, 1.0, 0.0]);
+    let mid = grad.sample(0.5);
+    assert!((mid[0] - 0.5).abs() < 1e-6);
+    assert!((mid[1] - 1.0).abs() < 1e-6); // HDR green preserved (> 1.0).
+    assert!((mid[2] - 0.5).abs() < 1e-6);
+    assert!((mid[3] - 0.5).abs() < 1e-6);
+
+    let mut dirty = LineColorGradient {
+        stops: vec![
+            ColorStop::new(0.8, [-1.0, 0.5, f32::NAN, 2.0]),
+            ColorStop::new(0.2, [0.2, 0.3, 0.4, -0.5]),
+        ],
+    };
+    dirty.sanitize();
+    assert_eq!(dirty.stops[0].t, 0.2);
+    assert_eq!(dirty.stops[0].color[3], 0.0);
+    assert_eq!(dirty.stops[1].t, 0.8);
+    assert_eq!(dirty.stops[1].color, [0.0, 0.5, 1.0, 1.0]);
+
+    let empty = LineColorGradient { stops: Vec::new() };
+    assert_eq!(empty.sample(0.3), [1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn test_static_cacheable_and_render_shadow_mode_contracts() {
+    let mut line = LineRenderer::default();
+    // Default alignment is View -> never statically cacheable.
+    assert!(!line.is_static_cacheable());
+
+    line.alignment = LineAlignment::TransformZ;
+    assert!(line.is_static_cacheable());
+
+    line.alignment = LineAlignment::ParallelTransport {
+        initial_normal: [0.0, 1.0, 0.0],
+    };
+    assert!(line.is_static_cacheable());
+
+    // Screen-space floor or ScreenPixels disables static cache to prevent stale width.
+    line.min_screen_width_px = 1.25;
+    assert!(!line.is_static_cacheable());
+    line.min_screen_width_px = 0.0;
+    line.width_mode = LineWidthMode::ScreenPixels;
+    assert!(!line.is_static_cacheable());
+
+    // Depth-writing vs transparent classification.
+    assert!(LineRenderMode::Opaque.writes_depth());
+    assert!(!LineRenderMode::Opaque.is_transparent());
+    assert!(LineRenderMode::Cutout { alpha_cutoff: 0.4 }.writes_depth());
+    assert_eq!(
+        LineRenderMode::Cutout { alpha_cutoff: 2.5 }.cutout_threshold(),
+        Some(1.0)
+    );
+    assert_eq!(
+        LineRenderMode::Cutout {
+            alpha_cutoff: f32::NAN
+        }
+        .cutout_threshold(),
+        Some(0.5)
+    );
+    assert!(LineRenderMode::Alpha.is_transparent());
+    assert!(LineRenderMode::Premultiplied.is_premultiplied_mode());
+    assert!(!LineRenderMode::Additive.is_premultiplied_mode());
+
+    // Shadow modes.
+    assert!(!LineShadowMode::Off.casts_shadows());
+    assert!(LineShadowMode::TwoSided.is_two_sided_shadow());
+    assert!(LineShadowMode::ShadowsOnly.is_shadows_only());
+}
+
+#[test]
+fn test_revision_bump_structural_hash_and_repeat_sampler_rules() {
+    let mut line = LineRenderer::default();
+    let h0 = line.structural_geometry_hash();
+    let r0 = line.geometry_revision;
+
+    // Shader-only uniforms must NOT alter structural_geometry_hash.
+    line.uv_scroll = [1.5, 0.0];
+    line.emissive_intensity = 4.0;
+    line.shadow_bias = 0.01;
+    line.sorting_fudge = -2.0;
+    assert_eq!(line.structural_geometry_hash(), h0);
+    assert!(line.requires_repeat_u_sampler());
+
+    line.uv_scroll = [0.0, 0.0];
+    assert!(!line.requires_repeat_u_sampler());
+    line.texture_mode = LineTextureMode::Tile {
+        units_per_repeat: 2.0,
+    };
+    assert!(line.requires_repeat_u_sampler());
+
+    // Geometry mutations bump revision and change structural hash.
+    line.push_point([1.0, 2.0, 3.0]);
+    assert_eq!(line.geometry_revision, r0 + 1);
+    assert_ne!(line.structural_geometry_hash(), h0);
+    assert!(!line.set_point(99, [0.0, 0.0, 0.0]));
+    assert!(line.set_point(0, [4.0, 5.0, 6.0]));
+    assert_eq!(line.geometry_revision, r0 + 2);
+}
+
+#[test]
+fn test_sanitize_clamps_malformed_parameters() {
+    let mut line = LineRenderer {
+        width_multiplier: -2.0,
+        min_screen_width_px: f32::NEG_INFINITY,
+        emissive_intensity: f32::NAN,
+        shadow_bias: -1.0,
+        depth_fade_distance: -0.5,
+        sorting_fudge: f32::INFINITY,
+        edge_softness_px: -3.0,
+        texture_scale: [f32::NAN, 2.0],
+        uv_scroll: [f32::INFINITY, -0.25],
+        render_mode: LineRenderMode::Cutout { alpha_cutoff: -0.4 },
+        corner_style: LineCornerStyle::Round { segments: 99 },
+        cap_style: LineCapStyle::Round { segments: 0 },
+        texture_mode: LineTextureMode::Tile {
+            units_per_repeat: 0.0,
+        },
+        subdivision: LineSubdivision::CatmullRom {
+            subdivisions_per_segment: 0,
+            alpha: 5.0,
+        },
+        ..LineRenderer::default()
+    };
+    line.sanitize();
+    assert_eq!(line.width_multiplier, 0.0);
+    assert_eq!(line.min_screen_width_px, 0.0);
+    assert_eq!(line.emissive_intensity, 1.0);
+    assert_eq!(line.shadow_bias, 0.0);
+    assert_eq!(line.depth_fade_distance, 0.0);
+    assert_eq!(line.sorting_fudge, 0.0);
+    assert_eq!(line.edge_softness_px, 0.0);
+    assert_eq!(line.texture_scale, [1.0, 2.0]);
+    assert_eq!(line.uv_scroll, [0.0, -0.25]);
+    assert_eq!(
+        line.render_mode,
+        LineRenderMode::Cutout { alpha_cutoff: 0.0 }
+    );
+    assert_eq!(line.corner_style, LineCornerStyle::Round { segments: 16 });
+    assert_eq!(line.cap_style, LineCapStyle::Round { segments: 1 });
+    assert_eq!(
+        line.texture_mode,
+        LineTextureMode::Tile {
+            units_per_repeat: 1.0
+        }
+    );
+    assert_eq!(
+        line.subdivision,
+        LineSubdivision::CatmullRom {
+            subdivisions_per_segment: 1,
+            alpha: 1.0
+        }
+    );
+}
+
+#[test]
+fn test_component_registry_roundtrip_and_serialization() {
+    let handler = engine_component_registry()
+        .get_by_name("LineRenderer")
+        .expect("LineRenderer must be registered in engine_component_registry");
+    assert_eq!(handler.schema_version(), LINE_RENDERER_SCHEMA_VERSION);
+
+    let mut src_world = World::new();
+    let src = src_world.spawn(());
+    handler
+        .add_default(&mut src_world, src)
+        .expect("add_default must succeed");
+    src_world
+        .mutate::<LineRenderer, _>(src, |l| {
+            l.set_points(vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0]]);
+            l.render_mode = LineRenderMode::Cutout { alpha_cutoff: 0.35 };
+            l.shadow_mode = LineShadowMode::TwoSided;
+            l.alignment = LineAlignment::ParallelTransport {
+                initial_normal: [0.0, 1.0, 0.0],
+            };
+            l.texture_is_premultiplied = true;
+            l.texture_scale = [2.0, 0.5];
+            l.geometry_revision = 42;
+        })
+        .expect("mutate LineRenderer");
+
+    let bytes = handler
+        .capture(&src_world, src)
+        .expect("capture LineRenderer");
+    let mut dst_world = World::new();
+    let dst = dst_world.spawn(());
+    handler
+        .apply_versioned(&mut dst_world, dst, LINE_RENDERER_SCHEMA_VERSION, &bytes)
+        .expect("apply_versioned LineRenderer");
+
+    let restored = dst_world
+        .get_cloned::<LineRenderer>(dst)
+        .expect("restored LineRenderer");
+    assert_eq!(restored.points, vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0]]);
+    assert_eq!(
+        restored.render_mode,
+        LineRenderMode::Cutout { alpha_cutoff: 0.35 }
+    );
+    assert_eq!(restored.shadow_mode, LineShadowMode::TwoSided);
+    assert!(restored.texture_is_premultiplied);
+    assert_eq!(restored.texture_scale, [2.0, 0.5]);
+    // geometry_revision is skipped during serialization.
+    assert_eq!(restored.geometry_revision, 0);
+
+    // Negative: malformed bytes safely error without attaching component.
+    let bad = dst_world.spawn(());
+    assert!(
+        handler
+            .apply_versioned(&mut dst_world, bad, LINE_RENDERER_SCHEMA_VERSION, &[0xFF])
+            .is_err()
+    );
+    assert!(!dst_world.has::<LineRenderer>(bad));
+
+    // Serde JSON backward-compat defaults from empty object.
+    let from_empty: LineRenderer = serde_json::from_str("{}").expect("empty JSON defaults");
+    assert!(from_empty.enabled);
+    assert_eq!(from_empty.render_mode, LineRenderMode::Alpha);
+}

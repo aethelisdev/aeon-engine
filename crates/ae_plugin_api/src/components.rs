@@ -6,6 +6,7 @@
 pub mod animator;
 pub mod camera;
 pub mod gameplay;
+pub mod line_renderer;
 pub mod material;
 pub mod physics;
 pub mod physics_2d;
@@ -23,6 +24,7 @@ pub mod ui;
 pub use animator::*;
 pub use camera::*;
 pub use gameplay::*;
+pub use line_renderer::*;
 pub use material::*;
 pub use physics::*;
 pub use physics_2d::*;
