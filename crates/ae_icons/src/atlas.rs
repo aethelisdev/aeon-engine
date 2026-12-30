@@ -572,6 +572,66 @@ pub const ICON_ANCHOR_LAYER: u32 = 100;
 /// Nautical anchor layout constraint icon - Slot 100.
 pub const ICON_ANCHOR: [f32; 4] = layer_uv(ICON_ANCHOR_LAYER);
 
+/// Slot index for the map pin world-anchor icon (`pin.svg`).
+pub const ICON_PIN_LAYER: u32 = 101;
+/// Map pin world-anchor icon - Slot 101.
+pub const ICON_PIN: [f32; 4] = layer_uv(ICON_PIN_LAYER);
+
+/// Slot index for the pennant flag icon (`flag.svg`).
+pub const ICON_FLAG_LAYER: u32 = 102;
+/// Pennant flag marker icon - Slot 102.
+pub const ICON_FLAG: [f32; 4] = layer_uv(ICON_FLAG_LAYER);
+
+/// Slot index for the dual sine wave icon (`wave.svg`).
+pub const ICON_WAVE_LAYER: u32 = 103;
+/// Dual sine wave fluid/signal icon - Slot 103.
+pub const ICON_WAVE: [f32; 4] = layer_uv(ICON_WAVE_LAYER);
+
+/// Slot index for the horizontal fog/mist icon (`fog.svg`).
+pub const ICON_FOG_LAYER: u32 = 104;
+/// Horizontal mist/fog atmospheric icon - Slot 104.
+pub const ICON_FOG: [f32; 4] = layer_uv(ICON_FOG_LAYER);
+
+/// Slot index for the mobile phone viewport icon (`mobile.svg`).
+pub const ICON_MOBILE_LAYER: u32 = 105;
+/// Vertical mobile phone viewport icon - Slot 105.
+pub const ICON_MOBILE: [f32; 4] = layer_uv(ICON_MOBILE_LAYER);
+
+/// Slot index for the tablet viewport icon (`tablet.svg`).
+pub const ICON_TABLET_LAYER: u32 = 106;
+/// Wide tablet viewport icon - Slot 106.
+pub const ICON_TABLET: [f32; 4] = layer_uv(ICON_TABLET_LAYER);
+
+/// Slot index for the widescreen television viewport icon (`tv.svg`).
+pub const ICON_TV_LAYER: u32 = 107;
+/// Widescreen television viewport icon - Slot 107.
+pub const ICON_TV: [f32; 4] = layer_uv(ICON_TV_LAYER);
+
+/// Slot index for the faceted diamond gem icon (`gem.svg`).
+pub const ICON_GEM_LAYER: u32 = 108;
+/// Faceted diamond gem experimental/feature icon - Slot 108.
+pub const ICON_GEM: [f32; 4] = layer_uv(ICON_GEM_LAYER);
+
+/// Slot index for the crossed scissors cutout icon (`cut.svg`).
+pub const ICON_CUT_LAYER: u32 = 109;
+/// Crossed scissors cutout/mask icon - Slot 109.
+pub const ICON_CUT: [f32; 4] = layer_uv(ICON_CUT_LAYER);
+
+/// Slot index for the crystal sphere material icon (`crystal.svg`).
+pub const ICON_CRYSTAL_LAYER: u32 = 110;
+/// Crystal sphere material/shader icon - Slot 110.
+pub const ICON_CRYSTAL: [f32; 4] = layer_uv(ICON_CRYSTAL_LAYER);
+
+/// Slot index for the staggered brick roughness icon (`roughness.svg`).
+pub const ICON_ROUGHNESS_LAYER: u32 = 111;
+/// Staggered brick roughness/surface icon - Slot 111.
+pub const ICON_ROUGHNESS: [f32; 4] = layer_uv(ICON_ROUGHNESS_LAYER);
+
+/// Slot index for the right-pointing arrow icon (`arrow_right.svg`).
+pub const ICON_ARROW_RIGHT_LAYER: u32 = 112;
+/// Bold right-pointing arrow transition/velocity icon - Slot 112.
+pub const ICON_ARROW_RIGHT: [f32; 4] = layer_uv(ICON_ARROW_RIGHT_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;

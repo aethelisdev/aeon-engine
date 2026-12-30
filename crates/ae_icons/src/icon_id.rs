@@ -216,6 +216,30 @@ pub enum IconId {
     Shadow = 99,
     /// Nautical anchor layout constraint icon.
     Anchor = 100,
+    /// Map pin world-anchor icon.
+    Pin = 101,
+    /// Pennant flag marker icon.
+    Flag = 102,
+    /// Dual sine wave fluid/signal icon.
+    Wave = 103,
+    /// Horizontal mist/fog atmospheric icon.
+    Fog = 104,
+    /// Vertical mobile phone viewport icon.
+    Mobile = 105,
+    /// Wide tablet viewport icon.
+    Tablet = 106,
+    /// Widescreen television viewport icon.
+    Tv = 107,
+    /// Faceted diamond gem experimental/feature icon.
+    Gem = 108,
+    /// Crossed scissors cutout/mask icon.
+    Cut = 109,
+    /// Crystal sphere material/shader icon.
+    Crystal = 110,
+    /// Staggered brick roughness/surface icon.
+    Roughness = 111,
+    /// Bold right-pointing arrow transition/velocity icon.
+    ArrowRight = 112,
 }
 
 macro_rules! icon_manifest {
@@ -377,4 +401,16 @@ icon_manifest! {
     Cloud => ("cloud", false, Some(16)),
     Shadow => ("shadow", false, Some(16)),
     Anchor => ("anchor", false, Some(16)),
+    Pin => ("pin", false, Some(16)),
+    Flag => ("flag", false, Some(16)),
+    Wave => ("wave", false, Some(16)),
+    Fog => ("fog", false, Some(16)),
+    Mobile => ("mobile", false, Some(16)),
+    Tablet => ("tablet", false, Some(16)),
+    Tv => ("tv", false, Some(16)),
+    Gem => ("gem", false, Some(16)),
+    Cut => ("cut", false, Some(16)),
+    Crystal => ("crystal", false, Some(16)),
+    Roughness => ("roughness", false, Some(16)),
+    ArrowRight => ("arrow_right", false, Some(16)),
 }
