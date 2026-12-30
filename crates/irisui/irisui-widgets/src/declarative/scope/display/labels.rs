@@ -717,8 +717,10 @@ impl<'a> UiScope<'a> {
         self.container_named(
             name,
             Style::new()
-                .padding_insets(Insets::new(24.0, 16.0, 24.0, 16.0))
-                .background(Color::rgba(0.0, 0.0, 0.0, 0.0)),
+                .flex_col()
+                .align_items(AlignItems::Stretch)
+                .min_width(0.0)
+                .padding_insets(Insets::new(16.0, 12.0, 16.0, 12.0)),
             |scope| {
                 scope.label_styled_passive(
                     "EmptyNoticeLabel",
@@ -726,7 +728,7 @@ impl<'a> UiScope<'a> {
                     12.0,
                     Color::rgba(0.50, 0.53, 0.60, 1.0),
                     TextAlign::Center,
-                    Style::new(),
+                    Style::new().min_width(0.0).flex_shrink(1.0),
                 );
             },
         );
