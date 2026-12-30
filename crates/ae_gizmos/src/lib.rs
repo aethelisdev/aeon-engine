@@ -22,8 +22,8 @@ pub use debug_shapes::{
 };
 pub use gizmo_2d::{ActiveAxis2D, Gizmo2D, Gizmo2DDelta, Gizmo2DScreenMetrics};
 pub use line_edit::{
-    LineEditMode, LineEditTool, LineHandle, LineOverlayParams, build_line_edit_overlay,
-    build_line_selection_outline,
+    LineEditMode, LineEditTool, LineHandle, LineOverlayParams, build_line_append_preview,
+    build_line_edit_overlay, build_line_selection_outline, build_marquee_box_overlay,
 };
 pub use physics_2d_handles::{Physics2DGizmoTool, Physics2DHandle, Physics2DHandleKind};
 pub use scene_view::{SceneNavigationGizmo, SceneViewSnap};

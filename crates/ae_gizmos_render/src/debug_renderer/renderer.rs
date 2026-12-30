@@ -273,6 +273,46 @@ impl DebugRenderer {
             self.cached_view_proj = Some(vp);
         }
     }
+
+    /// Uploads only an explicit line vertex slice (no ECS collider collection), ideal for
+    /// always-on-top post-tonemap editor overlays such as `LineRenderer` edit handles and
+    /// selection marquees.
+    pub fn upload_lines_only(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_proj: cgmath::Matrix4<f32>,
+        lines: &[DebugLineVertex],
+    ) {
+        let vp: [[f32; 4]; 4] = view_proj.into();
+        let paired_len = lines.len() & !1;
+        if paired_len == 0 {
+            self.vertex_count = 0;
+            self.last_had_dynamic_lines = false;
+            return;
+        }
+        if paired_len > self.buffer_capacity {
+            self.buffer_capacity = paired_len.next_power_of_two();
+            self.vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Debug Vertex Buffer"),
+                size: (std::mem::size_of::<DebugLineVertex>() * self.buffer_capacity)
+                    as wgpu::BufferAddress,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        queue.write_buffer(
+            &self.vertex_buffer,
+            0,
+            bytemuck::cast_slice(&lines[..paired_len]),
+        );
+        self.vertex_count = paired_len as u32;
+        self.last_had_dynamic_lines = true;
+        if self.cached_view_proj != Some(vp) {
+            queue.write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&vp));
+            self.cached_view_proj = Some(vp);
+        }
+    }
 }
 
 pub(super) fn build_debug_line_pipeline(

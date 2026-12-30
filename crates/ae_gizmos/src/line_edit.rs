@@ -10,5 +10,8 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
-pub use overlay::{LineOverlayParams, build_line_edit_overlay, build_line_selection_outline};
+pub use overlay::{
+    LineOverlayParams, build_line_append_preview, build_line_edit_overlay,
+    build_line_selection_outline, build_marquee_box_overlay,
+};
 pub use state::{LineEditMode, LineEditTool, LineHandle};

@@ -162,6 +162,14 @@ pub fn build_line_edit_overlay(params: &LineOverlayParams<'_>, out: &mut Vec<Deb
                 push_dashed_segment(out, handles[i], handles[i + 1], COLOR_SIMPLIFY_REMOVE, 6);
             }
         }
+        if params.closed_loop && handles.len() >= 3 {
+            let last = handles.len() - 1;
+            if params.simplify_removed.binary_search(&last).is_ok()
+                || params.simplify_removed.binary_search(&0).is_ok()
+            {
+                push_dashed_segment(out, handles[last], handles[0], COLOR_SIMPLIFY_REMOVE, 6);
+            }
+        }
     }
 
     let safe_half = if params.handle_size.is_finite() {
@@ -180,5 +188,30 @@ pub fn build_line_edit_overlay(params: &LineOverlayParams<'_>, out: &mut Vec<Deb
             COLOR_HANDLE_DEFAULT
         };
         push_octahedron_handle(out, pt, safe_half, color);
+    }
+}
+
+/// Emits a wireframe preview crosshair at `center` for `ContinuousAppend` live snap placement.
+pub fn build_line_append_preview(
+    center: [f32; 3],
+    prev_point: Option<[f32; 3]>,
+    handle_size: f32,
+    out: &mut Vec<DebugLineVertex>,
+) {
+    let safe_half = if handle_size.is_finite() {
+        handle_size.max(0.01)
+    } else {
+        0.08
+    };
+    if let Some(prev) = prev_point {
+        push_dashed_segment(out, prev, center, COLOR_HANDLE_HOVER, 6);
+    }
+    push_octahedron_handle(out, center, safe_half, COLOR_HANDLE_HOVER);
+}
+
+/// Emits a 4-edge wireframe marquee box connecting world-space corner points `[TL, TR, BR, BL]`.
+pub fn build_marquee_box_overlay(corners: [[f32; 3]; 4], out: &mut Vec<DebugLineVertex>) {
+    for i in 0..4 {
+        push_segment(out, corners[i], corners[(i + 1) % 4], COLOR_OUTLINE);
     }
 }

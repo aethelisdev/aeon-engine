@@ -88,3 +88,51 @@ fn test_line_edit_overlay_emits_outline_cage_handles_and_red_simplify_preview() 
     );
     assert!(empty.is_empty());
 }
+
+#[test]
+fn test_linear_closed_loop_simplify_closing_segment_and_marquee_helpers() {
+    let mut out = Vec::new();
+    let cage = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1.5, 0.0]];
+    let params = LineOverlayParams {
+        spine_points: &cage,
+        control_cage: None,
+        closed_loop: true,
+        selected_points: &[],
+        hovered_point: None,
+        simplify_removed: &[0],
+        handle_size: 0.1,
+    };
+    build_line_edit_overlay(&params, &mut out);
+    let red_verts = out
+        .iter()
+        .filter(|v| v.color[0] > 0.9 && v.color[1] < 0.3)
+        .count();
+    // 2 dashed segments touch index 0 (0->1 and closing 2->0) + handle 0 octahedron.
+    assert!(red_verts >= 2 * 6 + 24);
+
+    out.clear();
+    super::build_line_append_preview([1.0, 2.0, 0.0], Some([0.0, 0.0, 0.0]), 0.1, &mut out);
+    assert!(out.len() >= 24 + 6);
+
+    out.clear();
+    super::build_marquee_box_overlay(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        &mut out,
+    );
+    assert_eq!(out.len(), 8);
+
+    let mut tool = LineEditTool::new();
+    tool.sync_entity(Some(42));
+    assert!(tool.is_active_for(42));
+    assert!(!tool.is_active_for(99));
+    tool.begin_drag([1.0, 0.0, 0.0], vec![[0.0, 0.0, 0.0]]);
+    assert!(tool.dragging);
+    assert!(tool.cancel_or_exit_mode());
+    assert!(!tool.dragging);
+    assert_eq!(tool.end_drag(), None);
+}

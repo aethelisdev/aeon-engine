@@ -39,12 +39,22 @@ pub struct LineEditTool {
     pub hovered_point: Option<usize>,
     /// Whether selected handles are currently being dragged.
     pub dragging: bool,
+    /// Last world-space cursor position projected onto the active handle-drag plane.
+    pub drag_last_world: Option<[f32; 3]>,
+    /// Snapshot of original control points captured when a handle drag starts for atomic Undo.
+    pub drag_start_points: Option<Vec<[f32; 3]>>,
+    /// Live snapped world-space ghost position previewed during `ContinuousAppend`.
+    pub hover_preview_world: Option<[f32; 3]>,
     /// Screen-space drag start corner during box selection.
     pub box_select_start: Option<[f32; 2]>,
     /// Screen-space drag end corner during box selection.
     pub box_select_end: Option<[f32; 2]>,
     /// Active `Simplify` preview tolerance in world units (`None` disables preview).
     pub simplify_preview_tolerance: Option<f32>,
+    /// Cached `LineRenderer::geometry_revision` backing `simplify_removed_indices`.
+    pub simplify_cached_revision: Option<u64>,
+    /// Cached tolerance bit pattern backing `simplify_removed_indices`.
+    pub simplify_cached_tolerance_bits: Option<u32>,
     /// Sorted indices that would be removed if the active simplify preview is confirmed.
     pub simplify_removed_indices: Vec<usize>,
     /// Snaps appended/moved points onto the active editor grid interval.
@@ -68,14 +78,40 @@ impl LineEditTool {
             self.selected_points.clear();
             self.hovered_point = None;
             self.dragging = false;
+            self.drag_last_world = None;
+            self.drag_start_points = None;
+            self.hover_preview_world = None;
             self.box_select_start = None;
             self.box_select_end = None;
             self.simplify_preview_tolerance = None;
+            self.simplify_cached_revision = None;
+            self.simplify_cached_tolerance_bits = None;
             self.simplify_removed_indices.clear();
             if entity_bits.is_none() {
                 self.mode = LineEditMode::Off;
             }
         }
+    }
+
+    /// Returns `true` when this tool's cached selection belongs to `entity_bits`.
+    #[inline]
+    #[must_use]
+    pub fn is_active_for(&self, entity_bits: u64) -> bool {
+        self.active_entity_bits == Some(entity_bits)
+    }
+
+    /// Starts an interactive drag across currently selected control points.
+    pub fn begin_drag(&mut self, world_anchor: [f32; 3], original_points: Vec<[f32; 3]>) {
+        self.dragging = true;
+        self.drag_last_world = Some(world_anchor);
+        self.drag_start_points = Some(original_points);
+    }
+
+    /// Finishes an active drag and returns the original points snapshot for atomic Undo commit.
+    pub fn end_drag(&mut self) -> Option<Vec<[f32; 3]>> {
+        self.dragging = false;
+        self.drag_last_world = None;
+        self.drag_start_points.take()
     }
 
     /// Returns `true` when `index` is currently selected.
@@ -130,6 +166,8 @@ impl LineEditTool {
     pub fn clear_selection(&mut self) {
         self.selected_points.clear();
         self.dragging = false;
+        self.drag_last_world = None;
+        self.drag_start_points = None;
         self.box_select_start = None;
         self.box_select_end = None;
     }
@@ -138,6 +176,8 @@ impl LineEditTool {
     pub fn begin_continuous_append(&mut self) {
         self.mode = LineEditMode::ContinuousAppend;
         self.dragging = false;
+        self.drag_last_world = None;
+        self.drag_start_points = None;
         self.box_select_start = None;
         self.box_select_end = None;
     }
@@ -149,10 +189,13 @@ impl LineEditTool {
                 removed.sort_unstable();
                 removed.dedup();
                 self.simplify_preview_tolerance = Some(tol);
+                self.simplify_cached_tolerance_bits = Some(tol.to_bits());
                 self.simplify_removed_indices = removed;
             }
             None => {
                 self.simplify_preview_tolerance = None;
+                self.simplify_cached_revision = None;
+                self.simplify_cached_tolerance_bits = None;
                 self.simplify_removed_indices.clear();
             }
         }
@@ -161,6 +204,12 @@ impl LineEditTool {
     /// Cancels transient gestures (`box_select`, `simplify` preview) or exits `ContinuousAppend`
     /// on `Esc` / right-click, returning `true` if any state changed.
     pub fn cancel_or_exit_mode(&mut self) -> bool {
+        if self.dragging {
+            self.dragging = false;
+            self.drag_last_world = None;
+            self.drag_start_points = None;
+            return true;
+        }
         if self.box_select_start.is_some() || self.box_select_end.is_some() {
             self.box_select_start = None;
             self.box_select_end = None;
@@ -168,17 +217,21 @@ impl LineEditTool {
         }
         if self.simplify_preview_tolerance.is_some() {
             self.simplify_preview_tolerance = None;
+            self.simplify_cached_revision = None;
+            self.simplify_cached_tolerance_bits = None;
             self.simplify_removed_indices.clear();
             return true;
         }
         match self.mode {
             LineEditMode::ContinuousAppend => {
                 self.mode = LineEditMode::SelectPoints;
+                self.hover_preview_world = None;
                 true
             }
             LineEditMode::SelectPoints => {
                 self.mode = LineEditMode::Off;
                 self.dragging = false;
+                self.hover_preview_world = None;
                 true
             }
             LineEditMode::Off => false,
