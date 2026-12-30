@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Value types and SSOT sanitizers for `LineRenderer` scripting access across Rhai and WASM.
+//! Value types and single-pass SSOT sanitizers for `LineRenderer` scripting access.
 
 use ae_plugin_api::LineRenderer;
 
@@ -60,37 +60,39 @@ pub fn sanitize_line_point(point: [f32; 3]) -> Option<[f32; 3]> {
     (point[0].is_finite() && point[1].is_finite() && point[2].is_finite()).then_some(point)
 }
 
-/// Validates a contiguous slice of 3D control points against sandbox limits and finiteness.
+/// Validates an already-owned 3D point slice in place with zero extra heap allocation.
+#[inline]
 #[must_use]
-pub fn sanitize_line_points_3d(points: &[[f32; 3]], max_points: usize) -> Option<Vec<[f32; 3]>> {
-    if points.len() > max_points {
-        return None;
-    }
-    let mut out = Vec::with_capacity(points.len());
-    for &p in points {
-        out.push(sanitize_line_point(p)?);
-    }
-    Some(out)
+pub fn validate_line_points_3d(points: &[[f32; 3]], max_points: usize) -> bool {
+    points.len() <= max_points
+        && points
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
 }
 
-/// Validates a contiguous slice of 2D control points (`[x, y]`) paired with a finite `z` plane.
+/// Validates an already-owned 2D point slice and Z plane in place with zero extra heap allocation.
+#[inline]
+#[must_use]
+pub fn validate_line_points_2d(points: &[[f32; 2]], z: f32, max_points: usize) -> bool {
+    points.len() <= max_points
+        && z.is_finite()
+        && points.iter().all(|p| p[0].is_finite() && p[1].is_finite())
+}
+
+/// Validates a contiguous slice of 3D control points and returns an owned copy.
+#[must_use]
+pub fn sanitize_line_points_3d(points: &[[f32; 3]], max_points: usize) -> Option<Vec<[f32; 3]>> {
+    validate_line_points_3d(points, max_points).then(|| points.to_vec())
+}
+
+/// Validates a contiguous slice of 2D control points (`[x, y]`) and returns an owned copy.
 #[must_use]
 pub fn sanitize_line_points_2d(
     points: &[[f32; 2]],
     z: f32,
     max_points: usize,
 ) -> Option<Vec<[f32; 2]>> {
-    if points.len() > max_points || !z.is_finite() {
-        return None;
-    }
-    let mut out = Vec::with_capacity(points.len());
-    for &p in points {
-        if !p[0].is_finite() || !p[1].is_finite() {
-            return None;
-        }
-        out.push(p);
-    }
-    Some(out)
+    validate_line_points_2d(points, z, max_points).then(|| points.to_vec())
 }
 
 /// Validates a finite non-negative ribbon width multiplier.

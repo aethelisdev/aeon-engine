@@ -287,6 +287,27 @@ fn sprite_set_sorting(entity, layer, order) {}
 fn sprite_set_uv_rect(entity, u0, v0, u1, v1) {}
 fn sprite_get_uv_rect(entity) {}
 
+// --- Unified 2D / 3D Line Renderer Controls ---
+fn line_set_enabled(entity, enabled) {}
+fn line_set_points(entity, points_vec3) {}
+fn line_set_points_2d(entity, points_vec2, z) {}
+fn line_set_point(entity, index, point_vec3) {}
+fn line_set_width_multiplier(entity, width) {}
+fn line_set_uv_scroll(entity, u, v) {}
+fn line_set_emissive_intensity(entity, intensity) {}
+fn line_set_closed_loop(entity, closed) {}
+fn line_set_sorting(entity, layer, order) {}
+fn line_bake_to_model(source_entity, target_entity) {}
+fn line_bake_to_collider_2d(entity, tolerance) {}
+fn line_get_enabled(entity) {}
+fn line_get_point_count(entity) {}
+fn line_get_width_multiplier(entity) {}
+fn line_get_closed_loop(entity) {}
+fn line_get_uv_scroll(entity) {}
+fn line_get_emissive_intensity(entity) {}
+fn line_get_sorting_layer(entity) {}
+fn line_get_order_in_layer(entity) {}
+
 // --- Signals & Deterministic Timers ---
 fn send_signal(target_entity, signal_name, p0, p1, p2, p3) {}
 fn broadcast_signal(signal_name, p0, p1, p2, p3) {}

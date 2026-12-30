@@ -115,6 +115,11 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "line_get_enabled",
     "line_get_point_count",
     "line_get_width_multiplier",
+    "line_get_closed_loop",
+    "line_get_uv_scroll",
+    "line_get_emissive_intensity",
+    "line_get_sorting_layer",
+    "line_get_order_in_layer",
     "is_audio_channel_playing",
     "ui_vm_get_bool",
     "ui_vm_get_int",
@@ -569,21 +574,33 @@ fn execute_host_query(
                 .read
                 .extensions
                 .and_then(|ext| ext.get::<ae_scripting::LineReadCache>());
+            let guard = sink.lock().ok();
+            let shadow = guard.as_ref().map(|g| g.line_shadow());
+            let snap = |e| ae_scripting::resolve_line_snapshot(e, cache, shadow);
             match lq {
-                crate::api::line::RhaiLineQuery::Enabled(e) => RhaiHostQueryResult::OptBool(
-                    cache.and_then(|c| c.snapshot(e)).map(|s| s.enabled),
-                ),
-                crate::api::line::RhaiLineQuery::PointCount(e) => RhaiHostQueryResult::Int(
-                    cache
-                        .and_then(|c| c.snapshot(e))
-                        .map_or(-1, |s| s.point_count as i64),
-                ),
+                crate::api::line::RhaiLineQuery::Enabled(e) => {
+                    RhaiHostQueryResult::OptBool(snap(e).map(|s| s.enabled))
+                }
+                crate::api::line::RhaiLineQuery::PointCount(e) => {
+                    RhaiHostQueryResult::Int(snap(e).map_or(-1, |s| s.point_count as i64))
+                }
                 crate::api::line::RhaiLineQuery::WidthMultiplier(e) => {
-                    RhaiHostQueryResult::OptFloat(
-                        cache
-                            .and_then(|c| c.snapshot(e))
-                            .map(|s| s.width_multiplier),
-                    )
+                    RhaiHostQueryResult::OptFloat(snap(e).map(|s| s.width_multiplier))
+                }
+                crate::api::line::RhaiLineQuery::ClosedLoop(e) => {
+                    RhaiHostQueryResult::OptBool(snap(e).map(|s| s.closed_loop))
+                }
+                crate::api::line::RhaiLineQuery::UvScroll(e) => {
+                    RhaiHostQueryResult::OptVec2(snap(e).map(|s| s.uv_scroll))
+                }
+                crate::api::line::RhaiLineQuery::EmissiveIntensity(e) => {
+                    RhaiHostQueryResult::OptFloat(snap(e).map(|s| s.emissive_intensity))
+                }
+                crate::api::line::RhaiLineQuery::SortingLayer(e) => {
+                    RhaiHostQueryResult::OptInt(snap(e).map(|s| s.sorting_layer))
+                }
+                crate::api::line::RhaiLineQuery::OrderInLayer(e) => {
+                    RhaiHostQueryResult::OptInt(snap(e).map(|s| s.order_in_layer))
                 }
             }
         }

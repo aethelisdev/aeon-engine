@@ -28,9 +28,10 @@ pub use audio::{
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
 pub use line::{
-    LineReadCache, LineScriptCommand, LineSnapshot, MAX_LINE_POINTS_PER_CALL,
-    sanitize_line_emissive, sanitize_line_point, sanitize_line_points_2d, sanitize_line_points_3d,
-    sanitize_line_tolerance, sanitize_line_uv_scroll, sanitize_line_width,
+    LineEntityShadow, LineReadCache, LineScriptCommand, LineSnapshot, LineWriteShadow,
+    MAX_LINE_POINTS_PER_CALL, resolve_line_snapshot, sanitize_line_emissive, sanitize_line_point,
+    sanitize_line_points_2d, sanitize_line_points_3d, sanitize_line_tolerance,
+    sanitize_line_uv_scroll, sanitize_line_width, validate_line_points_2d, validate_line_points_3d,
 };
 pub use physics_2d::{
     DynamicJointKind2D, DynamicJointScriptSpec2D, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE,

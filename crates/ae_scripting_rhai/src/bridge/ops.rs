@@ -8,7 +8,7 @@ pub use super::query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::BatchTransform;
 use ae_scripting::{
-    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, LineScriptCommand,
+    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, LineScriptCommand, LineWriteShadow,
     Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
     SpriteScriptCommand, SpriteWriteShadow, SymbolId, UiScriptCommand, UiWriteShadow,
     animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
@@ -226,6 +226,7 @@ pub struct RhaiCommandSink {
     timer_actions: Vec<RhaiTimerAction>,
     physics_2d_shadow: Physics2DWriteShadow,
     sprite_shadow: SpriteWriteShadow,
+    line_shadow: LineWriteShadow,
     animator_shadow: AnimatorWriteShadow,
     audio_shadow: AudioWriteShadow,
     ui_shadow: UiWriteShadow,
@@ -239,7 +240,7 @@ impl RhaiCommandSink {
         match op {
             RhaiDeferredOp::Physics2D(ref cmd) => self.physics_2d_shadow.record_command(cmd),
             RhaiDeferredOp::Sprite(ref cmd) => self.sprite_shadow.record_command(cmd),
-            RhaiDeferredOp::Line(_) => {}
+            RhaiDeferredOp::Line(ref cmd) => self.line_shadow.record_command(cmd),
             RhaiDeferredOp::Ui(ref cmd) => self.ui_shadow.record_command(cmd),
             RhaiDeferredOp::AnimSetFloat {
                 entity_bits,
@@ -322,6 +323,17 @@ impl RhaiCommandSink {
     /// Clears the per-tick sprite write-through shadow after tick flush or mode reset.
     pub fn clear_sprite_shadow(&mut self) {
         self.sprite_shadow.clear();
+    }
+
+    /// Returns read access to the per-lane line write-through shadow.
+    #[must_use]
+    pub const fn line_shadow(&self) -> &LineWriteShadow {
+        &self.line_shadow
+    }
+
+    /// Clears the per-tick line write-through shadow after tick flush or mode reset.
+    pub fn clear_line_shadow(&mut self) {
+        self.line_shadow.clear();
     }
 
     /// Returns read-only access to per-lane audio channel write-through shadow.

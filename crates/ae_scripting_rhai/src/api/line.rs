@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Rhai bindings for `LineRenderer` ribbon geometry, GPU style properties, read-only cache
-//! queries, and async end-of-frame `bake_to_model` / `bake_to_collider_2d` commands.
+//! Rhai bindings for `LineRenderer` ribbon geometry, GPU style properties, shadow-merged
+//! read queries across all 8 [`ae_scripting::LineSnapshot`] fields, and deferred bakes.
 
 use super::helpers::{
-    dyn_num_raw, expect_i64, expect_opt_bool, expect_opt_f64, push_deferred, query_host,
+    dyn_num_raw, expect_i64, expect_opt_bool, expect_opt_f64, expect_opt_vec2, push_deferred,
+    query_host,
 };
 use crate::bridge::{RhaiDeferredOp, RhaiHostQuery};
 use crate::types::{EntityHandle, RhaiVec2, RhaiVec3};
 use ae_scripting::{
     LineScriptCommand, MAX_LINE_POINTS_PER_CALL, sanitize_line_emissive, sanitize_line_point,
-    sanitize_line_points_2d, sanitize_line_points_3d, sanitize_line_tolerance,
-    sanitize_line_uv_scroll, sanitize_line_width,
+    sanitize_line_tolerance, sanitize_line_uv_scroll, sanitize_line_width,
 };
 use rhai::{Array, Dynamic, Engine, EvalAltResult, NativeCallContext};
 
-/// Read-only `LineRenderer` metadata queries routed into `LineReadCache`.
+/// Read-only `LineRenderer` metadata queries routed into `LineReadCache` + `LineWriteShadow`.
 #[derive(Debug, Clone, Copy)]
 pub enum RhaiLineQuery {
     /// Reads `LineRenderer::enabled` (`None` when entity has no `LineRenderer`).
@@ -25,6 +25,16 @@ pub enum RhaiLineQuery {
     PointCount(u64),
     /// Reads `LineRenderer::width_multiplier` (`None` when absent).
     WidthMultiplier(u64),
+    /// Reads `LineRenderer::closed_loop` (`None` when absent).
+    ClosedLoop(u64),
+    /// Reads `LineRenderer::uv_scroll` (`None` when absent).
+    UvScroll(u64),
+    /// Reads `LineRenderer::emissive_intensity` (`None` when absent).
+    EmissiveIntensity(u64),
+    /// Reads `LineRenderer::sorting_layer` (`None` when absent).
+    SortingLayer(u64),
+    /// Reads `LineRenderer::order_in_layer` (`None` when absent).
+    OrderInLayer(u64),
 }
 
 pub(super) fn register_line(engine: &mut Engine) {
@@ -44,47 +54,60 @@ fn push_line_if_valid(
     Ok(true)
 }
 
-fn parse_points_3d(arr: &Array) -> Option<Vec<[f32; 3]>> {
-    if arr.len() > MAX_LINE_POINTS_PER_CALL {
-        return None;
-    }
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        if let Some(v) = item.clone().try_cast::<RhaiVec3>() {
-            out.push([v.x, v.y, v.z]);
-        } else if let Some(inner) = item.clone().try_cast::<Array>()
-            && inner.len() == 3
-        {
-            let x = dyn_num_raw(inner[0].clone()).ok()?;
-            let y = dyn_num_raw(inner[1].clone()).ok()?;
-            let z = dyn_num_raw(inner[2].clone()).ok()?;
-            out.push([x, y, z]);
-        } else {
-            return None;
-        }
-    }
-    sanitize_line_points_3d(&out, MAX_LINE_POINTS_PER_CALL)
+fn dyn_finite_f32(item: &Dynamic) -> Option<f32> {
+    let val = if let Some(f) = item.read_lock::<rhai::FLOAT>() {
+        *f as f32
+    } else {
+        *item.read_lock::<rhai::INT>()? as f32
+    };
+    val.is_finite().then_some(val)
 }
 
-fn parse_points_2d(arr: &Array) -> Option<Vec<[f32; 2]>> {
+fn parse_points_3d(arr: Array) -> Option<Vec<[f32; 3]>> {
     if arr.len() > MAX_LINE_POINTS_PER_CALL {
         return None;
     }
     let mut out = Vec::with_capacity(arr.len());
     for item in arr {
-        if let Some(v) = item.clone().try_cast::<RhaiVec2>() {
-            out.push([v.x, v.y]);
-        } else if let Some(inner) = item.clone().try_cast::<Array>()
-            && inner.len() == 2
+        if let Some(v) = item.read_lock::<RhaiVec3>() {
+            let p = [v.x, v.y, v.z];
+            out.push(sanitize_line_point(p)?);
+        } else if let Some(inner) = item.read_lock::<Array>()
+            && inner.len() == 3
         {
-            let x = dyn_num_raw(inner[0].clone()).ok()?;
-            let y = dyn_num_raw(inner[1].clone()).ok()?;
-            out.push([x, y]);
+            let p = [
+                dyn_finite_f32(&inner[0])?,
+                dyn_finite_f32(&inner[1])?,
+                dyn_finite_f32(&inner[2])?,
+            ];
+            out.push(p);
         } else {
             return None;
         }
     }
-    sanitize_line_points_2d(&out, 0.0, MAX_LINE_POINTS_PER_CALL)
+    Some(out)
+}
+
+fn parse_points_2d(arr: Array) -> Option<Vec<[f32; 2]>> {
+    if arr.len() > MAX_LINE_POINTS_PER_CALL {
+        return None;
+    }
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(v) = item.read_lock::<RhaiVec2>() {
+            if !v.x.is_finite() || !v.y.is_finite() {
+                return None;
+            }
+            out.push([v.x, v.y]);
+        } else if let Some(inner) = item.read_lock::<Array>()
+            && inner.len() == 2
+        {
+            out.push([dyn_finite_f32(&inner[0])?, dyn_finite_f32(&inner[1])?]);
+        } else {
+            return None;
+        }
+    }
+    Some(out)
 }
 
 fn register_line_writes(engine: &mut Engine) {
@@ -104,7 +127,7 @@ fn register_line_writes(engine: &mut Engine) {
     engine.register_fn(
         "line_set_points",
         |ctx: NativeCallContext, e: EntityHandle, pts: Array| {
-            let Some(points) = parse_points_3d(&pts) else {
+            let Some(points) = parse_points_3d(pts) else {
                 return Ok(false);
             };
             push_line_if_valid(
@@ -120,7 +143,7 @@ fn register_line_writes(engine: &mut Engine) {
     engine.register_fn(
         "line_set_points_2d",
         |ctx: NativeCallContext, e: EntityHandle, pts: Array| {
-            let Some(points) = parse_points_2d(&pts) else {
+            let Some(points) = parse_points_2d(pts) else {
                 return Ok(false);
             };
             push_line_if_valid(
@@ -141,7 +164,7 @@ fn register_line_writes(engine: &mut Engine) {
             if !z_val.is_finite() {
                 return Ok(false);
             }
-            let Some(points) = parse_points_2d(&pts) else {
+            let Some(points) = parse_points_2d(pts) else {
                 return Ok(false);
             };
             push_line_if_valid(
@@ -308,6 +331,16 @@ fn register_line_writes(engine: &mut Engine) {
     );
 }
 
+fn expect_opt_i64_dyn(
+    res: crate::bridge::RhaiHostQueryResult,
+) -> Result<Dynamic, Box<EvalAltResult>> {
+    match res {
+        crate::bridge::RhaiHostQueryResult::OptInt(Some(v)) => Ok(Dynamic::from_int(i64::from(v))),
+        crate::bridge::RhaiHostQueryResult::OptInt(None) => Ok(Dynamic::UNIT),
+        _ => Err("Unexpected host query result for line sorting".into()),
+    }
+}
+
 fn register_line_reads(engine: &mut Engine) {
     engine.register_fn(
         "line_get_enabled",
@@ -333,6 +366,51 @@ fn register_line_reads(engine: &mut Engine) {
             expect_opt_f64(query_host(
                 &ctx,
                 RhaiHostQuery::Line(RhaiLineQuery::WidthMultiplier(e.bits)),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "line_get_closed_loop",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_bool(query_host(
+                &ctx,
+                RhaiHostQuery::Line(RhaiLineQuery::ClosedLoop(e.bits)),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "line_get_uv_scroll",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_vec2(query_host(
+                &ctx,
+                RhaiHostQuery::Line(RhaiLineQuery::UvScroll(e.bits)),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "line_get_emissive_intensity",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_f64(query_host(
+                &ctx,
+                RhaiHostQuery::Line(RhaiLineQuery::EmissiveIntensity(e.bits)),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "line_get_sorting_layer",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_i64_dyn(query_host(
+                &ctx,
+                RhaiHostQuery::Line(RhaiLineQuery::SortingLayer(e.bits)),
+            )?)
+        },
+    );
+    engine.register_fn(
+        "line_get_order_in_layer",
+        |ctx: NativeCallContext, e: EntityHandle| {
+            expect_opt_i64_dyn(query_host(
+                &ctx,
+                RhaiHostQuery::Line(RhaiLineQuery::OrderInLayer(e.bits)),
             )?)
         },
     );

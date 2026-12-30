@@ -256,6 +256,7 @@ impl ScriptInstance for RhaiInstance {
         if let Ok(mut guard) = self.sink.lock() {
             guard.clear_physics_2d_shadow();
             guard.clear_sprite_shadow();
+            guard.clear_line_shadow();
             guard.clear_animator_shadow();
             guard.clear_audio_shadow();
             guard.clear_ui_shadow();
