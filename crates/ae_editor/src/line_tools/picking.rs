@@ -175,6 +175,31 @@ pub(crate) fn line_pick_polyline_into(
             // `catmull_rom_subdivide` already appends the closing duplicate vertex.
             false
         }
+        LineSubdivision::Adaptive {
+            max_angle_deg,
+            max_screen_error_px: _,
+            max_depth,
+        } if world_pts.len() >= 2 => {
+            raw_scratch.clear();
+            raw_scratch.extend(world_pts.iter().copied().map(GlamVec3::from_array));
+            let mut stack = Vec::new();
+            let mut src_t = Vec::new();
+            ae_line::adaptive::adaptive_subdivide(
+                raw_scratch,
+                ae_line::AdaptiveSubdivideConfig {
+                    max_angle_deg,
+                    max_screen_error_px: 0.0,
+                    max_depth,
+                },
+                line.closed_loop,
+                &ae_line::LineViewParams::default(),
+                &mut stack,
+                spine_scratch,
+                &mut src_t,
+            );
+            out.extend(spine_scratch.iter().map(|v| v.to_array()));
+            false
+        }
         _ => {
             out.extend_from_slice(world_pts);
             line.closed_loop && world_pts.len() >= 3

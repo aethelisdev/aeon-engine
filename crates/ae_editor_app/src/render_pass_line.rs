@@ -122,8 +122,10 @@ impl EditorSession {
             );
             let is_primary_active =
                 primary == Some(ent) && self.gizmos.line_edit.mode != LineEditMode::Off;
-            let show_cage = matches!(line.subdivision, LineSubdivision::CatmullRom { .. })
-                && self.gizmos.line_world_pts_scratch.len() >= 3;
+            let show_cage = matches!(
+                line.subdivision,
+                LineSubdivision::CatmullRom { .. } | LineSubdivision::Adaptive { .. }
+            ) && self.gizmos.line_world_pts_scratch.len() >= 3;
 
             let (has_subdivided_spine, outline_closed) = match line.subdivision {
                 LineSubdivision::CatmullRom {
@@ -153,6 +155,43 @@ impl EditorSession {
                             .map(|v| v.to_array()),
                     );
                     // `catmull_rom_subdivide` already appends the duplicated closing vertex.
+                    (true, false)
+                }
+                LineSubdivision::Adaptive {
+                    max_angle_deg,
+                    max_screen_error_px: _,
+                    max_depth,
+                } if self.gizmos.line_world_pts_scratch.len() >= 2 => {
+                    self.gizmos.line_raw_glam_scratch.clear();
+                    self.gizmos.line_raw_glam_scratch.extend(
+                        self.gizmos
+                            .line_world_pts_scratch
+                            .iter()
+                            .copied()
+                            .map(Vec3::from_array),
+                    );
+                    let mut stack = Vec::new();
+                    let mut src_t = Vec::new();
+                    ae_line::adaptive::adaptive_subdivide(
+                        &self.gizmos.line_raw_glam_scratch,
+                        ae_line::AdaptiveSubdivideConfig {
+                            max_angle_deg,
+                            max_screen_error_px: 0.0,
+                            max_depth,
+                        },
+                        line.closed_loop,
+                        &ae_line::LineViewParams::default(),
+                        &mut stack,
+                        &mut self.gizmos.line_spine_glam_scratch,
+                        &mut src_t,
+                    );
+                    self.gizmos.line_spine_arr_scratch.clear();
+                    self.gizmos.line_spine_arr_scratch.extend(
+                        self.gizmos
+                            .line_spine_glam_scratch
+                            .iter()
+                            .map(|v| v.to_array()),
+                    );
                     (true, false)
                 }
                 _ => (false, line.closed_loop),
