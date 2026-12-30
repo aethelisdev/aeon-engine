@@ -89,6 +89,127 @@ pub(crate) fn handle_line_action(engine: &mut EditorSession, action: LineUiActio
         LineUiAction::BakeToCollider2D { entity, tolerance } => {
             bake_to_collider_2d(engine, entity, tolerance)
         }
+        LineUiAction::SetEditMode { entity, mode } => {
+            engine
+                .gizmos
+                .line_edit
+                .sync_entity(Some(entity.to_bits().get()));
+            engine.gizmos.line_edit.mode = mode;
+            if mode == ae_gizmos::LineEditMode::ContinuousAppend {
+                engine.gizmos.line_edit.begin_continuous_append();
+            } else if mode == ae_gizmos::LineEditMode::Off {
+                engine.gizmos.line_edit.hover_preview_world = None;
+                engine.gizmos.line_edit.clear_selection();
+            }
+            engine.editor.line_edit_active = mode != ae_gizmos::LineEditMode::Off;
+            engine.ui.sync_line_edit_state(
+                engine.gizmos.line_edit.mode,
+                engine.gizmos.line_edit.snap_to_grid,
+                engine.gizmos.line_edit.snap_to_surface,
+                engine.gizmos.line_edit.simplify_preview_tolerance.is_some(),
+            );
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
+            (false, true)
+        }
+        LineUiAction::SetSnapToGrid(enabled) => {
+            engine.gizmos.line_edit.snap_to_grid = enabled;
+            (false, false)
+        }
+        LineUiAction::SetSnapToSurface(enabled) => {
+            engine.gizmos.line_edit.snap_to_surface = enabled;
+            (false, false)
+        }
+        LineUiAction::SetSimplifyPreview { entity, tolerance } => {
+            engine
+                .gizmos
+                .line_edit
+                .sync_entity(Some(entity.to_bits().get()));
+            match tolerance.filter(|t| t.is_finite() && *t > 0.0) {
+                Some(tol) => {
+                    if let Ok(line) = engine.core.world.get_cloned::<LineRenderer>(entity) {
+                        let removed = ae_editor::line_tools::compute_simplify_removed_indices(
+                            &line.points,
+                            line.closed_loop,
+                            tol,
+                        );
+                        engine.gizmos.line_edit.simplify_cached_revision =
+                            Some(line.geometry_revision);
+                        engine
+                            .gizmos
+                            .line_edit
+                            .set_simplify_preview(Some(tol), removed);
+                    }
+                }
+                None => engine
+                    .gizmos
+                    .line_edit
+                    .set_simplify_preview(None, Vec::new()),
+            }
+            engine.ui.tag_panel_redraw(PanelId::Viewport);
+            (false, true)
+        }
+        LineUiAction::ApplySimplify { entity, tolerance } => {
+            engine
+                .gizmos
+                .line_edit
+                .set_simplify_preview(None, Vec::new());
+            if let Some(removed) = ae_editor::line_tools::apply_simplify_with_undo(
+                &mut engine.core.world,
+                &mut engine.editor,
+                entity,
+                tolerance,
+            ) {
+                if let Ok(line) = engine.core.world.get_cloned::<LineRenderer>(entity) {
+                    engine.gizmos.line_edit.clamp_to_len(line.points.len());
+                }
+                engine.ui.set_status_message(
+                    format!("Simplified LineRenderer: removed {removed} point(s)."),
+                    Color::GREEN,
+                );
+                engine.ui.sync_line_edit_state(
+                    engine.gizmos.line_edit.mode,
+                    engine.gizmos.line_edit.snap_to_grid,
+                    engine.gizmos.line_edit.snap_to_surface,
+                    false,
+                );
+                engine.ui.tag_panel_redraw(PanelId::Inspector);
+                engine.ui.tag_panel_redraw(PanelId::Viewport);
+                (true, true)
+            } else {
+                engine.ui.set_status_message(
+                    "No LineRenderer control points qualified for simplification.".to_owned(),
+                    Color::YELLOW,
+                );
+                (false, false)
+            }
+        }
+        LineUiAction::DeleteSelectedPoints(entity) => {
+            if !engine
+                .gizmos
+                .line_edit
+                .is_active_for(entity.to_bits().get())
+            {
+                return (false, false);
+            }
+            let removed = ae_editor::line_tools::delete_selected_points_with_undo(
+                &mut engine.core.world,
+                &mut engine.editor,
+                entity,
+                &engine.gizmos.line_edit.selected_points,
+            );
+            if removed > 0 {
+                engine.gizmos.line_edit.clear_selection();
+                engine.ui.set_status_message(
+                    format!("Deleted {removed} LineRenderer point(s)."),
+                    Color::GREEN,
+                );
+                engine.ui.tag_panel_redraw(PanelId::Inspector);
+                engine.ui.tag_panel_redraw(PanelId::Viewport);
+                (true, true)
+            } else {
+                (false, false)
+            }
+        }
     }
 }
 

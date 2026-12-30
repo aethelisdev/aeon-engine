@@ -344,11 +344,13 @@ impl InputArbiter {
             );
         }
 
+        let mut transitioned = false;
         if let Some(next_mode) =
             Self::mode_transition_for_key(session.window.mode, key, state, key_event.repeat)
         {
             self.pointer_capture = PointerCapture::None;
             session.process_ui_actions(vec![EngineUiAction::ChangeMode(next_mode)]);
+            transitioned = true;
         }
 
         if !consumed
@@ -357,7 +359,7 @@ impl InputArbiter {
                 || session.window.mode == EngineMode::Play
                 || !session.ui.wants_keyboard_input())
         {
-            if session.handle_line_edit_key(key, state) {
+            if !transitioned && session.handle_line_edit_key(key, state) {
                 return;
             }
             session.core.input.process_key_event(key, state);

@@ -119,23 +119,7 @@ impl EditorSession {
         let has_gizmo_overlay = self.prepare_edit_gizmo_overlay(render_enabled, is_2d);
         if render_enabled {
             let include_colliders = self.window.mode == EngineMode::Edit;
-            let (origin_pos, origin_rot) = self
-                .editor
-                .primary_selected()
-                .and_then(|ent| {
-                    let pos = self
-                        .core
-                        .world
-                        .inspect::<ae_plugin_api::Position, _>(ent, |p| [p.x, p.y, p.z])
-                        .ok()?;
-                    let rot = self
-                        .core
-                        .world
-                        .inspect::<ae_plugin_api::Rotation, _>(ent, |r| [r.x, r.y, r.z, r.w])
-                        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-                    Some((pos, rot))
-                })
-                .unwrap_or(([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]));
+            let (origin_pos, origin_rot) = self.primary_selected_pose();
             if let (Some(g3d), debug_lines) = self.gizmos.split_3d_and_lines_mut() {
                 let clip_preview = if include_colliders && g3d.root_motion_preview {
                     g3d.root_motion_clip.as_ref()
@@ -241,6 +225,9 @@ impl EditorSession {
             overlays.push(&self.gizmos.debug);
         }
         if render_enabled && self.window.mode == EngineMode::Edit {
+            if self.gizmos.line_overlay.has_vertices() {
+                editor_overlays.push(&self.gizmos.line_overlay);
+            }
             match &self.gizmos.mode {
                 crate::gizmos_host::EditorGizmosMode::Mode3D(g3d) => {
                     editor_overlays.push(&g3d.billboards);

@@ -60,6 +60,9 @@ pub struct EditorGizmos {
     pub mode: EditorGizmosMode,
     /// Wireframe debug line renderer targeting Pass 1 depth-tested `overlays` (or 2D surface).
     pub debug: DebugRenderer,
+    /// Post-tonemap always-on-top wireframe renderer for `LineRenderer` edit handles, selection
+    /// outlines, control cages, snap crosshairs, and screen-space marquee rectangles.
+    pub line_overlay: DebugRenderer,
     /// Render target format currently bound by `debug`'s pipeline (3D HDR vs 2D surface).
     debug_format: wgpu::TextureFormat,
     /// Depth attachment format bound by `debug`'s pipeline (`None` for 2D overlay passes).
@@ -70,6 +73,16 @@ pub struct EditorGizmos {
     pub line_edit: LineEditTool,
     /// Reusable scratch buffer storing per-frame dynamic debug/gizmo lines.
     pub debug_lines_scratch: Vec<DebugLineVertex>,
+    /// Reusable scratch buffer storing always-on-top `LineRenderer` edit overlay vertices.
+    pub line_overlay_scratch: Vec<DebugLineVertex>,
+    /// Reusable world-space control-point buffer for `LineRenderer` overlay assembly.
+    pub line_world_pts_scratch: Vec<[f32; 3]>,
+    /// Reusable `glam::Vec3` input buffer for `CatmullRom` overlay subdivision.
+    pub line_raw_glam_scratch: Vec<ae_transform::glam::Vec3>,
+    /// Reusable `glam::Vec3` output buffer for `CatmullRom` overlay subdivision.
+    pub line_spine_glam_scratch: Vec<ae_transform::glam::Vec3>,
+    /// Reusable `[f32; 3]` spine buffer passed to `build_line_edit_overlay`.
+    pub line_spine_arr_scratch: Vec<[f32; 3]>,
 }
 
 impl EditorGizmos {
@@ -109,11 +122,17 @@ impl EditorGizmos {
         Self {
             mode,
             debug: DebugRenderer::new_with_depth(device, debug_format, debug_depth, debug_msaa),
+            line_overlay: DebugRenderer::new_with_depth(device, surface_format, None, overlay_msaa),
             debug_format,
             debug_depth,
             debug_msaa,
             line_edit: LineEditTool::new(),
             debug_lines_scratch: Vec::new(),
+            line_overlay_scratch: Vec::new(),
+            line_world_pts_scratch: Vec::new(),
+            line_raw_glam_scratch: Vec::new(),
+            line_spine_glam_scratch: Vec::new(),
+            line_spine_arr_scratch: Vec::new(),
         }
     }
 
@@ -260,6 +279,8 @@ impl EditorGizmos {
         }
         self.debug
             .rebuild_pipeline_with_depth(device, debug_format, depth_format, target_msaa);
+        self.line_overlay
+            .rebuild_pipeline_with_depth(device, surface_format, None, overlay_msaa);
         self.debug_format = debug_format;
         self.debug_depth = depth_format;
         self.debug_msaa = target_msaa;
