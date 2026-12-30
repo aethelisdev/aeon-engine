@@ -9,6 +9,7 @@
 pub mod animator;
 pub mod assets;
 pub mod console;
+pub(crate) mod empty_state;
 pub mod export_modal;
 pub mod hierarchy;
 pub use crate::ui::icons;

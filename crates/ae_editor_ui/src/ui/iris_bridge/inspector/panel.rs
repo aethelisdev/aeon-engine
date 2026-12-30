@@ -17,6 +17,9 @@ use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
+use crate::ui::iris_bridge::empty_state::{EmptyStateCardSpec, render_empty_state_card};
+use crate::ui::iris_bridge::icons::ICON_GEAR;
+
 /// Semantic tag for the Inspector root scroll panel container.
 pub const TAG_INSPECTOR_PANEL_ROOT: u64 = 0xDAFF_0000;
 
@@ -323,60 +326,15 @@ pub fn render_primary_cards(
     render_primary_cards_for_mode(scope, world, entity, false, action_bus);
 }
 
-fn render_empty_selection_icon_row(card: &mut UiScope<'_>) {
-    card.container_named(
-        "EmptyIconRow",
-        Style::new()
-            .flex_row()
-            .justify_content(JustifyContent::Center)
-            .height(30.0),
-        |r| {
-            r.icon_named(
-                "EmptyWorldIcon",
-                crate::ui::iris_bridge::icons::ICON_WORLD,
-                Color::rgba(0.0, 0.85, 1.0, 0.65),
-                28.0,
-            );
-        },
-    );
-}
-
 fn render_empty_selection_card(center: &mut UiScope<'_>) {
-    center.container_named(
-        "EmptySelectionCard",
-        Style::new()
-            .flex_col()
-            .background(center.theme().card_bg)
-            .border(1.0, center.theme().card_border)
-            .border_radius(8.0)
-            .padding_insets(Insets::new(14.0, 14.0, 14.0, 14.0))
-            .gap(4.0),
-        |card| {
-            render_empty_selection_icon_row(card);
-            card.label_styled_passive(
-                "EmptySelectionTitle",
-                "No Entity Selected",
-                12.0,
-                Color::rgba(0.90, 0.92, 0.95, 1.0),
-                TextAlign::Left,
-                Style::new().height(18.0),
-            );
-            card.label_styled_passive(
-                "EmptySelectionDesc1",
-                "Select an entity in the hierarchy or viewport",
-                10.5,
-                Color::rgba(0.55, 0.58, 0.64, 1.0),
-                TextAlign::Left,
-                Style::new().height(16.0),
-            );
-            card.label_styled_passive(
-                "EmptySelectionDesc2",
-                "to inspect and edit components.",
-                10.5,
-                Color::rgba(0.55, 0.58, 0.64, 1.0),
-                TextAlign::Left,
-                Style::new().height(16.0),
-            );
+    render_empty_state_card(
+        center,
+        &EmptyStateCardSpec {
+            icon_uv: ICON_GEAR,
+            icon_tint: Color::rgba(0.0, 0.85, 1.0, 0.65),
+            title: "No Entity Selected",
+            desc_line_1: "Select an entity in the hierarchy or viewport",
+            desc_line_2: "to inspect and edit components.",
         },
     );
 }
@@ -410,7 +368,15 @@ mod tests {
         render_empty_selection_view(&mut scope);
         scope.finish_layout(panel_rect);
 
-        // Verify EmptySelectionCard, EmptyWorldIcon, and EmptySelectionTitle exist in tree
+        // Verify EmptySelectionCard, EmptySelectionIcon, and EmptySelectionTitle exist in tree
+        let card_rect = tree
+            .node_named("EmptySelectionCard")
+            .expect("EmptySelectionCard node must be created")
+            .computed_rect;
+        assert!(
+            card_rect.y > 150.0 && card_rect.y + card_rect.height < 450.0,
+            "EmptySelectionCard must be vertically centered in 600px panel, got {card_rect:?}"
+        );
         assert_eq!(
             tree.node_named("EmptySelectionCard")
                 .expect("EmptySelectionCard node must be created")
@@ -427,8 +393,14 @@ mod tests {
             8.0
         );
         assert_eq!(
-            tree.node_named("EmptyWorldIcon")
-                .expect("EmptyWorldIcon node must be created")
+            tree.node_named("EmptySelectionIcon")
+                .expect("EmptySelectionIcon node must be created")
+                .texture_uv,
+            Some(ICON_GEAR)
+        );
+        assert_eq!(
+            tree.node_named("EmptySelectionIcon")
+                .expect("EmptySelectionIcon node must be created")
                 .texture_tint,
             Some(Color::rgba(0.0, 0.85, 1.0, 0.65))
         );

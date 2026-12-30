@@ -5,7 +5,7 @@
 //!
 //! Renders the top title bar and active geometry badge using [`UiScope`].
 
-use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_WORLD};
+use crate::ui::iris_bridge::icons::{ICON_CUBE, ICON_MATERIAL, ICON_WORLD};
 use irisui::prelude::*;
 
 /// Standard height of the Material Studio title bar.
@@ -44,7 +44,7 @@ pub fn build_material_header(
             .height(MATERIAL_HEADER_HEIGHT),
         |hdr| {
             hdr.row(|left| {
-                left.icon(ICON_WORLD, Color::rgba(0.0, 0.85, 1.0, 0.95), 16.0);
+                left.icon(ICON_MATERIAL, Color::rgba(0.0, 0.85, 1.0, 0.95), 16.0);
                 left.label("Material & Surface Studio");
             });
 
