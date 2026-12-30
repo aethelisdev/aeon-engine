@@ -5,22 +5,22 @@
 
 use bytemuck::{Pod, Zeroable};
 
-/// Base ribbon vertex layout (`32` bytes): position + `Float16x4` HDR color + UV + `Snorm16x2` SDF.
+/// Base ribbon vertex layout (`32` bytes): position + `Float16x4` HDR color + UV + `Float16x2` SDF.
 ///
-/// `sdf_edge` encodes coordinates divided by [`crate::SDF_EDGE_PACK_SCALE`] (`2.0`) so
-/// circumscribing round-cap/corner vertices expanded by `1 / cos(step / 2) <= √2` never clamp.
-/// Shaders multiply the unpacked `Snorm16x2` attribute by `2.0` before evaluating SDF distance.
+/// `sdf_edge` stores IEEE-754 binary16 coordinates directly so circumscribing round-cap/corner
+/// vertices expanded by `1 / cos(step / 2) > 1.0` (`1.0824` at 4 segments, `1.4142` at 2) pass
+/// straight into shaders with zero clamping or pack-scale multiplication.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct LineVertex {
-    /// World-space (or baked local-space) vertex position (`12` B).
+    /// World-space or GPU-transformed local-space vertex position (`12` B).
     pub position: [f32; 3],
     /// Linear HDR RGBA vertex color encoded as IEEE-754 half-float lanes (`8` B).
     pub color_hdr_f16: [u16; 4],
     /// Primary longitudinal and transverse texture coordinates (`8` B, un-scrolled).
     pub uv: [f32; 2],
-    /// Signed SDF edge coordinate divided by [`crate::SDF_EDGE_PACK_SCALE`] (`4` B).
-    pub sdf_edge: [i16; 2],
+    /// Signed SDF edge coordinate encoded directly as `Float16x2` (`4` B).
+    pub sdf_edge: [u16; 2],
 }
 
 /// Optional lighting vertex stream (`16` bytes) bound solely for `LineLightingMode::Lit` pipelines.

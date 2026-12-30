@@ -6,11 +6,72 @@
 //! Filters non-finite (`NaN`/`±Infinity`) coordinates and collapses consecutive coincident
 //! samples (`dist_sq < MIN_POINT_DIST_SQ`) directly into caller-owned scratch storage.
 
+use crate::types::LineAabb;
 use ae_plugin_api::LineSpace;
 use glam::{Mat4, Vec3};
 
 /// Minimum squared distance between consecutive points before collapsing duplicates.
 pub const MIN_POINT_DIST_SQ: f32 = 1e-10;
+
+/// Returns `true` when the upper-3×3 basis columns of `m` have non-uniform scale magnitudes.
+///
+/// Used to detect `LineSpace::Local` entities with `!scale_width_with_transform` that cannot
+/// rely purely on a rigid/uniform GPU `model_matrix` without distorting ribbon thickness.
+#[inline]
+#[must_use]
+pub fn has_non_uniform_scale(m: Mat4) -> bool {
+    let sx = m.x_axis.truncate().length();
+    let sy = m.y_axis.truncate().length();
+    let sz = m.z_axis.truncate().length();
+    if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() {
+        return true;
+    }
+    let max_s = sx.max(sy).max(sz).max(1e-6);
+    let tol = 1e-4 * max_s;
+    (sx - sy).abs() > tol || (sy - sz).abs() > tol || (sx - sz).abs() > tol
+}
+
+/// Returns `true` when a static ribbon can be tessellated once in local space and transformed
+/// entirely on the GPU via `LineDrawUniform::model_matrix`.
+///
+/// Moving, rotating, and uniformly-scaled `LineSpace::Local` ribbons stay cache-resident with
+/// `0.00 ms` CPU tessellation and `0 B` vertex/index upload. Only non-uniformly scaled `Local`
+/// ribbons with `scale_width_with_transform == false` fall back to world-space CPU baking so
+/// thickness remains physically uniform.
+#[inline]
+#[must_use]
+pub fn can_use_gpu_local_transform(
+    space: LineSpace,
+    world_matrix: Mat4,
+    scale_width_with_transform: bool,
+) -> bool {
+    matches!(space, LineSpace::Local)
+        && (scale_width_with_transform || !has_non_uniform_scale(world_matrix))
+}
+
+/// Transforms a local-space [`LineAabb`] into a conservative world-space bounding box by
+/// projecting all 8 corners through `world_matrix` (zero allocations, constant time).
+#[must_use]
+pub fn transform_aabb(aabb: LineAabb, world_matrix: Mat4) -> LineAabb {
+    if !aabb.is_valid() {
+        return LineAabb::EMPTY;
+    }
+    let mut out = LineAabb::EMPTY;
+    let xs = [aabb.min.x, aabb.max.x];
+    let ys = [aabb.min.y, aabb.max.y];
+    let zs = [aabb.min.z, aabb.max.z];
+    for x in xs {
+        for y in ys {
+            for z in zs {
+                let p = world_matrix.transform_point3(Vec3::new(x, y, z));
+                if p.is_finite() {
+                    out.include_sphere(p, 0.0);
+                }
+            }
+        }
+    }
+    out
+}
 
 /// Transforms, filters non-finite entries, and deduplicates consecutive control points into `out`.
 ///

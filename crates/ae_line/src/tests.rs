@@ -27,12 +27,51 @@ fn test_vertex_sizes_and_f16_hdr_roundtrip() {
     assert_eq!(f16_to_f32(f32_to_f16(f32::INFINITY)), 65_504.0);
     assert_eq!(f16_to_f32(f32_to_f16(f32::NEG_INFINITY)), -65_504.0);
 
-    // SDF packing preserves r_outer = sqrt(2) > 1.0 without clamping.
-    let sqrt2 = core::f32::consts::SQRT_2;
-    let packed = pack_sdf_edge([sqrt2, -sqrt2]);
-    let unpacked = unpack_sdf_edge(packed);
-    assert!((unpacked[0] - sqrt2).abs() < 0.001);
-    assert!((unpacked[1] + sqrt2).abs() < 0.001);
+    // Float16x2 SDF packing preserves r_outer = 1/cos(PI/8) and sqrt(2) > 1.0 without clamping.
+    for r_outer in [1.0 / (PI / 8.0).cos(), core::f32::consts::SQRT_2] {
+        let packed = pack_sdf_edge([r_outer, -r_outer]);
+        let unpacked = unpack_sdf_edge(packed);
+        assert!((unpacked[0] - r_outer).abs() < 0.001);
+        assert!((unpacked[1] + r_outer).abs() < 0.001);
+    }
+    assert_eq!(pack_sdf_edge([f32::NAN, 0.0]), [0, 0]);
+}
+
+#[test]
+fn test_gpu_local_transform_eligibility_and_aabb_projection() {
+    use ae_plugin_api::LineSpace;
+    let moved = Mat4::from_translation(Vec3::new(10.0, 2.0, -5.0));
+    let uniform = Mat4::from_scale(Vec3::splat(3.0));
+    let non_uniform = Mat4::from_scale(Vec3::new(3.0, 1.0, 1.0));
+    let singular = Mat4::from_scale(Vec3::new(0.0, f32::NAN, 1.0));
+
+    assert!(!can_use_gpu_local_transform(LineSpace::World, moved, true));
+    assert!(can_use_gpu_local_transform(LineSpace::Local, moved, false));
+    assert!(can_use_gpu_local_transform(
+        LineSpace::Local,
+        uniform,
+        false
+    ));
+    assert!(!can_use_gpu_local_transform(
+        LineSpace::Local,
+        non_uniform,
+        false
+    ));
+    assert!(can_use_gpu_local_transform(
+        LineSpace::Local,
+        non_uniform,
+        true
+    ));
+    assert!(has_non_uniform_scale(singular));
+
+    let local = LineAabb {
+        min: Vec3::new(-1.0, -2.0, 0.0),
+        max: Vec3::new(1.0, 2.0, 4.0),
+    };
+    let world = transform_aabb(local, moved);
+    assert_eq!(world.min, Vec3::new(9.0, 0.0, -5.0));
+    assert_eq!(world.max, Vec3::new(11.0, 4.0, -1.0));
+    assert!(!transform_aabb(LineAabb::EMPTY, moved).is_valid());
 }
 
 #[test]

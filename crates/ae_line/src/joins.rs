@@ -117,7 +117,8 @@ pub(crate) fn compute_corner_miter(input: CornerMiterInput) -> (Vec3, bool) {
 
 /// Computes the exact circumscribing outer radius scale `1 / cos(step / 2)` for an angular fan.
 ///
-/// Automatically subdivides whenever `step > PI / 2` so the scale stays `<= √2 < SDF_EDGE_PACK_SCALE`.
+/// Automatically subdivides whenever `step > PI / 2` so corner expansion stays compact (`<= √2`)
+/// and exact in `Float16x2` `sdf_edge` attributes without clamping.
 #[inline]
 #[must_use]
 pub(crate) fn round_fan_steps_and_scale(arc_angle: f32, requested_segments: u8) -> (usize, f32) {

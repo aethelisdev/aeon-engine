@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Pure safe IEEE-754 binary16 (`f16`) and scaled `snorm16` packing utilities.
+//! Pure safe IEEE-754 binary16 (`f16`) packing utilities.
 //!
-//! Enables compact 32-byte HDR [`crate::LineVertex`] layouts and circumscribing SDF round-cap
-//! coordinates (`[-SDF_EDGE_PACK_SCALE, +SDF_EDGE_PACK_SCALE]`) without external crates.
+//! Enables compact 32-byte HDR [`crate::LineVertex`] layouts including `Float16x2` circumscribing
+//! SDF round-cap coordinates (`1 / cos(step / 2) > 1.0`) with zero clamping or pack-scale factors.
 
 /// Maximum finite magnitude representable in IEEE-754 binary16 (`f16`).
 pub const F16_MAX_FINITE: f32 = 65_504.0;
-
-/// Scale factor allowing `Snorm16x2` (`[-1.0, 1.0]`) to represent circumscribing SDF edge
-/// coordinates up to `±2.0` (required for `1 / cos(step / 2) <= √2` on round caps and corners).
-pub const SDF_EDGE_PACK_SCALE: f32 = 2.0;
 
 /// Converts an `f32` value to IEEE-754 binary16 (`u16`) using round-to-nearest-even semantics.
 ///
@@ -94,26 +90,19 @@ pub fn pack_hdr_rgba_f16(rgba: [f32; 4]) -> [u16; 4] {
     ]
 }
 
-/// Packs a signed SDF edge coordinate pair into `Snorm16x2` scaled by [`SDF_EDGE_PACK_SCALE`].
+/// Packs a signed SDF edge coordinate pair into IEEE-754 `Float16x2` (`[u16; 2]`).
+///
+/// Preserves circumscribing round-cap and round-corner radii (`1 / cos(step / 2) > 1.0`)
+/// directly without clamping or pack/unpack scaling constants.
 #[inline]
 #[must_use]
-pub fn pack_sdf_edge(edge: [f32; 2]) -> [i16; 2] {
-    [pack_scaled_snorm16(edge[0]), pack_scaled_snorm16(edge[1])]
+pub fn pack_sdf_edge(edge: [f32; 2]) -> [u16; 2] {
+    [f32_to_f16(edge[0]), f32_to_f16(edge[1])]
 }
 
-/// Unpacks a `Snorm16x2` SDF edge pair back to unscaled ribbon coordinates.
+/// Unpacks a `Float16x2` SDF edge pair back to `f32` ribbon coordinates.
 #[inline]
 #[must_use]
-pub fn unpack_sdf_edge(packed: [i16; 2]) -> [f32; 2] {
-    let inv = SDF_EDGE_PACK_SCALE / 32_767.0;
-    [f32::from(packed[0]) * inv, f32::from(packed[1]) * inv]
-}
-
-#[inline]
-fn pack_scaled_snorm16(value: f32) -> i16 {
-    if !value.is_finite() {
-        return 0;
-    }
-    let normalized = (value / SDF_EDGE_PACK_SCALE).clamp(-1.0, 1.0);
-    (normalized * 32_767.0).round() as i16
+pub fn unpack_sdf_edge(packed: [u16; 2]) -> [f32; 2] {
+    [f16_to_f32(packed[0]), f16_to_f32(packed[1])]
 }
