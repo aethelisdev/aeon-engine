@@ -353,6 +353,174 @@ fn draw_probe_guid_readout(scope: &mut UiScope<'_>, mode: LineReflectionProbeMod
     }
 }
 
+fn draw_viewport_edit_controls(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    ui_state: &mut LineRendererEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    fields::sub_foldout(scope, "line_viewport_edit", "Viewport Editing", true, |s| {
+        s.row_with()
+            .gap(4.0)
+            .align_items(AlignItems::Center)
+            .show(|row| draw_edit_mode_buttons(row, entity, ui_state, action_bus));
+        s.row_with()
+            .gap(6.0)
+            .align_items(AlignItems::Center)
+            .show(|row| draw_snap_buttons(row, ui_state, action_bus));
+        draw_simplify_controls(s, entity, ui_state, action_bus);
+    });
+}
+
+fn draw_edit_mode_buttons(
+    row: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    ui_state: &mut LineRendererEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    draw_mode_btn(
+        row,
+        "Off##line_mode_off",
+        ui_state,
+        ae_gizmos::LineEditMode::Off,
+        entity,
+        action_bus,
+    );
+    draw_mode_btn(
+        row,
+        "Select Pts##line_mode_sel",
+        ui_state,
+        ae_gizmos::LineEditMode::SelectPoints,
+        entity,
+        action_bus,
+    );
+    draw_mode_btn(
+        row,
+        "Append##line_mode_add",
+        ui_state,
+        ae_gizmos::LineEditMode::ContinuousAppend,
+        entity,
+        action_bus,
+    );
+}
+
+fn draw_mode_btn(
+    row: &mut UiScope<'_>,
+    label: &str,
+    ui_state: &mut LineRendererEditorState,
+    mode: ae_gizmos::LineEditMode,
+    entity: ae_ecs::Entity,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    row.filter_pill_tagged(
+        None,
+        label,
+        ui_state.edit_mode == mode,
+        row.theme().accent,
+        66.0,
+        entity.to_bits().get() ^ (mode as u64).wrapping_mul(0x9E37_79B9) ^ 0x4C49_4E45_4D00,
+    )
+    .on_click(|| {
+        ui_state.edit_mode = mode;
+        action_bus.emit(EngineUiAction::Line(LineUiAction::SetEditMode {
+            entity,
+            mode,
+        }));
+    });
+}
+
+fn draw_snap_buttons(
+    row: &mut UiScope<'_>,
+    ui_state: &mut LineRendererEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    row.filter_pill_tagged(
+        None,
+        "Grid Snap",
+        ui_state.snap_to_grid,
+        row.theme().accent,
+        74.0,
+        0x4C49_4E45_534E_0001,
+    )
+    .on_click(|| {
+        ui_state.snap_to_grid = !ui_state.snap_to_grid;
+        action_bus.emit(EngineUiAction::Line(LineUiAction::SetSnapToGrid(
+            ui_state.snap_to_grid,
+        )));
+    });
+    row.filter_pill_tagged(
+        None,
+        "Surface",
+        ui_state.snap_to_surface,
+        row.theme().accent,
+        64.0,
+        0x4C49_4E45_534E_0002,
+    )
+    .on_click(|| {
+        ui_state.snap_to_surface = !ui_state.snap_to_surface;
+        action_bus.emit(EngineUiAction::Line(LineUiAction::SetSnapToSurface(
+            ui_state.snap_to_surface,
+        )));
+    });
+}
+
+fn draw_simplify_controls(
+    scope: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    ui_state: &mut LineRendererEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    fields::prop_f32(
+        scope,
+        "Simplify Tol",
+        &mut ui_state.simplify_tolerance,
+        0.001..=10.0,
+        0.01,
+    );
+    scope
+        .row_with()
+        .gap(4.0)
+        .align_items(AlignItems::Center)
+        .show(|row| draw_simplify_buttons(row, entity, ui_state, action_bus));
+}
+
+fn draw_simplify_buttons(
+    row: &mut UiScope<'_>,
+    entity: ae_ecs::Entity,
+    ui_state: &mut LineRendererEditorState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    row.filter_pill_tagged(
+        None,
+        "Preview",
+        ui_state.simplify_preview,
+        Color::rgba(0.95, 0.30, 0.25, 1.0),
+        62.0,
+        entity.to_bits().get() ^ 0x4C49_4E45_5349_0001,
+    )
+    .on_click(|| {
+        ui_state.simplify_preview = !ui_state.simplify_preview;
+        action_bus.emit(EngineUiAction::Line(LineUiAction::SetSimplifyPreview {
+            entity,
+            tolerance: ui_state
+                .simplify_preview
+                .then_some(ui_state.simplify_tolerance),
+        }));
+    });
+    row.small_button("Apply##line_simp_apply").on_click(|| {
+        ui_state.simplify_preview = false;
+        action_bus.emit(EngineUiAction::Line(LineUiAction::ApplySimplify {
+            entity,
+            tolerance: ui_state.simplify_tolerance,
+        }));
+    });
+    row.small_button("Del Pts##line_del_pts").on_click(|| {
+        action_bus.emit(EngineUiAction::Line(LineUiAction::DeleteSelectedPoints(
+            entity,
+        )));
+    });
+}
+
 fn draw_bake_actions(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
@@ -460,6 +628,7 @@ fn draw_line_renderer_body(
     fields::sub_foldout(card, "line_depth_mask", "Depth & Mask", false, |s| {
         draw_depth_and_mask_fields(s, line);
     });
+    draw_viewport_edit_controls(card, entity, ui_state, action_bus);
     draw_bake_actions(card, entity, action_bus);
 }
 
