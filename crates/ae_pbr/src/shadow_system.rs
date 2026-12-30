@@ -135,6 +135,29 @@ impl<'a, 'enc> ShadowCascadePass<'a, 'enc> {
     pub fn set_cutout_material(&mut self, bind_group: &'a wgpu::BindGroup) {
         self.pass.set_bind_group(1, bind_group, &[]);
     }
+
+    /// Draws an indexed mesh with a caller-supplied shadow pipeline (e.g. `LineRenderer`
+    /// opaque or cutout ribbons) while keeping `@group(0)` bound to the active cascade matrix.
+    pub fn draw_indexed_with_pipeline(
+        &mut self,
+        pipeline: &'a wgpu::RenderPipeline,
+        vertex_buffer: wgpu::BufferSlice<'a>,
+        index_buffer: wgpu::BufferSlice<'a>,
+        cutout_bind_group: Option<&'a wgpu::BindGroup>,
+        index_count: u32,
+    ) {
+        if index_count == 0 {
+            return;
+        }
+        self.pass.set_pipeline(pipeline);
+        if let Some(bg) = cutout_bind_group {
+            self.pass.set_bind_group(1, bg, &[]);
+        }
+        self.pass.set_vertex_buffer(0, vertex_buffer);
+        self.pass
+            .set_index_buffer(index_buffer, wgpu::IndexFormat::Uint32);
+        self.pass.draw_indexed(0..index_count, 0, 0..1);
+    }
 }
 
 fn build_cascade_depth_resources(
