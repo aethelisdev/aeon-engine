@@ -752,6 +752,11 @@ pub const ICON_BROOM_LAYER: u32 = 136;
 /// Angled broom cleanup icon - Slot 136.
 pub const ICON_BROOM: [f32; 4] = layer_uv(ICON_BROOM_LAYER);
 
+/// Slot index for the `LineRenderer` ribbon spline icon (`line_renderer.svg`).
+pub const ICON_LINE_RENDERER_LAYER: u32 = 137;
+/// Curved ribbon spline with control-point dots - Slot 137.
+pub const ICON_LINE_RENDERER: [f32; 4] = layer_uv(ICON_LINE_RENDERER_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;

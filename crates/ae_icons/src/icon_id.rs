@@ -288,6 +288,8 @@ pub enum IconId {
     WindowRestore = 135,
     /// Angled broom cleanup / garbage-collection icon.
     Broom = 136,
+    /// Curved ribbon spline with control-point dots for `LineRenderer`.
+    LineRenderer = 137,
 }
 
 macro_rules! icon_manifest {
@@ -485,4 +487,5 @@ icon_manifest! {
     WindowMaximize => ("window_maximize", false, Some(16)),
     WindowRestore => ("window_restore", false, Some(16)),
     Broom => ("broom", false, Some(16)),
+    LineRenderer => ("line_renderer", false, Some(16)),
 }
