@@ -390,3 +390,48 @@ fn test_component_registry_roundtrip_and_serialization() {
     assert!(from_empty.enabled);
     assert_eq!(from_empty.render_mode, LineRenderMode::Alpha);
 }
+
+#[test]
+fn test_all_geometry_setters_sanitize_inputs_and_skip_noop_set_point() {
+    let mut line = LineRenderer::default();
+    line.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    let rev0 = line.geometry_revision;
+    assert!(line.set_point(0, [0.0, 0.0, 0.0]));
+    assert_eq!(line.geometry_revision, rev0);
+    assert!(line.set_point(0, [2.0, 0.0, 0.0]));
+    assert_eq!(line.geometry_revision, rev0 + 1);
+
+    line.set_lighting_mode(LineLightingMode::Lit);
+    assert_eq!(line.lighting_mode, LineLightingMode::Lit);
+    line.set_width_mode(LineWidthMode::ScreenPixels);
+    assert_eq!(line.width_mode, LineWidthMode::ScreenPixels);
+    line.set_min_screen_width_px(f32::NAN);
+    assert_eq!(line.min_screen_width_px, 0.0);
+    line.set_corner_style(LineCornerStyle::Miter { limit: f32::NAN });
+    assert_eq!(line.corner_style, LineCornerStyle::Miter { limit: 4.0 });
+    line.set_corner_style(LineCornerStyle::Round { segments: 99 });
+    assert_eq!(line.corner_style, LineCornerStyle::Round { segments: 16 });
+    line.set_cap_style(LineCapStyle::Round { segments: 0 });
+    assert_eq!(line.cap_style, LineCapStyle::Round { segments: 1 });
+    line.set_texture_mode(LineTextureMode::Tile {
+        units_per_repeat: -5.0,
+    });
+    assert_eq!(
+        line.texture_mode,
+        LineTextureMode::Tile {
+            units_per_repeat: 1.0
+        }
+    );
+    line.set_subdivision(LineSubdivision::CatmullRom {
+        subdivisions_per_segment: 200,
+        alpha: 2.0,
+    });
+    assert_eq!(
+        line.subdivision,
+        LineSubdivision::CatmullRom {
+            subdivisions_per_segment: 32,
+            alpha: 1.0,
+        }
+    );
+    assert!(line.geometry_revision >= rev0 + 8);
+}

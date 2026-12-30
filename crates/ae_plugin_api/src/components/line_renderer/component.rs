@@ -229,13 +229,15 @@ impl LineRenderer {
         self.bump_revision();
     }
 
-    /// Updates a single control point when `index` is in bounds, returning `true` on success.
+    /// Updates a single control point when `index` is in bounds, bumping revision only when changed.
     pub fn set_point(&mut self, index: usize, point: [f32; 3]) -> bool {
         let Some(slot) = self.points.get_mut(index) else {
             return false;
         };
-        *slot = point;
-        self.bump_revision();
+        if *slot != point {
+            *slot = point;
+            self.bump_revision();
+        }
         true
     }
 
@@ -319,27 +321,27 @@ impl LineRenderer {
         self.bump_revision();
     }
 
-    /// Sets the interior corner join style and bumps [`Self::geometry_revision`].
+    /// Sets the interior corner join style (sanitizing limits/segments) and bumps [`Self::geometry_revision`].
     pub fn set_corner_style(&mut self, style: LineCornerStyle) {
-        self.corner_style = style;
+        self.corner_style = sanitize_corner_style(style);
         self.bump_revision();
     }
 
-    /// Sets the open-endpoint cap style and bumps [`Self::geometry_revision`].
+    /// Sets the open-endpoint cap style (sanitizing segments) and bumps [`Self::geometry_revision`].
     pub fn set_cap_style(&mut self, style: LineCapStyle) {
-        self.cap_style = style;
+        self.cap_style = sanitize_cap_style(style);
         self.bump_revision();
     }
 
-    /// Sets the curve subdivision strategy and bumps [`Self::geometry_revision`].
+    /// Sets the curve subdivision strategy (sanitizing counts/alpha) and bumps [`Self::geometry_revision`].
     pub fn set_subdivision(&mut self, subdivision: LineSubdivision) {
-        self.subdivision = subdivision;
+        self.subdivision = sanitize_subdivision(subdivision);
         self.bump_revision();
     }
 
-    /// Sets the longitudinal texture mapping mode and bumps [`Self::geometry_revision`].
+    /// Sets the longitudinal texture mapping mode (sanitizing repeat lengths) and bumps [`Self::geometry_revision`].
     pub fn set_texture_mode(&mut self, mode: LineTextureMode) {
-        self.texture_mode = mode;
+        self.texture_mode = sanitize_texture_mode(mode);
         self.bump_revision();
     }
 
@@ -380,40 +382,10 @@ impl LineRenderer {
         if let Some(alpha_cutoff) = self.render_mode.cutout_threshold() {
             self.render_mode = LineRenderMode::Cutout { alpha_cutoff };
         }
-        self.corner_style = match self.corner_style {
-            LineCornerStyle::Miter { limit } => LineCornerStyle::Miter {
-                limit: sanitize_finite(limit, 4.0).max(1.0),
-            },
-            LineCornerStyle::Round { segments } => LineCornerStyle::Round {
-                segments: segments.clamp(1, 16),
-            },
-            LineCornerStyle::Bevel => LineCornerStyle::Bevel,
-        };
-        self.cap_style = match self.cap_style {
-            LineCapStyle::Round { segments } => LineCapStyle::Round {
-                segments: segments.clamp(1, 16),
-            },
-            other => other,
-        };
-        self.texture_mode = match self.texture_mode {
-            LineTextureMode::Tile { units_per_repeat } => LineTextureMode::Tile {
-                units_per_repeat: sanitize_positive_finite(units_per_repeat, 1.0),
-            },
-            LineTextureMode::RepeatPerSegment { repeats } => LineTextureMode::RepeatPerSegment {
-                repeats: sanitize_positive_finite(repeats, 1.0),
-            },
-            other => other,
-        };
-        self.subdivision = match self.subdivision {
-            LineSubdivision::CatmullRom {
-                subdivisions_per_segment,
-                alpha,
-            } => LineSubdivision::CatmullRom {
-                subdivisions_per_segment: subdivisions_per_segment.clamp(1, 32),
-                alpha: sanitize_finite(alpha, 0.5).clamp(0.0, 1.0),
-            },
-            LineSubdivision::None => LineSubdivision::None,
-        };
+        self.corner_style = sanitize_corner_style(self.corner_style);
+        self.cap_style = sanitize_cap_style(self.cap_style);
+        self.texture_mode = sanitize_texture_mode(self.texture_mode);
+        self.subdivision = sanitize_subdivision(self.subdivision);
         self.width_curve.sanitize();
         self.color_gradient.sanitize();
         if self.structural_geometry_hash() != prev_hash {
@@ -484,6 +456,52 @@ fn hash_f32(h: &mut u64, val: f32) {
     let canonical = if val == 0.0 { 0.0 } else { val };
     for b in canonical.to_bits().to_le_bytes() {
         hash_byte(h, b);
+    }
+}
+
+fn sanitize_corner_style(style: LineCornerStyle) -> LineCornerStyle {
+    match style {
+        LineCornerStyle::Miter { limit } => LineCornerStyle::Miter {
+            limit: sanitize_finite(limit, 4.0).max(1.0),
+        },
+        LineCornerStyle::Round { segments } => LineCornerStyle::Round {
+            segments: segments.clamp(1, 16),
+        },
+        LineCornerStyle::Bevel => LineCornerStyle::Bevel,
+    }
+}
+
+fn sanitize_cap_style(style: LineCapStyle) -> LineCapStyle {
+    match style {
+        LineCapStyle::Round { segments } => LineCapStyle::Round {
+            segments: segments.clamp(1, 16),
+        },
+        other => other,
+    }
+}
+
+fn sanitize_texture_mode(mode: LineTextureMode) -> LineTextureMode {
+    match mode {
+        LineTextureMode::Tile { units_per_repeat } => LineTextureMode::Tile {
+            units_per_repeat: sanitize_positive_finite(units_per_repeat, 1.0),
+        },
+        LineTextureMode::RepeatPerSegment { repeats } => LineTextureMode::RepeatPerSegment {
+            repeats: sanitize_positive_finite(repeats, 1.0),
+        },
+        other => other,
+    }
+}
+
+fn sanitize_subdivision(subdivision: LineSubdivision) -> LineSubdivision {
+    match subdivision {
+        LineSubdivision::CatmullRom {
+            subdivisions_per_segment,
+            alpha,
+        } => LineSubdivision::CatmullRom {
+            subdivisions_per_segment: subdivisions_per_segment.clamp(1, 32),
+            alpha: sanitize_finite(alpha, 0.5).clamp(0.0, 1.0),
+        },
+        LineSubdivision::None => LineSubdivision::None,
     }
 }
 
