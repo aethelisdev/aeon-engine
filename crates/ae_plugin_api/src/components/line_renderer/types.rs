@@ -178,7 +178,7 @@ pub enum LineWidthMode {
 }
 
 /// Shading pipeline mode for a [`crate::LineRenderer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum LineLightingMode {
     /// Evaluates texture, gradient color, emissive intensity, SDF AA, and depth fade only.
     #[default]
