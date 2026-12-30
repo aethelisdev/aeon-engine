@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Individual benchmark scenarios matching the `LineRenderer` performance budgets.
+//! Individual CPU benchmark scenarios matching the `LineRenderer` performance budgets.
 
+use std::collections::HashMap;
 use std::hint::black_box;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use glam::{Mat4, Vec3};
 
 const WARMUP_ITERS: usize = 10;
 const MEASURE_ITERS: usize = 100;
+const COLD_TUBE_ITERS: usize = 12;
 
 /// Summary metrics for one timed benchmark scenario.
 pub struct BenchReport {
@@ -43,7 +45,7 @@ impl BenchReport {
         };
         let _ = writeln!(
             out,
-            "| {:44} | {:6.3} ms | {:6.3} ms | {:6.3} ms | {:6} el  | {} (v={}) |",
+            "| {:46} | {:6.3} ms | {:6.3} ms | {:6.3} ms | {:6} el  | {} (v={}) |",
             self.name,
             self.avg_ms,
             self.p95_ms,
@@ -81,16 +83,16 @@ fn perspective_view() -> LineViewParams {
     }
 }
 
-fn measure_samples<F>(mut run: F) -> (f64, f64, usize)
+fn measure_samples<F>(warmup: usize, iters: usize, mut run: F) -> (f64, f64, usize)
 where
     F: FnMut() -> usize,
 {
     let mut checksum = 0_usize;
-    for _ in 0..WARMUP_ITERS {
+    for _ in 0..warmup {
         checksum = black_box(run());
     }
-    let mut samples = Vec::with_capacity(MEASURE_ITERS);
-    for _ in 0..MEASURE_ITERS {
+    let mut samples = Vec::with_capacity(iters);
+    for _ in 0..iters {
         let start = Instant::now();
         checksum = black_box(run());
         let elapsed: Duration = start.elapsed();
@@ -103,10 +105,8 @@ where
     (avg, p95, checksum)
 }
 
-/// Scenario 1: 1,000 static `TransformZ` × 32 pts warm cache-lookup latency (CPU tessellation = 0).
+/// CPU-only static cache lookup latency (real extraction/culling lives in `ae_renderer`'s bench).
 pub fn bench_1000_static_transform_z_32_pts() -> BenchReport {
-    use std::collections::HashMap;
-
     let lines: Vec<LineRenderer> = (0..1_000)
         .map(|idx| {
             let mut line = LineRenderer {
@@ -124,7 +124,7 @@ pub fn bench_1000_static_transform_z_32_pts() -> BenchReport {
         cache.insert((idx as u64, line.geometry_revision), idx);
     }
 
-    let (avg_ms, p95_ms, checksum) = measure_samples(|| {
+    let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
         let mut hits = 0_usize;
         for (idx, line) in lines.iter().enumerate() {
             if line.is_static_cacheable()
@@ -137,7 +137,7 @@ pub fn bench_1000_static_transform_z_32_pts() -> BenchReport {
     });
 
     BenchReport {
-        name: "1000 static TransformZ x 32 (cache lookup)",
+        name: "1000 static TransformZ (CPU cache lookup only)",
         avg_ms,
         p95_ms,
         budget_ms: 0.15,
@@ -146,9 +146,8 @@ pub fn bench_1000_static_transform_z_32_pts() -> BenchReport {
     }
 }
 
-/// Scenario 2: 200 dynamic `View`-aligned × 32 pts single-threaded CPU tessellation.
-pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
-    let lines: Vec<LineRenderer> = (0..200)
+fn build_dynamic_view_lines() -> Vec<LineRenderer> {
+    (0..200)
         .map(|idx| {
             let mut line = LineRenderer {
                 alignment: LineAlignment::View,
@@ -157,7 +156,12 @@ pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
             line.set_points(build_curved_points(32, idx as f32 * 0.27));
             line
         })
-        .collect();
+        .collect()
+}
+
+/// Scenario 2 (single thread): 200 dynamic `View`-aligned × 32 pts CPU tessellation.
+pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
+    let lines = build_dynamic_view_lines();
     let view = perspective_view();
     let mut scratch = LineScratchBuffer::new();
 
@@ -166,7 +170,7 @@ pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
     }
     let cap_before = scratch.total_capacity_elements();
 
-    let (avg_ms, p95_ms, checksum) = measure_samples(|| {
+    let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
         let mut verts = 0_usize;
         for line in &lines {
             let stats = tessellate_line_renderer(
@@ -190,9 +194,70 @@ pub fn bench_200_dynamic_view_32_pts() -> BenchReport {
     }
 }
 
-/// Scenario 3: 500 static `Tube { sides: 6 }` × 16 pts initial bake latency.
-pub fn bench_500_static_tube_6_16_pts() -> BenchReport {
-    let lines: Vec<LineRenderer> = (0..500)
+/// Scenario 2 (parallel): 200 dynamic `View`-aligned × 32 pts split across 4 worker threads.
+pub fn bench_200_dynamic_view_32_pts_parallel() -> BenchReport {
+    let lines = build_dynamic_view_lines();
+    let view = perspective_view();
+    let workers = 4_usize;
+    let chunk_size = lines.len().div_ceil(workers);
+    let mut scratches: Vec<LineScratchBuffer> =
+        (0..workers).map(|_| LineScratchBuffer::new()).collect();
+
+    for (chunk, sc) in lines.chunks(chunk_size).zip(scratches.iter_mut()) {
+        for line in chunk {
+            let _ = tessellate_line_renderer(line, Mat4::IDENTITY, &view, sc);
+        }
+    }
+    let cap_before: usize = scratches
+        .iter()
+        .map(LineScratchBuffer::total_capacity_elements)
+        .sum();
+
+    let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
+        let mut total_verts = 0_usize;
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = lines
+                .chunks(chunk_size)
+                .zip(scratches.iter_mut())
+                .map(|(chunk, sc)| {
+                    scope.spawn(move || {
+                        let mut verts = 0_usize;
+                        for line in chunk {
+                            let stats = tessellate_line_renderer(
+                                black_box(line),
+                                Mat4::IDENTITY,
+                                black_box(&view),
+                                sc,
+                            );
+                            verts += stats.vertex_count;
+                        }
+                        verts
+                    })
+                })
+                .collect();
+            for h in handles {
+                total_verts += h.join().unwrap_or(0);
+            }
+        });
+        total_verts
+    });
+    let cap_after: usize = scratches
+        .iter()
+        .map(LineScratchBuffer::total_capacity_elements)
+        .sum();
+
+    BenchReport {
+        name: "200 dynamic View x 32 pts (4-thread parallel)",
+        avg_ms,
+        p95_ms,
+        budget_ms: 0.20,
+        cap_delta_elems: cap_after.saturating_sub(cap_before),
+        checksum_verts: checksum,
+    }
+}
+
+fn build_tube_lines() -> Vec<LineRenderer> {
+    (0..500)
         .map(|idx| {
             let mut line = LineRenderer {
                 alignment: LineAlignment::ParallelTransport {
@@ -206,16 +271,15 @@ pub fn bench_500_static_tube_6_16_pts() -> BenchReport {
             line.set_points(build_curved_points(16, idx as f32 * 0.31));
             line
         })
-        .collect();
+        .collect()
+}
+
+/// Scenario 3 (cold): 500 static `Tube { sides: 6 }` × 16 pts baked into a fresh scratch buffer.
+pub fn bench_500_static_tube_6_16_pts_cold() -> BenchReport {
+    let lines = build_tube_lines();
     let view = perspective_view();
-    let mut scratch = LineScratchBuffer::new();
-
-    for line in &lines {
-        let _ = tessellate_line_renderer(line, Mat4::IDENTITY, &view, &mut scratch);
-    }
-    let cap_before = scratch.total_capacity_elements();
-
-    let (avg_ms, p95_ms, checksum) = measure_samples(|| {
+    let (avg_ms, p95_ms, checksum) = measure_samples(1, COLD_TUBE_ITERS, || {
+        let mut scratch = LineScratchBuffer::new();
         let mut verts = 0_usize;
         for line in &lines {
             let stats = tessellate_line_renderer(
@@ -230,7 +294,41 @@ pub fn bench_500_static_tube_6_16_pts() -> BenchReport {
     });
 
     BenchReport {
-        name: "500 Tube{6} x 16 pts (initial bake pass)",
+        name: "500 Tube{6} x 16 pts (cold fresh scratch)",
+        avg_ms,
+        p95_ms,
+        budget_ms: 2.50,
+        cap_delta_elems: 0,
+        checksum_verts: checksum,
+    }
+}
+
+/// Scenario 3 (warm): 500 static `Tube { sides: 6 }` × 16 pts re-tessellated on reused scratch.
+pub fn bench_500_static_tube_6_16_pts_warm() -> BenchReport {
+    let lines = build_tube_lines();
+    let view = perspective_view();
+    let mut scratch = LineScratchBuffer::new();
+    for line in &lines {
+        let _ = tessellate_line_renderer(line, Mat4::IDENTITY, &view, &mut scratch);
+    }
+    let cap_before = scratch.total_capacity_elements();
+
+    let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
+        let mut verts = 0_usize;
+        for line in &lines {
+            let stats = tessellate_line_renderer(
+                black_box(line),
+                Mat4::IDENTITY,
+                black_box(&view),
+                &mut scratch,
+            );
+            verts += stats.vertex_count;
+        }
+        verts
+    });
+
+    BenchReport {
+        name: "500 Tube{6} x 16 pts (warm reused scratch)",
         avg_ms,
         p95_ms,
         budget_ms: 2.50,
@@ -264,7 +362,7 @@ pub fn bench_50_dynamic_adaptive_24_pts() -> BenchReport {
     }
     let cap_before = scratch.total_capacity_elements();
 
-    let (avg_ms, p95_ms, checksum) = measure_samples(|| {
+    let (avg_ms, p95_ms, checksum) = measure_samples(WARMUP_ITERS, MEASURE_ITERS, || {
         let mut verts = 0_usize;
         for line in &lines {
             let stats = tessellate_line_renderer(

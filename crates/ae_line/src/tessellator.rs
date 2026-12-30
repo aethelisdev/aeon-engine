@@ -130,7 +130,8 @@ pub fn tessellate_ribbon(
     );
 
     populate_widths_colors_and_twist(input, view, total_len, scratch);
-    let has_twist = !input.twist_curve.keys.is_empty() || !input.point_attributes.is_empty();
+    let has_twist = !input.point_attributes.is_empty()
+        || input.twist_curve.keys.iter().any(|k| k.value.abs() > 1e-6);
     if has_twist {
         // On closed loops, redistribute any non-2pi twist mismatch linearly across arc length so
         // the seam normal closes continuously without ripping `Planar`, `MultiPlane`, or `Tube`.
@@ -165,7 +166,7 @@ pub fn tessellate_ribbon(
             emit_ribbon_geometry(input, closed_seam, emit_lighting, &mut aabb, scratch);
         }
         LineCrossSection::MultiPlane { planes } => {
-            emit_multi_plane_geometry(*planes, closed_seam, emit_lighting, &mut aabb, scratch);
+            emit_multi_plane_geometry(*planes, emit_lighting, &mut aabb, scratch);
         }
         LineCrossSection::Tube { sides } => {
             emit_tube_geometry(*sides, closed_seam, emit_lighting, &mut aabb, scratch);

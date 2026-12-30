@@ -42,7 +42,6 @@ pub fn apply_frame_twist(
 /// Emits `planes` (`2..=4`) intersecting flat ribbons rotated evenly around the spine tangent.
 pub fn emit_multi_plane_geometry(
     planes: u8,
-    closed_seam: bool,
     emit_lighting: bool,
     aabb: &mut LineAabb,
     scratch: &mut LineScratchBuffer,
@@ -96,7 +95,6 @@ pub fn emit_multi_plane_geometry(
             prev_l = l_idx;
             prev_r = r_idx;
         }
-        let _ = closed_seam;
     }
 }
 

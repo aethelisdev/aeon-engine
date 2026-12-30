@@ -271,7 +271,6 @@ pub(crate) fn emit_end_cap(
                     scratch.indices.extend_from_slice(&[center_idx, a, b]);
                 }
             }
-            let _ = (left_idx, right_idx);
         }
     }
 }
