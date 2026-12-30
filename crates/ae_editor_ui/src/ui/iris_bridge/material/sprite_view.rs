@@ -6,7 +6,7 @@
 //! Declarative inspector for active texture parameters, dimensions, mipmap telemetry,
 //! sampler modes, and hardware texture actions using [`UiScope`].
 
-use crate::ui::iris_bridge::icons::{ICON_FOLDER, ICON_PLUS};
+use crate::ui::iris_bridge::icons::{ICON_FOLDER, ICON_PLUS, ICON_TRASH};
 use crate::ui::types::EngineUiAction;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
@@ -87,9 +87,10 @@ pub fn build_sprite_view(
                 action_bus.emit(EngineUiAction::PickAndAssignEntityTexture(entity));
             });
 
-            row.add(Button::new("🗑 Remove")).on_click(|| {
-                action_bus.emit(EngineUiAction::RemoveTextureFromEntity(entity));
-            });
+            row.add(Button::new("Remove").icon(ICON_TRASH, 14.0))
+                .on_click(|| {
+                    action_bus.emit(EngineUiAction::RemoveTextureFromEntity(entity));
+                });
         });
     });
 

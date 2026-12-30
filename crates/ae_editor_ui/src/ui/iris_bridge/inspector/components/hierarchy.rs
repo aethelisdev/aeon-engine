@@ -34,7 +34,7 @@ pub fn parent_entity_id(world: &ae_ecs::World, entity: ae_ecs::Entity) -> Option
 }
 
 /// Renders the Parent / Hierarchy card declaratively and returns [`EngineUiAction::UnparentEntity`]
-/// directly when the `"❌ Unparent"` button is clicked.
+/// directly when the `"Unparent"` button is clicked.
 pub fn draw_parent_card(
     scope: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -54,14 +54,17 @@ pub fn draw_parent_card(
         .resettable(false),
         |card| {
             card.prop_optional_action_row(
-                PropertyActionRow::reference_target(
-                    "Parent: ",
-                    parent_name(world, entity),
-                    parent_entity_id(world, entity),
-                    "Entity #",
-                    "Parent: None (Root Entity)",
-                    "❌ Unparent",
-                )
+                PropertyActionRow {
+                    action_icon: Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CLOSE)),
+                    ..PropertyActionRow::reference_target(
+                        "Parent: ",
+                        parent_name(world, entity),
+                        parent_entity_id(world, entity),
+                        "Entity #",
+                        "Parent: None (Root Entity)",
+                        "Unparent",
+                    )
+                }
                 .with_names(
                     "ParentRow",
                     "ParentLbl",

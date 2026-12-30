@@ -173,8 +173,8 @@ fn render_schema_meta_card(vp: &mut UiScope<'_>, asset: &mut ScriptDataAsset) {
                 meta.status_pill(
                     "ScriptDataInvalidPill",
                     "ScriptDataInvalidText",
-                    None,
-                    "⚠ Invalid Schema",
+                    Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_WARNING)),
+                    "Invalid Schema",
                     meta.theme().danger,
                 );
                 meta.text_colored(err.to_string(), Color::rgba(1.0, 0.65, 0.65, 1.0));

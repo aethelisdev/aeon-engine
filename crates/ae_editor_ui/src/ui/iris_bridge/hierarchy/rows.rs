@@ -328,15 +328,19 @@ fn render_row_context_menu(
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    menu.context_menu_item_with_icon("🗑", "Delete Entity", None)
+    menu.context_menu_item_with_icon(Some(UiIcon::Atlas(ICON_TRASH)), "Delete Entity", None)
         .on_click(|| {
             action_bus.emit(EngineUiAction::SelectEntity(Some(entity)));
             action_bus.emit(EngineUiAction::DeleteSelected);
         });
-    menu.context_menu_item_with_icon("👁", "Toggle Visibility", None)
-        .on_click(|| {
-            action_bus.emit(EngineUiAction::ToggleVisibility(entity));
-        });
+    menu.context_menu_item_with_icon(
+        Some(UiIcon::Atlas(ICON_EYE_OPEN)),
+        "Toggle Visibility",
+        None,
+    )
+    .on_click(|| {
+        action_bus.emit(EngineUiAction::ToggleVisibility(entity));
+    });
 }
 
 fn render_hierarchy_row_contents(

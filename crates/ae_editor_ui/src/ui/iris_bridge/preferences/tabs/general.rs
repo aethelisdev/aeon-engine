@@ -143,13 +143,27 @@ pub fn build_general_tab(
                     .border_radius(6.0)
                     .padding_insets(Insets::new(10.0, 12.0, 10.0, 12.0)),
                 |card| {
-                    card.label_styled_passive(
-                        "SyncInfoTitle",
-                        "⚡ Frame Presentation Cadence",
-                        12.0,
-                        Color::rgba(1.0, 1.0, 1.0, 1.0),
-                        TextAlign::Left,
-                        Style::new().margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
+                    card.container(
+                        Style::new()
+                            .flex_row()
+                            .align_items(AlignItems::Center)
+                            .gap(6.0)
+                            .margin_insets(Insets::new(0.0, 0.0, 4.0, 0.0)),
+                        |hdr| {
+                            hdr.icon(
+                                crate::ui::iris_bridge::icons::ICON_LIGHTNING,
+                                Color::rgba(1.0, 0.85, 0.25, 1.0),
+                                14.0,
+                            );
+                            hdr.label_styled_passive(
+                                "SyncInfoTitle",
+                                "Frame Presentation Cadence",
+                                12.0,
+                                Color::rgba(1.0, 1.0, 1.0, 1.0),
+                                TextAlign::Left,
+                                Style::new(),
+                            );
+                        },
                     );
                     card.label_styled_passive(
                         "SyncInfoDesc1",

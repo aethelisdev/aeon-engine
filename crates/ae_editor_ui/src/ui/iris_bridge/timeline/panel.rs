@@ -240,7 +240,12 @@ fn build_studio_authoring_fallback(
     build_studio_sub_toolbar(scope, state, duration, action_bus, notifier);
     scope.when_some(entity, |attach_scope, ent| {
         attach_scope.row(|r| {
-            r.button("➕ Attach AnimationPlayer").on_click(|| {
+            r.add(
+                Button::new("Attach AnimationPlayer")
+                    .icon(crate::ui::iris_bridge::icons::ICON_PLUS, 12.0)
+                    .small(),
+            )
+            .on_click(|| {
                 action_bus.emit(EngineUiAction::AddComponent(ent, "AnimationPlayer"));
             });
         });
@@ -419,7 +424,20 @@ fn render_empty_placeholder_themed(scope: &mut UiScope<'_>, theme: Theme) {
                 .padding_insets(Insets::new(14.0, 20.0, 14.0, 20.0))
                 .gap(6.0),
             |card_scope| {
-                card_scope.colored_label(theme.text_primary, "🎬  Animation Timeline Studio");
+                card_scope.container(
+                    Style::new()
+                        .flex_row()
+                        .align_items(AlignItems::Center)
+                        .gap(6.0),
+                    |hdr| {
+                        hdr.icon(
+                            crate::ui::iris_bridge::icons::ICON_ANIMATION,
+                            theme.text_primary,
+                            16.0,
+                        );
+                        hdr.colored_label(theme.text_primary, "Animation Timeline Studio");
+                    },
+                );
                 card_scope.label_styled_passive_wrapped(
                     "TimelineEmptyMessage",
                     "No entity selected. Select an animated 3D model in the viewport or hierarchy.",
@@ -466,9 +484,14 @@ fn render_missing_player_card_themed(
                     WrappedLabelDescriptor::new(11.5, theme.text_secondary, Style::new())
                         .align(TextAlign::Center),
                 );
-                card_scope.button("➕ Add AnimationPlayer").on_click(|| {
-                    action_bus.emit(EngineUiAction::AddComponent(entity, "AnimationPlayer"))
-                });
+                card_scope
+                    .add(
+                        Button::new("Add AnimationPlayer")
+                            .icon(crate::ui::iris_bridge::icons::ICON_PLUS, 12.0),
+                    )
+                    .on_click(|| {
+                        action_bus.emit(EngineUiAction::AddComponent(entity, "AnimationPlayer"))
+                    });
             },
         );
     });

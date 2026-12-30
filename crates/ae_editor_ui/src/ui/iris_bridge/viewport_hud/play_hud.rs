@@ -159,13 +159,15 @@ fn build_editor_pause_card(card: &mut UiScope<'_>, action_bus: &mut ActionBus<En
         TextAlign::Center,
     );
     card.add(
-        Button::new("▶  Resume")
+        Button::new("Resume")
+            .icon(crate::ui::iris_bridge::icons::ICON_PLAY, 14.0)
             .tag(TAG_PLAY_RESUME)
             .style(pause_btn_style(true)),
     )
     .on_click(|| action_bus.emit(EngineUiAction::ResumeGame));
     card.add(
-        Button::new("⏹  Exit to Editor")
+        Button::new("Exit to Editor")
+            .icon(crate::ui::iris_bridge::icons::ICON_STOP, 14.0)
             .tag(TAG_PLAY_EXIT)
             .style(pause_btn_style(false)),
     )

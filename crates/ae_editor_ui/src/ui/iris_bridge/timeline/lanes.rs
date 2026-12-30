@@ -140,7 +140,20 @@ fn render_lanes_header(scope: &mut UiScope<'_>, channel_count: usize) {
             .border(1.0, scope.theme().card_border)
             .border_radius(3.0),
         |header| {
-            header.colored_label(header.theme().text_secondary, "✦ Dope Sheet Channels");
+            header.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(5.0),
+                |title| {
+                    title.icon(
+                        crate::ui::iris_bridge::icons::ICON_SPARKLE,
+                        title.theme().text_secondary,
+                        12.0,
+                    );
+                    title.colored_label(title.theme().text_secondary, "Dope Sheet Channels");
+                },
+            );
             header.text_colored_fmt::<32, _>(header.theme().text_muted, |buf| {
                 write!(buf, "{channel_count} Active Channels").ok();
             });
@@ -161,9 +174,22 @@ fn render_empty_lanes_placeholder(scope: &mut UiScope<'_>) {
             .border(1.0, scope.theme().card_border)
             .border_radius(3.0),
         |holder| {
-            holder.colored_label(
-                holder.theme().text_secondary,
-                "✦ Dope Sheet — No Recorded Channels in Active Clip",
+            holder.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(5.0),
+                |title| {
+                    title.icon(
+                        crate::ui::iris_bridge::icons::ICON_SPARKLE,
+                        title.theme().text_secondary,
+                        12.0,
+                    );
+                    title.colored_label(
+                        title.theme().text_secondary,
+                        "Dope Sheet — No Recorded Channels in Active Clip",
+                    );
+                },
             );
             holder.colored_label(
                 holder.theme().text_muted,

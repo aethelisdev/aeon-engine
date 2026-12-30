@@ -70,9 +70,20 @@ fn test_timeline_panel_build_missing_player_declarative_click() {
 
     let button_tag = tree
         .iter()
-        .find(|(_, n)| n.text.as_deref() == Some("➕ Add AnimationPlayer"))
+        .find(|(_, n)| {
+            n.role == irisui::core::WidgetRole::Button
+                && n.children.iter().any(|&cid| {
+                    tree.get(cid)
+                        .is_some_and(|c| c.text.as_deref() == Some("Add AnimationPlayer"))
+                })
+                && n.children.iter().any(|&cid| {
+                    tree.get(cid).is_some_and(|c| {
+                        c.texture_uv == Some(crate::ui::iris_bridge::icons::ICON_PLUS)
+                    })
+                })
+        })
         .map(|(_, n)| n.tag)
-        .expect("Add button must exist");
+        .expect("Add button with ICON_PLUS must exist");
 
     let mut tree_click = UiTree::new();
     tree_click.event_state.frame_clicked_tag = Some(button_tag);
