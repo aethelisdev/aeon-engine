@@ -55,6 +55,32 @@ fn test_width_curve_linear_hermite_and_negative_inputs() {
     // Empty curve falls back to neutral 1.0.
     let empty = LineWidthCurve { keys: Vec::new() };
     assert_eq!(empty.sample(0.5), 1.0);
+
+    // Unsanitized NaN-leading curve must never panic with idx - 1 underflow;
+    // NaN key sanitizes to t=0.0 and interpolates smoothly toward t=1.0.
+    let nan_leading = LineWidthCurve {
+        keys: vec![WidthKey::new(f32::NAN, 3.0), WidthKey::new(1.0, 5.0)],
+    };
+    assert!((nan_leading.sample(0.5) - 4.0).abs() < 1e-6);
+
+    // Negative Hermite overshoot clamps cleanly to 0.0.
+    let neg_hermite = LineWidthCurve {
+        keys: vec![
+            WidthKey {
+                t: 0.0,
+                value: 0.0,
+                in_tangent: 0.0,
+                out_tangent: -10.0,
+            },
+            WidthKey {
+                t: 1.0,
+                value: 0.0,
+                in_tangent: 10.0,
+                out_tangent: 0.0,
+            },
+        ],
+    };
+    assert_eq!(neg_hermite.sample(0.5), 0.0);
 }
 
 #[test]
@@ -80,6 +106,20 @@ fn test_color_gradient_sampling_and_sanitization() {
 
     let empty = LineColorGradient { stops: Vec::new() };
     assert_eq!(empty.sample(0.3), [1.0, 1.0, 1.0, 1.0]);
+
+    // Unsanitized NaN-leading gradient must never panic with idx - 1 underflow;
+    // NaN stop sanitizes to t=0.0 and interpolates smoothly toward t=1.0.
+    let nan_leading = LineColorGradient {
+        stops: vec![
+            ColorStop::new(f32::NAN, [0.2, 0.4, 0.6, 0.8]),
+            ColorStop::new(1.0, [1.0, 1.0, 1.0, 1.0]),
+        ],
+    };
+    let nan_mid = nan_leading.sample(0.5);
+    assert!((nan_mid[0] - 0.6).abs() < 1e-6);
+    assert!((nan_mid[1] - 0.7).abs() < 1e-6);
+    assert!((nan_mid[2] - 0.8).abs() < 1e-6);
+    assert!((nan_mid[3] - 0.9).abs() < 1e-6);
 }
 
 #[test]
@@ -134,8 +174,11 @@ fn test_revision_bump_structural_hash_and_repeat_sampler_rules() {
     let h0 = line.structural_geometry_hash();
     let r0 = line.geometry_revision;
 
-    // Shader-only uniforms must NOT alter structural_geometry_hash.
+    // Shader-only uniforms (including texture_scale) must NOT alter structural_geometry_hash.
+    line.uv_scroll = [0.0, 2.0];
+    assert!(!line.requires_repeat_u_sampler());
     line.uv_scroll = [1.5, 0.0];
+    line.texture_scale = [3.0, 4.0];
     line.emissive_intensity = 4.0;
     line.shadow_bias = 0.01;
     line.sorting_fudge = -2.0;
@@ -149,13 +192,29 @@ fn test_revision_bump_structural_hash_and_repeat_sampler_rules() {
     };
     assert!(line.requires_repeat_u_sampler());
 
-    // Geometry mutations bump revision and change structural hash.
+    // Empty clear_points is a no-op; geometry setters bump revision and hash.
+    line.clear_points();
+    assert_eq!(line.geometry_revision, r0);
     line.push_point([1.0, 2.0, 3.0]);
     assert_eq!(line.geometry_revision, r0 + 1);
     assert_ne!(line.structural_geometry_hash(), h0);
     assert!(!line.set_point(99, [0.0, 0.0, 0.0]));
     assert!(line.set_point(0, [4.0, 5.0, 6.0]));
     assert_eq!(line.geometry_revision, r0 + 2);
+    line.set_width_curve(LineWidthCurve::endpoints(1.0, 0.2));
+    line.set_color_gradient(LineColorGradient::solid([1.0, 0.0, 0.0, 1.0]));
+    line.set_space(LineSpace::World);
+    line.set_alignment(LineAlignment::FixedNormal([0.0, 0.0, 0.0]));
+    assert_eq!(line.alignment, LineAlignment::FixedNormal([0.0, 0.0, 1.0]));
+    line.set_closed_loop(true);
+    line.set_scale_width_with_transform(true);
+    line.set_subdivision(LineSubdivision::CatmullRom {
+        subdivisions_per_segment: 4,
+        alpha: 0.5,
+    });
+    assert_eq!(line.geometry_revision, r0 + 9);
+    line.clear_points();
+    assert_eq!(line.geometry_revision, r0 + 10);
 }
 
 #[test]
@@ -211,6 +270,25 @@ fn test_sanitize_clamps_malformed_parameters() {
             alpha: 1.0
         }
     );
+    let rev_after_fix = line.geometry_revision;
+    assert_eq!(rev_after_fix, 1);
+
+    // Re-running sanitize on an already clean LineRenderer must NOT bump geometry_revision.
+    line.sanitize();
+    assert_eq!(line.geometry_revision, rev_after_fix);
+
+    // Zero/NaN alignment normals fall back cleanly.
+    line.alignment = LineAlignment::ParallelTransport {
+        initial_normal: [f32::NAN, 0.0, 0.0],
+    };
+    line.sanitize();
+    assert_eq!(
+        line.alignment,
+        LineAlignment::ParallelTransport {
+            initial_normal: [0.0, 1.0, 0.0]
+        }
+    );
+    assert_eq!(line.geometry_revision, rev_after_fix + 1);
 }
 
 #[test]
@@ -225,6 +303,9 @@ fn test_component_registry_roundtrip_and_serialization() {
     handler
         .add_default(&mut src_world, src)
         .expect("add_default must succeed");
+    let src_guid = crate::EntityGuid::from_raw(0x1234_5678_9ABC_DEF0_u128);
+    let mut shader_pool = slotmap::SlotMap::<crate::AssetHandle, ()>::with_key();
+    let custom_shader = shader_pool.insert(());
     src_world
         .mutate::<LineRenderer, _>(src, |l| {
             l.set_points(vec![[0.0, 0.0, 0.0], [1.0, 2.0, 0.0]]);
@@ -232,6 +313,17 @@ fn test_component_registry_roundtrip_and_serialization() {
             l.shadow_mode = LineShadowMode::TwoSided;
             l.alignment = LineAlignment::ParallelTransport {
                 initial_normal: [0.0, 1.0, 0.0],
+            };
+            l.material_source = Some(src_guid);
+            l.custom_shader = Some(custom_shader);
+            l.mask_interaction = LineMaskInteraction::VisibleInsideMask;
+            l.reflection_probe_mode = LineReflectionProbeMode::Single(src_guid);
+            l.width_curve = LineWidthCurve::endpoints(0.5, 2.0);
+            l.color_gradient =
+                LineColorGradient::endpoints([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0]);
+            l.subdivision = LineSubdivision::CatmullRom {
+                subdivisions_per_segment: 6,
+                alpha: 0.5,
             };
             l.texture_is_premultiplied = true;
             l.texture_scale = [2.0, 0.5];
@@ -257,6 +349,28 @@ fn test_component_registry_roundtrip_and_serialization() {
         LineRenderMode::Cutout { alpha_cutoff: 0.35 }
     );
     assert_eq!(restored.shadow_mode, LineShadowMode::TwoSided);
+    assert_eq!(restored.material_source, Some(src_guid));
+    assert_eq!(restored.custom_shader, Some(custom_shader));
+    assert_eq!(
+        restored.mask_interaction,
+        LineMaskInteraction::VisibleInsideMask
+    );
+    assert_eq!(
+        restored.reflection_probe_mode,
+        LineReflectionProbeMode::Single(src_guid)
+    );
+    assert_eq!(restored.width_curve, LineWidthCurve::endpoints(0.5, 2.0));
+    assert_eq!(
+        restored.color_gradient,
+        LineColorGradient::endpoints([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0])
+    );
+    assert_eq!(
+        restored.subdivision,
+        LineSubdivision::CatmullRom {
+            subdivisions_per_segment: 6,
+            alpha: 0.5,
+        }
+    );
     assert!(restored.texture_is_premultiplied);
     assert_eq!(restored.texture_scale, [2.0, 0.5]);
     // geometry_revision is skipped during serialization.

@@ -110,14 +110,22 @@ impl LineWidthCurve {
         let Some(last) = self.keys.last() else {
             return 1.0;
         };
-        if self.keys.len() == 1 || clamped_t <= first.t {
-            return first.sanitized().value;
+        let first_s = first.sanitized();
+        let last_s = last.sanitized();
+        if self.keys.len() == 1 || clamped_t <= first_s.t {
+            return first_s.value;
         }
-        if clamped_t >= last.t {
-            return last.sanitized().value;
+        if clamped_t >= last_s.t {
+            return last_s.value;
         }
 
-        let idx = self.keys.partition_point(|k| k.t <= clamped_t);
+        let idx = self.keys.partition_point(|k| k.sanitized().t <= clamped_t);
+        if idx == 0 {
+            return first_s.value;
+        }
+        if idx >= self.keys.len() {
+            return last_s.value;
+        }
         let k0 = self.keys[idx - 1].sanitized();
         let k1 = self.keys[idx].sanitized();
         let dt = k1.t - k0.t;
@@ -237,14 +245,22 @@ impl LineColorGradient {
         let Some(last) = self.stops.last() else {
             return [1.0, 1.0, 1.0, 1.0];
         };
-        if self.stops.len() == 1 || clamped_t <= first.t {
-            return first.sanitized().color;
+        let first_s = first.sanitized();
+        let last_s = last.sanitized();
+        if self.stops.len() == 1 || clamped_t <= first_s.t {
+            return first_s.color;
         }
-        if clamped_t >= last.t {
-            return last.sanitized().color;
+        if clamped_t >= last_s.t {
+            return last_s.color;
         }
 
-        let idx = self.stops.partition_point(|s| s.t <= clamped_t);
+        let idx = self.stops.partition_point(|s| s.sanitized().t <= clamped_t);
+        if idx == 0 {
+            return first_s.color;
+        }
+        if idx >= self.stops.len() {
+            return last_s.color;
+        }
         let s0 = self.stops[idx - 1].sanitized();
         let s1 = self.stops[idx].sanitized();
         let dt = s1.t - s0.t;

@@ -14,28 +14,16 @@ use crate::components::ui::element::sanitize_finite;
 use crate::{AssetHandle, EntityGuid};
 use serde::{Deserialize, Serialize};
 
-/// Current serialization schema version for [`LineRenderer`] inside `ComponentRegistry`.
+/// Current `postcard` serialization schema version for [`LineRenderer`] inside `ComponentRegistry`.
+///
+/// Because `postcard` uses positional binary encoding and ignores `#[serde(default)]` during
+/// deserialization, any breaking field addition, removal, or reordering MUST increment this
+/// constant and register a matching `with_migration::<LineRendererVn>(prev_ver, ...)` handler
+/// in `crate::registry::register_engine_components`.
 pub const LINE_RENDERER_SCHEMA_VERSION: u16 = 1;
 
-const fn default_true() -> bool {
-    true
-}
-
-const fn default_one() -> f32 {
-    1.0
-}
-
-const fn default_width_multiplier() -> f32 {
-    0.1
-}
-
-const fn default_shadow_bias() -> f32 {
-    0.002
-}
-
-const fn default_texture_scale() -> [f32; 2] {
-    [1.0, 1.0]
-}
+const DEFAULT_WIDTH_MULTIPLIER: f32 = 0.1;
+const DEFAULT_SHADOW_BIAS: f32 = 0.002;
 
 const fn sanitize_non_neg_finite(value: f32, fallback: f32) -> f32 {
     let finite = sanitize_finite(value, fallback);
@@ -45,6 +33,19 @@ const fn sanitize_non_neg_finite(value: f32, fallback: f32) -> f32 {
 const fn sanitize_positive_finite(value: f32, fallback: f32) -> f32 {
     let finite = sanitize_finite(value, fallback);
     if finite > 1e-6 { finite } else { fallback }
+}
+
+fn sanitize_unit_normal(normal: [f32; 3], fallback: [f32; 3]) -> [f32; 3] {
+    let x = sanitize_finite(normal[0], 0.0);
+    let y = sanitize_finite(normal[1], 0.0);
+    let z = sanitize_finite(normal[2], 0.0);
+    let len_sq = x * x + y * y + z * z;
+    if len_sq > 1e-8 && len_sq.is_finite() {
+        let inv = len_sq.sqrt().recip();
+        [x * inv, y * inv, z * inv]
+    } else {
+        fallback
+    }
 }
 
 /// Unified 2D/3D polyline ribbon renderer component.
@@ -60,7 +61,6 @@ const fn sanitize_positive_finite(value: f32, fallback: f32) -> f32 {
 #[serde(default)]
 pub struct LineRenderer {
     /// Toggles rendering without detaching the component.
-    #[serde(default = "default_true")]
     pub enabled: bool,
     /// Control points defining the polyline spine (`z = 0.0` in 2D scenes).
     pub points: Vec<[f32; 3]>,
@@ -75,7 +75,6 @@ pub struct LineRenderer {
     /// Unit mode for ribbon width (`World` vs `ScreenPixels`).
     pub width_mode: LineWidthMode,
     /// Global multiplier applied to [`Self::width_curve`] samples (`>= 0.0`).
-    #[serde(default = "default_width_multiplier")]
     pub width_multiplier: f32,
     /// Sub-pixel anti-aliasing floor in pixels. Defaults to `0.0` so static cacheable modes stay
     /// cached; set to `> 0.0` (e.g. `1.25`) for distant thin 3D cables to prevent flickering.
@@ -85,7 +84,6 @@ pub struct LineRenderer {
     /// Linear RGBA color gradient across `t ∈ [0.0, 1.0]`.
     pub color_gradient: LineColorGradient,
     /// Radiance multiplier (`0.0` dark, `1.0` nominal, `> 1.0` HDR bloom without dead zone).
-    #[serde(default = "default_one")]
     pub emissive_intensity: f32,
     /// Render-pass and hardware blend strategy (`Opaque`, `Cutout`, `Alpha`, `Premultiplied`, `Additive`).
     pub render_mode: LineRenderMode,
@@ -94,7 +92,6 @@ pub struct LineRenderer {
     /// Shadow-casting policy for `ShadowDepth` cascade passes.
     pub shadow_mode: LineShadowMode,
     /// Depth bias applied when rendering into shadow maps (`>= 0.0`).
-    #[serde(default = "default_shadow_bias")]
     pub shadow_bias: f32,
     /// Enables CSM shadow map sampling when `lighting_mode == LineLightingMode::Lit`.
     pub receive_shadows: bool,
@@ -111,15 +108,13 @@ pub struct LineRenderer {
     pub texture: Option<AssetHandle>,
     /// Indicates that `texture` already stores premultiplied RGB so shaders avoid double scaling.
     pub texture_is_premultiplied: bool,
-    /// UV multiplier `[u_scale, v_scale]` applied before scrolling.
-    #[serde(default = "default_texture_scale")]
+    /// UV multiplier `[u_scale, v_scale]` applied on the GPU prior to scrolling.
     pub texture_scale: [f32; 2],
     /// Longitudinal texture coordinate generation and wrap policy.
     pub texture_mode: LineTextureMode,
     /// GPU-side UV scroll velocity in UV units per second (never baked into CPU vertices).
     pub uv_scroll: [f32; 2],
     /// Hardware depth test toggle during color rendering (`default = true`).
-    #[serde(default = "default_true")]
     pub depth_test: bool,
     /// Soft intersection fade distance in world units (`0.0` disables depth sampling).
     pub depth_fade_distance: f32,
@@ -132,7 +127,6 @@ pub struct LineRenderer {
     /// Fine 2D draw order within `sorting_layer` shared with `SpriteRenderer`.
     pub order_in_layer: i32,
     /// Screen-space SDF edge feathering multiplier in pixels (passed via per-draw uniform).
-    #[serde(default = "default_one")]
     pub edge_softness_px: f32,
     /// Stencil mask visibility contract.
     pub mask_interaction: LineMaskInteraction,
@@ -154,7 +148,7 @@ impl Default for LineRenderer {
             closed_loop: false,
             alignment: LineAlignment::View,
             width_mode: LineWidthMode::World,
-            width_multiplier: default_width_multiplier(),
+            width_multiplier: DEFAULT_WIDTH_MULTIPLIER,
             min_screen_width_px: 0.0,
             width_curve: LineWidthCurve::default(),
             color_gradient: LineColorGradient::default(),
@@ -162,7 +156,7 @@ impl Default for LineRenderer {
             render_mode: LineRenderMode::Alpha,
             lighting_mode: LineLightingMode::Unlit,
             shadow_mode: LineShadowMode::Off,
-            shadow_bias: default_shadow_bias(),
+            shadow_bias: DEFAULT_SHADOW_BIAS,
             receive_shadows: false,
             material_source: None,
             custom_shader: None,
@@ -170,7 +164,7 @@ impl Default for LineRenderer {
             cap_style: LineCapStyle::Flat,
             texture: None,
             texture_is_premultiplied: false,
-            texture_scale: default_texture_scale(),
+            texture_scale: [1.0, 1.0],
             texture_mode: LineTextureMode::Stretch,
             uv_scroll: [0.0, 0.0],
             depth_test: true,
@@ -202,12 +196,12 @@ impl LineRenderer {
     }
 
     /// Returns `true` when this line's sampler must repeat along the `U` texture axis.
+    ///
+    /// The `V` axis always uses `ClampToEdge`, so vertical scrolling alone does not force `U` repeat.
     #[inline]
     #[must_use]
     pub fn requires_repeat_u_sampler(&self) -> bool {
-        self.texture_mode.requires_repeat_u()
-            || self.uv_scroll[0].abs() > 1e-6
-            || self.uv_scroll[1].abs() > 1e-6
+        self.texture_mode.requires_repeat_u() || self.uv_scroll[0].abs() > 1e-6
     }
 
     /// Returns the optional texture asset handle referenced by this line for GC retention.
@@ -253,12 +247,108 @@ impl LineRenderer {
         }
     }
 
-    /// Sanitizes all scalar fields, curves, gradients, and subdivision/join limits in place.
+    /// Replaces the width curve (sanitizing and sorting keys) and bumps [`Self::geometry_revision`].
+    pub fn set_width_curve(&mut self, mut curve: LineWidthCurve) {
+        curve.sanitize();
+        self.width_curve = curve;
+        self.bump_revision();
+    }
+
+    /// Replaces the color gradient (sanitizing and sorting stops) and bumps [`Self::geometry_revision`].
+    pub fn set_color_gradient(&mut self, mut gradient: LineColorGradient) {
+        gradient.sanitize();
+        self.color_gradient = gradient;
+        self.bump_revision();
+    }
+
+    /// Sets the global width multiplier (clamped `>= 0.0`) and bumps [`Self::geometry_revision`].
+    pub fn set_width_multiplier(&mut self, multiplier: f32) {
+        self.width_multiplier = sanitize_non_neg_finite(multiplier, DEFAULT_WIDTH_MULTIPLIER);
+        self.bump_revision();
+    }
+
+    /// Sets the width unit mode and bumps [`Self::geometry_revision`].
+    pub fn set_width_mode(&mut self, mode: LineWidthMode) {
+        self.width_mode = mode;
+        self.bump_revision();
+    }
+
+    /// Sets the minimum sub-pixel screen width floor (`>= 0.0`) and bumps [`Self::geometry_revision`].
+    pub fn set_min_screen_width_px(&mut self, min_px: f32) {
+        self.min_screen_width_px = sanitize_non_neg_finite(min_px, 0.0);
+        self.bump_revision();
+    }
+
+    /// Sets the coordinate space and bumps [`Self::geometry_revision`].
+    pub fn set_space(&mut self, space: LineSpace) {
+        self.space = space;
+        self.bump_revision();
+    }
+
+    /// Sets the ribbon alignment mode (sanitizing normals) and bumps [`Self::geometry_revision`].
+    pub fn set_alignment(&mut self, alignment: LineAlignment) {
+        self.alignment = match alignment {
+            LineAlignment::FixedNormal(n) => {
+                LineAlignment::FixedNormal(sanitize_unit_normal(n, [0.0, 0.0, 1.0]))
+            }
+            LineAlignment::ParallelTransport { initial_normal } => {
+                LineAlignment::ParallelTransport {
+                    initial_normal: sanitize_unit_normal(initial_normal, [0.0, 1.0, 0.0]),
+                }
+            }
+            other => other,
+        };
+        self.bump_revision();
+    }
+
+    /// Toggles closed-loop wrapping and bumps [`Self::geometry_revision`].
+    pub fn set_closed_loop(&mut self, closed: bool) {
+        self.closed_loop = closed;
+        self.bump_revision();
+    }
+
+    /// Controls whether `Transform.scale` scales width in `Local` space and bumps [`Self::geometry_revision`].
+    pub fn set_scale_width_with_transform(&mut self, scale_width: bool) {
+        self.scale_width_with_transform = scale_width;
+        self.bump_revision();
+    }
+
+    /// Sets the interior corner join style and bumps [`Self::geometry_revision`].
+    pub fn set_corner_style(&mut self, style: LineCornerStyle) {
+        self.corner_style = style;
+        self.bump_revision();
+    }
+
+    /// Sets the open-endpoint cap style and bumps [`Self::geometry_revision`].
+    pub fn set_cap_style(&mut self, style: LineCapStyle) {
+        self.cap_style = style;
+        self.bump_revision();
+    }
+
+    /// Sets the curve subdivision strategy and bumps [`Self::geometry_revision`].
+    pub fn set_subdivision(&mut self, subdivision: LineSubdivision) {
+        self.subdivision = subdivision;
+        self.bump_revision();
+    }
+
+    /// Sets the longitudinal texture mapping mode and bumps [`Self::geometry_revision`].
+    pub fn set_texture_mode(&mut self, mode: LineTextureMode) {
+        self.texture_mode = mode;
+        self.bump_revision();
+    }
+
+    /// Sanitizes all scalar fields, alignment normals, enums, curves, and gradients in place.
+    ///
+    /// Leaves `points` untouched to preserve caller indices (non-finite and duplicate spans are
+    /// filtered non-destructively inside the `ae_line` tessellator). Only bumps
+    /// [`Self::geometry_revision`] when geometry-affecting fields actually change.
     pub fn sanitize(&mut self) {
-        self.width_multiplier = sanitize_non_neg_finite(self.width_multiplier, 0.1);
+        let prev_hash = self.structural_geometry_hash();
+        self.width_multiplier =
+            sanitize_non_neg_finite(self.width_multiplier, DEFAULT_WIDTH_MULTIPLIER);
         self.min_screen_width_px = sanitize_non_neg_finite(self.min_screen_width_px, 0.0);
         self.emissive_intensity = sanitize_non_neg_finite(self.emissive_intensity, 1.0);
-        self.shadow_bias = sanitize_non_neg_finite(self.shadow_bias, default_shadow_bias());
+        self.shadow_bias = sanitize_non_neg_finite(self.shadow_bias, DEFAULT_SHADOW_BIAS);
         self.depth_fade_distance = sanitize_non_neg_finite(self.depth_fade_distance, 0.0);
         self.sorting_fudge = sanitize_finite(self.sorting_fudge, 0.0);
         self.edge_softness_px = sanitize_non_neg_finite(self.edge_softness_px, 1.0);
@@ -270,12 +360,20 @@ impl LineRenderer {
             sanitize_finite(self.uv_scroll[0], 0.0),
             sanitize_finite(self.uv_scroll[1], 0.0),
         ];
-        self.render_mode = match self.render_mode {
-            LineRenderMode::Cutout { alpha_cutoff } => LineRenderMode::Cutout {
-                alpha_cutoff: sanitize_finite(alpha_cutoff, 0.5).clamp(0.0, 1.0),
-            },
+        self.alignment = match self.alignment {
+            LineAlignment::FixedNormal(n) => {
+                LineAlignment::FixedNormal(sanitize_unit_normal(n, [0.0, 0.0, 1.0]))
+            }
+            LineAlignment::ParallelTransport { initial_normal } => {
+                LineAlignment::ParallelTransport {
+                    initial_normal: sanitize_unit_normal(initial_normal, [0.0, 1.0, 0.0]),
+                }
+            }
             other => other,
         };
+        if let Some(alpha_cutoff) = self.render_mode.cutout_threshold() {
+            self.render_mode = LineRenderMode::Cutout { alpha_cutoff };
+        }
         self.corner_style = match self.corner_style {
             LineCornerStyle::Miter { limit } => LineCornerStyle::Miter {
                 limit: sanitize_finite(limit, 4.0).max(1.0),
@@ -312,14 +410,17 @@ impl LineRenderer {
         };
         self.width_curve.sanitize();
         self.color_gradient.sanitize();
-        self.bump_revision();
+        if self.structural_geometry_hash() != prev_hash {
+            self.bump_revision();
+        }
     }
 
     /// Computes a deterministic 64-bit FNV-1a hash over all geometry-affecting fields.
     ///
-    /// Deliberately excludes `uv_scroll`, `emissive_intensity`, `shadow_bias`, and `sorting_fudge`
-    /// so shader-only uniform changes never trigger CPU re-tessellation. Can be compared against
-    /// cached entries to detect silent direct-field mutations outside setter helpers.
+    /// Deliberately excludes GPU-only uniforms (`uv_scroll`, `texture_scale`, `emissive_intensity`,
+    /// `shadow_bias`, `sorting_fudge`, `edge_softness_px`) so shader-only changes never trigger
+    /// CPU re-tessellation. Can be compared against cached entries to detect silent direct-field
+    /// mutations outside setter helpers.
     #[must_use]
     pub fn structural_geometry_hash(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325_u64;
@@ -330,8 +431,6 @@ impl LineRenderer {
         hash_byte(&mut h, self.lighting_mode as u8);
         hash_f32(&mut h, self.width_multiplier);
         hash_f32(&mut h, self.min_screen_width_px);
-        hash_f32(&mut h, self.texture_scale[0]);
-        hash_f32(&mut h, self.texture_scale[1]);
         hash_alignment(&mut h, self.alignment);
         hash_corner(&mut h, self.corner_style);
         hash_cap(&mut h, self.cap_style);
