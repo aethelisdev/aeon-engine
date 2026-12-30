@@ -278,7 +278,7 @@ fn test_declarative_numeric_drag_changed_response() {
         assert_eq!(scale, 1.0);
     }
 
-    // 3. MouseDown on scrubber -> Initiates pointer capture for  scrubbing
+    // 3. MouseDown on scrubber -> Initiates pointer capture for scrubbing
     let down_res = tree.dispatch_event(&UiEvent::MouseDown {
         button: MouseButton::Left,
         point: start_pt,
@@ -726,6 +726,7 @@ fn test_declarative_instant_effective_state_on_click_frame() {
     let (_pill_id, _toggle_id, check_id) = {
         let mut scope = UiScope::new(&mut tree, root);
         let pill_resp = scope.filter_pill_tagged(
+            None,
             "Errors (0)",
             false,
             irisui_core::Color::rgba(0.95, 0.3, 0.3, 1.0),
@@ -779,6 +780,7 @@ fn test_declarative_instant_effective_state_on_click_frame() {
     {
         let mut scope = UiScope::new(&mut tree, root);
         let pill_resp = scope.filter_pill_tagged(
+            None,
             "Errors (0)",
             false,
             irisui_core::Color::rgba(0.95, 0.3, 0.3, 1.0),

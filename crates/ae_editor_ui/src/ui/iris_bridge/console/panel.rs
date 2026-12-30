@@ -197,7 +197,8 @@ fn build_console_panel_view(
         .background(Color::rgba(0.02, 0.02, 0.03, 0.98))
         .show(scope, |tb| {
             tb.filter_pill_tagged(
-                "📋 Logs",
+                Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_COPY)),
+                "Logs",
                 *view.active_tab == ConsoleTab::Logs,
                 Color::rgba(0.0, 0.85, 1.0, 0.95),
                 78.0,
@@ -209,7 +210,8 @@ fn build_console_panel_view(
             });
 
             tb.filter_pill_tagged(
-                "📝 Scratchpad",
+                Some(UiIcon::Glyph("📝")),
+                "Scratchpad",
                 *view.active_tab == ConsoleTab::Scratchpad,
                 Color::rgba(0.95, 0.70, 0.15, 0.95),
                 116.0,
