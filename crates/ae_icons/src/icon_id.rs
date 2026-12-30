@@ -286,6 +286,8 @@ pub enum IconId {
     WindowMaximize = 134,
     /// Window restore overlapping frames icon.
     WindowRestore = 135,
+    /// Angled broom cleanup / garbage-collection icon.
+    Broom = 136,
 }
 
 macro_rules! icon_manifest {
@@ -482,4 +484,5 @@ icon_manifest! {
     WindowMinimize => ("window_minimize", false, Some(16)),
     WindowMaximize => ("window_maximize", false, Some(16)),
     WindowRestore => ("window_restore", false, Some(16)),
+    Broom => ("broom", false, Some(16)),
 }

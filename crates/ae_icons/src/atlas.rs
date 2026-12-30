@@ -747,6 +747,11 @@ pub const ICON_WINDOW_RESTORE_LAYER: u32 = 135;
 /// Window restore overlapping frames icon - Slot 135.
 pub const ICON_WINDOW_RESTORE: [f32; 4] = layer_uv(ICON_WINDOW_RESTORE_LAYER);
 
+/// Slot index for the broom cleanup / garbage-collection icon (`broom.svg`).
+pub const ICON_BROOM_LAYER: u32 = 136;
+/// Angled broom cleanup icon - Slot 136.
+pub const ICON_BROOM: [f32; 4] = layer_uv(ICON_BROOM_LAYER);
+
 #[cfg(test)]
 mod tests {
     use super::*;
