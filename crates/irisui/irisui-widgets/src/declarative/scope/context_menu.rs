@@ -197,18 +197,18 @@ impl<'a> UiScope<'a> {
     /// # Arguments
     /// * `label` - Text displayed on the menu row.
     pub fn context_menu_item(&mut self, label: impl Into<String>) -> WidgetResponse {
-        self.context_menu_item_with_icon("", label, None)
+        self.context_menu_item_with_icon(None, label, None)
     }
 
-    /// Emits an individual interactive action item row with leading icon and trailing shortcut.
+    /// Emits an individual interactive action item row with optional leading icon and trailing shortcut.
     ///
     /// # Arguments
-    /// * `icon` - Optional leading icon text or glyph.
+    /// * `icon` - Optional leading [`irisui_core::UiIcon`] (GPU atlas UV or unicode glyph).
     /// * `label` - Primary action label.
     /// * `shortcut` - Optional trailing shortcut hint (e.g. "Ctrl+D", "Del").
     pub fn context_menu_item_with_icon(
         &mut self,
-        icon: &str,
+        icon: Option<irisui_core::UiIcon>,
         label: impl Into<String>,
         shortcut: Option<&str>,
     ) -> WidgetResponse {
@@ -254,19 +254,27 @@ impl<'a> UiScope<'a> {
             node.set_style(style);
         }
 
-        // Optional Icon Column
-        if !icon.is_empty() {
+        if let Some(icon) = icon {
             let icon_id = self.tree.create_node();
             if let Some(n) = self.tree.get_mut(icon_id) {
                 n.set_name("ContextMenuIcon");
                 n.set_layer(UiLayer::Popup);
                 n.interactive = false;
-                n.set_text(icon);
-                n.font_size = 11.5;
-                n.line_height = 13.0;
-                n.text_align = TextAlign::Center;
-                n.text_color = text_color;
-                n.set_style(Style::new().width(16.0).height(13.0).flex_shrink(0.0));
+                match icon {
+                    irisui_core::UiIcon::Atlas(uv) => {
+                        n.set_texture_uv(uv);
+                        n.set_texture_tint(text_color);
+                        n.set_style(Style::new().width(14.0).height(14.0).flex_shrink(0.0));
+                    }
+                    irisui_core::UiIcon::Glyph(glyph) => {
+                        n.set_text(glyph);
+                        n.font_size = 11.5;
+                        n.line_height = 13.0;
+                        n.text_align = TextAlign::Center;
+                        n.text_color = text_color;
+                        n.set_style(Style::new().width(16.0).height(13.0).flex_shrink(0.0));
+                    }
+                }
             }
             let _ = self.tree.add_child(node_id, icon_id);
         }

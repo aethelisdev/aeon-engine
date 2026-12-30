@@ -11,7 +11,9 @@ use std::borrow::Cow;
 
 use crate::declarative::scope::core::UiScope;
 use crate::declarative::types::WidgetResponse;
-use irisui_core::{AlignItems, Color, JustifyContent, Style, TextAlign, WidgetCursor, WidgetRole};
+use irisui_core::{
+    AlignItems, Color, JustifyContent, Style, TextAlign, UiIcon, WidgetCursor, WidgetRole,
+};
 
 /// Configuration descriptor for a read-only or optional reference property row
 /// paired with a trailing action button.
@@ -27,6 +29,8 @@ pub struct PropertyActionRow<'a> {
     pub empty_text: &'a str,
     /// Caption displayed inside the trailing action button when `active_text` is `Some`.
     pub action_label: &'a str,
+    /// Optional leading icon rendered inside the trailing action button.
+    pub action_icon: Option<UiIcon>,
     /// Optional static prefix text placed before the active label.
     pub prefix: &'a str,
     /// Prefix string prepended when formatting a fallback numeric identifier. Defaults to `""`.
@@ -64,6 +68,7 @@ impl<'a> PropertyActionRow<'a> {
             active_text: Some(label_text.into()),
             empty_text: "",
             action_label,
+            action_icon: None,
             prefix: "",
             id_prefix: "",
             text_color: None,
@@ -93,6 +98,7 @@ impl<'a> PropertyActionRow<'a> {
             active_text,
             empty_text,
             action_label,
+            action_icon: None,
             prefix: "",
             id_prefix: "",
             text_color: None,
@@ -157,6 +163,7 @@ impl<'a> PropertyActionRow<'a> {
             active_text,
             empty_text,
             action_label,
+            action_icon: None,
             prefix,
             id_prefix,
             text_color: None,
@@ -298,6 +305,7 @@ impl<'a> UiScope<'a> {
                 .flex_row()
                 .align_items(AlignItems::Center)
                 .justify_content(JustifyContent::Center)
+                .gap(4.0)
                 .width(cfg.button_width)
                 .height(cfg.button_height)
                 .background(row.theme().button_idle_bg)
@@ -311,15 +319,16 @@ impl<'a> UiScope<'a> {
                 WidgetRole::Button,
                 btn_tag,
                 |btn| {
+                    if let Some(icon) = cfg.action_icon {
+                        btn.ui_icon(icon, btn.theme().text_secondary, 12.0);
+                    }
                     btn.label_styled_passive(
                         cfg.button_text_name,
                         cfg.action_label,
                         10.0,
                         btn.theme().text_secondary,
                         TextAlign::Center,
-                        Style::new()
-                            .width(cfg.button_width)
-                            .height(cfg.button_height),
+                        Style::new().height(cfg.button_height),
                     );
                 },
             );
