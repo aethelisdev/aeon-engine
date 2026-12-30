@@ -33,7 +33,7 @@ wasmi = { version = "2.0.0", default-features = false, features = [
     "stable",
     "auto-dispatch",
 ], optional = true }
-wasmtime = { version = "51.0.0", default-features = false, features = [
+wasmtime = { version = "52.0.1", default-features = false, features = [
     "cranelift",
     "runtime",
     "async",
