@@ -368,19 +368,29 @@ fn evaluate_corner_at(
 
     // Separate incoming/outgoing outer edges strictly perpendicular to s_prev / s_next
     // so Bevel, Round, and clipped Miter corners have zero protrusion spikes and zero overlap.
-    let inner_pt = pos + miter_offset * miter_dir_sign(miter_offset, s_prev * (-outer_sign));
+    let is_hairpin = s_prev.dot(s_next) < -0.999;
+    let inner_in = if is_hairpin {
+        pos + s_prev * (-outer_sign * half_w)
+    } else {
+        pos + miter_offset * miter_dir_sign(miter_offset, s_prev * (-outer_sign))
+    };
+    let inner_out = if is_hairpin {
+        pos + s_next * (-outer_sign * half_w)
+    } else {
+        inner_in
+    };
     let outer_in = pos + s_prev * (outer_sign * half_w);
     let outer_out = pos + s_next * (outer_sign * half_w);
     CornerEval {
-        left_pos: if outer_sign < 0.0 { outer_in } else { inner_pt },
-        right_pos: if outer_sign > 0.0 { outer_in } else { inner_pt },
+        left_pos: if outer_sign < 0.0 { outer_in } else { inner_in },
+        right_pos: if outer_sign > 0.0 { outer_in } else { inner_in },
         join: Some(CornerJoinSpec {
             outer_sign,
             side_prev: s_prev,
             side_next: s_next,
             incoming_tangent: t_prev,
             outer_out,
-            inner_pt,
+            inner_pt: inner_out,
         }),
     }
 }

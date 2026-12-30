@@ -218,8 +218,8 @@ pub(crate) fn emit_end_cap(
                 let dir_world = params.side * cos_t + out_dir * sin_t;
                 let pos = params.center + dir_world * (params.half_width * r_outer);
                 let sdf = [cos_t * r_outer, sin_t * r_outer];
-                // Normalize V against the outer fan radius so the visible r = 1.0 boundary spans [0.0, 1.0].
-                let v_coord = (0.5 + 0.5 * (cos_t * r_outer)).clamp(0.0, 1.0);
+                // Map angular cosine directly onto [0.0, 1.0] so low-segment fans span full V range.
+                let v_coord = (0.5 + 0.5 * cos_t).clamp(0.0, 1.0);
                 push_vertex(
                     scratch,
                     aabb,

@@ -109,8 +109,9 @@ pub fn bake_to_polyline_collider_2d(
 
     let simplified = simplify_polyline(&spine, simplify_tolerance);
     let mut out: Vec<[f32; 2]> = simplified.into_iter().map(|p| [p[0], p[1]]).collect();
-    if closed_seam && out.len() >= 3 {
-        // Avoid redundant closing vertex when `closed: true` already links tail back to head.
+    if closed_seam && out.len() >= 2 {
+        // Avoid redundant closing vertex when `closed: true` links tail back to head, including
+        // extreme `simplify_tolerance` cases that collapse a closed loop down to `[A, A]`.
         let first = out[0];
         let last = out[out.len() - 1];
         let dx = last[0] - first[0];

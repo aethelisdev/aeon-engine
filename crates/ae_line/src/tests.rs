@@ -644,3 +644,109 @@ fn test_closed_bake_deduplicates_seam_shear_transform_z_and_round_cap_v() {
         .fold(f32::NEG_INFINITY, f32::max);
     assert!(min_v <= 1e-5 && (max_v - 1.0).abs() <= 1e-5);
 }
+
+#[test]
+fn test_hairpin_bevel_round_width_bake_dedup_and_texture_modes() {
+    let view = LineViewParams::default();
+    let mut scratch = LineScratchBuffer::new();
+
+    for corner in [
+        LineCornerStyle::Bevel,
+        LineCornerStyle::Round { segments: 4 },
+    ] {
+        let mut hairpin = LineRenderer {
+            alignment: LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
+            width_multiplier: 2.0,
+            corner_style: corner,
+            cap_style: LineCapStyle::Flat,
+            ..Default::default()
+        };
+        hairpin.set_points(vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+        let stats = tessellate_line_renderer(&hairpin, Mat4::IDENTITY, &view, &mut scratch);
+        assert!(stats.vertex_count >= 6);
+        assert!(
+            scratch
+                .vertices
+                .iter()
+                .all(|v| Vec3::from_array(v.position).is_finite())
+        );
+        let tail = &scratch.vertices[scratch.vertices.len() - 2..];
+        let end_w =
+            (Vec3::from_array(tail[0].position) - Vec3::from_array(tail[1].position)).length();
+        assert!(
+            (end_w - 2.0).abs() < 1e-3,
+            "corner={corner:?}, end_w={end_w}"
+        );
+    }
+
+    let mut round_corner = LineRenderer {
+        alignment: LineAlignment::FixedNormal([0.0, 0.0, 1.0]),
+        corner_style: LineCornerStyle::Round { segments: 4 },
+        cap_style: LineCapStyle::Flat,
+        ..Default::default()
+    };
+    round_corner.set_points(vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0]]);
+    let _ = tessellate_line_renderer(&round_corner, Mat4::IDENTITY, &view, &mut scratch);
+    assert!(scratch.vertices.iter().any(|v| {
+        let e = unpack_sdf_edge(v.sdf_edge);
+        (e[0] * e[0] + e[1] * e[1]).sqrt() > 1.01
+    }));
+
+    let mut loop_line = LineRenderer {
+        closed_loop: true,
+        alignment: LineAlignment::ParallelTransport {
+            initial_normal: [0.0, 1.0, 0.0],
+        },
+        subdivision: LineSubdivision::CatmullRom {
+            subdivisions_per_segment: 4,
+            alpha: 0.5,
+        },
+        ..Default::default()
+    };
+    loop_line.set_points(vec![
+        [0.0, 0.0, 0.0],
+        [4.0, 0.0, 0.0],
+        [4.0, 4.0, 0.0],
+        [0.0, 4.0, 0.0],
+    ]);
+    let baked_2d = bake_to_polyline_collider_2d(&loop_line, Mat4::IDENTITY, 1000.0);
+    assert!(
+        baked_2d.len() <= 1,
+        "expected deduped [A, A], got {baked_2d:?}"
+    );
+    let _ = tessellate_line_renderer(&loop_line, Mat4::IDENTITY, &view, &mut scratch);
+    assert!(
+        scratch
+            .vertices
+            .iter()
+            .all(|v| Vec3::from_array(v.position).is_finite())
+    );
+
+    for tex_mode in [
+        LineTextureMode::DistributePerSegment,
+        LineTextureMode::RepeatPerSegment { repeats: 2.0 },
+    ] {
+        let mut px_line = LineRenderer {
+            alignment: LineAlignment::View,
+            width_mode: ae_plugin_api::LineWidthMode::ScreenPixels,
+            width_multiplier: 8.0,
+            texture_mode: tex_mode,
+            ..Default::default()
+        };
+        px_line.set_points(vec![[0.0, 0.0, -5.0], [2.0, 0.0, -5.0], [5.0, 0.0, -5.0]]);
+        let stats = tessellate_line_renderer(&px_line, Mat4::IDENTITY, &view, &mut scratch);
+        assert!(stats.index_count > 0);
+        let max_u = scratch
+            .vertices
+            .iter()
+            .map(|v| v.uv[0])
+            .fold(0.0_f32, f32::max);
+        match tex_mode {
+            LineTextureMode::DistributePerSegment => assert!((max_u - 1.0).abs() < 1e-3),
+            LineTextureMode::RepeatPerSegment { repeats } => {
+                assert!((max_u - repeats * 2.0).abs() < 1e-3)
+            }
+            _ => {}
+        }
+    }
+}
