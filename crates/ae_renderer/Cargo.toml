@@ -8,11 +8,13 @@ description = "Aeon Engine - WGPU rendering pipeline"
 ae_camera = { workspace = true }
 ae_diagnostic = { workspace = true }
 ae_light = { workspace = true }
+ae_line = { workspace = true }
 ae_mesh = { workspace = true }
 ae_pbr = { workspace = true }
 ae_post_process = { workspace = true }
 ae_transform = { workspace = true }
 wgpu = "30.0.2"
+naga = "30.0.2"
 log = "0.4.33"
 bytemuck = { version = "1.25.0", features = ["derive"] }
 cgmath = "0.18"

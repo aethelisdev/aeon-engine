@@ -272,6 +272,14 @@ impl PbrMaterialCache {
     pub fn default_bind_group(&self) -> &wgpu::BindGroup {
         &self.default_entry.bind_group
     }
+
+    /// Returns the shared 1x1 neutral fallback textures and default sampler reused by
+    /// line ribbons and other subsystems so fallback VRAM textures are never duplicated.
+    #[inline]
+    #[must_use]
+    pub fn fallbacks(&self) -> &PbrFallbackTextures {
+        &self.fallbacks
+    }
 }
 
 fn resolve_slot_view<'a>(
