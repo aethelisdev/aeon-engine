@@ -635,6 +635,14 @@ pub fn collect_used_asset_handles(
             used_textures.insert(tex);
         }
     }
+    for (_ent, line) in world
+        .query::<(Entity, &ae_plugin_api::LineRenderer)>()
+        .iter()
+    {
+        for tex in line.texture_slots().into_iter().flatten() {
+            used_textures.insert(tex);
+        }
+    }
     for (_ent, lod) in world.query::<(Entity, &LodGroup)>().iter() {
         used_models.insert(lod.lod_0);
         if let Some(h) = lod.lod_1 {

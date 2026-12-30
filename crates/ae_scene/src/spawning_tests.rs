@@ -123,6 +123,25 @@ fn test_collect_used_asset_handles_preserves_pbr_material_slots() {
 }
 
 #[test]
+fn test_collect_used_asset_handles_retains_line_renderer_texture() {
+    let mut handle_pool = AssetStorage::<()>::new();
+    let tex_line = handle_pool.insert(());
+
+    let mut world = World::new();
+    world.spawn((ae_plugin_api::LineRenderer {
+        texture: Some(tex_line),
+        ..Default::default()
+    },));
+
+    let (_used_models, used_textures) = collect_used_asset_handles(&world);
+    assert!(
+        used_textures.contains(&tex_line),
+        "Active LineRenderer texture handle must be retained by GC"
+    );
+    assert_eq!(used_textures.len(), 1);
+}
+
+#[test]
 fn test_garbage_collect_prunes_stale_path_maps() {
     let mut pool = AssetStorage::<()>::new();
     let dead_model = pool.insert(());
