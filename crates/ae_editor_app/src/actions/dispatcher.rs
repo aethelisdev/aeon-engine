@@ -388,15 +388,19 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
                 &engine.core.world,
                 &mut engine.render.asset_manager,
             );
+            let removed_shaders = ae_scene::garbage_collect_unused_shaders(
+                &engine.core.world,
+                &mut engine.render.asset_manager,
+            );
             log::info!(
-                "🧹 Asset GC swept {removed_models} unused model(s) and {removed_textures} texture(s)."
+                "Asset GC swept {removed_models} unused model(s), {removed_textures} texture(s), and {removed_shaders} shader(s)."
             );
             engine.ui.set_status_message(
-                if removed_models == 0 && removed_textures == 0 {
+                if removed_models == 0 && removed_textures == 0 && removed_shaders == 0 {
                     "No unused VRAM assets found".to_string()
                 } else {
                     format!(
-                        "Cleaned {removed_models} unused model(s), {removed_textures} texture(s)"
+                        "Cleaned {removed_models} model(s), {removed_textures} texture(s), {removed_shaders} shader(s)"
                     )
                 },
                 irisui::prelude::Color::rgb(0.35, 0.85, 0.65),
