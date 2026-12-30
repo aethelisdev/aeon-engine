@@ -11,7 +11,8 @@ use super::shader_source::{
 };
 use super::uniforms::{
     LineDepthMode, LinePassKind, LinePipelineKey, LineRenderModeKey, line_blend_state,
-    line_depth_stencil_state, line_lighting_vertex_layout, line_vertex_layout,
+    line_depth_stencil_state, line_lighting_vertex_layout, line_uv1_vertex_layout,
+    line_vertex_layout,
 };
 use crate::asset::{AssetHandle, AssetStorage, ShaderAsset};
 use ae_plugin_api::LineLightingMode;
@@ -470,10 +471,11 @@ impl LinePipelineCache {
             LineDepthMode::Multisampled => &self.color_layout_msaa,
         };
         let (vs_entry, fs_entry) = line_color_entry_points(key.lighting_mode);
-        let unlit_buffers = [Some(line_vertex_layout())];
+        let unlit_buffers = [Some(line_vertex_layout()), Some(line_uv1_vertex_layout())];
         let lit_buffers = [
             Some(line_vertex_layout()),
             Some(line_lighting_vertex_layout()),
+            Some(line_uv1_vertex_layout()),
         ];
         let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = match key.lighting_mode {
             LineLightingMode::Unlit => &unlit_buffers,

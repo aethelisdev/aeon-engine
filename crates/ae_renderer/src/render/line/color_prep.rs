@@ -567,6 +567,9 @@ pub fn record_single_line_color_draw<'a>(
         && let Some(ref l_buf) = entry.lighting_buffer
     {
         pass.set_vertex_buffer(1, l_buf.slice(..));
+        pass.set_vertex_buffer(2, entry.uv1_buffer.slice(..));
+    } else {
+        pass.set_vertex_buffer(1, entry.uv1_buffer.slice(..));
     }
     pass.set_index_buffer(entry.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
     pass.draw_indexed(0..entry.index_count, 0, 0..1);

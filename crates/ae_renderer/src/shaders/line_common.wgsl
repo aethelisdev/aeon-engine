@@ -83,6 +83,8 @@ struct PbrMaterialUniform {
 struct LineDrawUniform {
     // x: texture_scale_u, y: texture_scale_v, z: uv_scroll_u, w: uv_scroll_v
     uv_transform: vec4<f32>,
+    // x: uv1_scale_u, y: uv1_scale_v, z: uv1_scroll_u, w: uv1_scroll_v
+    uv1_transform: vec4<f32>,
     // x: elapsed_time, y: edge_softness_px, z: depth_fade_distance, w: emissive_intensity
     render_params: vec4<f32>,
     // x: alpha_cutoff, y: is_premultiplied, z: tex_is_premul, w: receive_shadows
@@ -132,6 +134,10 @@ fn line_safe_normalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 
 fn line_scrolled_uv(uv: vec2<f32>) -> vec2<f32> {
     return uv * line_u.uv_transform.xy + line_u.uv_transform.zw * line_u.render_params.x;
+}
+
+fn line_scrolled_uv1(uv1: vec2<f32>) -> vec2<f32> {
+    return uv1 * line_u.uv1_transform.xy + line_u.uv1_transform.zw * line_u.render_params.x;
 }
 
 // Vector-gradient SDF anti-aliasing preserving center brightness on 1-2 px thin ribbons.

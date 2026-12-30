@@ -95,7 +95,7 @@ fn expected_vertex_vector_size(location: u32) -> Option<naga::VectorSize> {
     match location {
         0 => Some(naga::VectorSize::Tri),
         1 | 4 | 5 => Some(naga::VectorSize::Quad),
-        2 | 3 => Some(naga::VectorSize::Bi),
+        2 | 3 | 6 => Some(naga::VectorSize::Bi),
         _ => None,
     }
 }
@@ -130,15 +130,15 @@ fn validate_vertex_inputs(
             Some(naga::Binding::BuiltIn(_)) => {}
         }
     }
-    let max_allowed = match lighting_mode {
-        LineLightingMode::Unlit => 3,
-        LineLightingMode::Lit => 5,
-    };
     for (loc, ty) in inputs {
-        if loc > max_allowed {
+        let allowed = match lighting_mode {
+            LineLightingMode::Unlit => loc <= 3 || loc == 6,
+            LineLightingMode::Lit => loc <= 6,
+        };
+        if !allowed {
             return Err(CustomShaderValidationError {
                 message: format!(
-                    "vertex input @location({loc}) exceeds allowed range 0..={max_allowed} for {lighting_mode:?}"
+                    "vertex input @location({loc}) is not allowed for {lighting_mode:?} pipelines"
                 ),
             });
         }

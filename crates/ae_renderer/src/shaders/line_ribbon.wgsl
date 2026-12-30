@@ -7,6 +7,7 @@
 // Vertex layout contract:
 // - Stream 0 (LineVertex, 32 B): @location(0..=3)
 // - Stream 1 (LineLightingVertex, 16 B, Lit only): @location(4..=5)
+// - UV1 Stream (LineUv1Vertex, 8 B, slot 1 Unlit / slot 2 Lit): @location(6)
 //   Basis convention: ae_line writes tangent.w = 1.0 where side = T x N = -bitangent,
 //   so bitangent = cross(N, T) * tangent.w restores the exact right-handed TBN frame.
 
@@ -22,11 +23,16 @@ struct LineLightingInput {
     @location(5) tangent: vec4<f32>,
 }
 
+struct LineUv1Input {
+    @location(6) uv1: vec2<f32>,
+}
+
 struct LineUnlitOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) sdf_edge: vec2<f32>,
+    @location(3) uv1: vec2<f32>,
 }
 
 struct LineLitOutput {
@@ -37,15 +43,17 @@ struct LineLitOutput {
     @location(3) world_pos: vec3<f32>,
     @location(4) world_normal: vec3<f32>,
     @location(5) world_tangent: vec4<f32>,
+    @location(6) uv1: vec2<f32>,
 }
 
 @vertex
-fn vs_unlit(v: LineVertexInput) -> LineUnlitOutput {
+fn vs_unlit(v: LineVertexInput, u1: LineUv1Input) -> LineUnlitOutput {
     var out: LineUnlitOutput;
     let world_pos = line_u.model_matrix * vec4<f32>(v.position, 1.0);
     out.clip_position = camera.view_proj * world_pos;
     out.color = v.color;
     out.uv = v.uv;
+    out.uv1 = u1.uv1;
     out.sdf_edge = v.sdf_edge;
     return out;
 }
@@ -73,12 +81,13 @@ fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
 }
 
 @vertex
-fn vs_lit(v: LineVertexInput, l: LineLightingInput) -> LineLitOutput {
+fn vs_lit(v: LineVertexInput, l: LineLightingInput, u1: LineUv1Input) -> LineLitOutput {
     var out: LineLitOutput;
     let world_pos = (line_u.model_matrix * vec4<f32>(v.position, 1.0)).xyz;
     out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.color = v.color;
     out.uv = v.uv;
+    out.uv1 = u1.uv1;
     out.sdf_edge = v.sdf_edge;
     out.world_pos = world_pos;
     let n_ws = (line_u.normal_matrix * vec4<f32>(l.normal.xyz, 0.0)).xyz;

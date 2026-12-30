@@ -86,12 +86,16 @@ pub struct LineGpuBuffers {
     pub vertex_buffer: wgpu::Buffer,
     /// Optional stream `1` buffer storing 16-byte [`LineLightingVertex`] records (`Lit` only).
     pub lighting_buffer: Option<wgpu::Buffer>,
+    /// Secondary UV1 buffer storing 8-byte [`ae_line::LineUv1Vertex`] records (slot 1 Unlit / slot 2 Lit).
+    pub uv1_buffer: wgpu::Buffer,
     /// `Uint32` triangle-list index buffer.
     pub index_buffer: wgpu::Buffer,
     /// Allocated byte capacity of `vertex_buffer`.
     pub vertex_capacity_bytes: u64,
     /// Allocated byte capacity of `lighting_buffer` (`0` when unallocated).
     pub lighting_capacity_bytes: u64,
+    /// Allocated byte capacity of `uv1_buffer`.
+    pub uv1_capacity_bytes: u64,
     /// Allocated byte capacity of `index_buffer`.
     pub index_capacity_bytes: u64,
     /// Active triangle-list index count to submit in `draw_indexed`.
@@ -126,14 +130,23 @@ impl LineGpuBuffers {
         meta: LineUploadMeta,
     ) -> Self {
         let v_bytes: &[u8] = bytemuck::cast_slice(&scratch.vertices);
+        let u1_bytes: &[u8] = bytemuck::cast_slice(&scratch.uv1_vertices);
         let i_bytes: &[u8] = bytemuck::cast_slice(&scratch.indices);
         let vertex_capacity_bytes = v_bytes.len().max(256) as u64;
+        let uv1_capacity_bytes = u1_bytes.len().max(64) as u64;
         let index_capacity_bytes = i_bytes.len().max(64) as u64;
         let vertex_buffer = create_or_init_buffer(
             device,
             "Line Vertex Buffer",
             v_bytes,
             vertex_capacity_bytes,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        );
+        let uv1_buffer = create_or_init_buffer(
+            device,
+            "Line UV1 Buffer",
+            u1_bytes,
+            uv1_capacity_bytes,
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         );
         let index_buffer = create_or_init_buffer(
@@ -162,9 +175,11 @@ impl LineGpuBuffers {
         Self {
             vertex_buffer,
             lighting_buffer,
+            uv1_buffer,
             index_buffer,
             vertex_capacity_bytes,
             lighting_capacity_bytes,
+            uv1_capacity_bytes,
             index_capacity_bytes,
             index_count: scratch.indices.len() as u32,
             vertex_count: scratch.vertices.len() as u32,
@@ -193,6 +208,16 @@ impl LineGpuBuffers {
             v_bytes,
             wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             "Line Vertex Buffer",
+        );
+        let u1_bytes: &[u8] = bytemuck::cast_slice(&scratch.uv1_vertices);
+        uploaded += upload_growing_buffer(
+            device,
+            queue,
+            &mut self.uv1_buffer,
+            &mut self.uv1_capacity_bytes,
+            u1_bytes,
+            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            "Line UV1 Buffer",
         );
         let i_bytes: &[u8] = bytemuck::cast_slice(&scratch.indices);
         uploaded += upload_growing_buffer(

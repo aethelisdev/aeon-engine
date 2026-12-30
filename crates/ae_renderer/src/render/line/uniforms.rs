@@ -4,21 +4,23 @@
 //! GPU uniform payload, vertex buffer layouts, and pipeline state key descriptors for
 //! [`ae_plugin_api::LineRenderer`] color and `ShadowDepth` rendering passes.
 
-use ae_line::{LineLightingVertex, LineVertex};
+use ae_line::{LineLightingVertex, LineUv1Vertex, LineVertex};
 use ae_pbr::PBR_DEPTH_FORMAT;
 use ae_plugin_api::{LineLightingMode, LineRenderMode, LineRenderer};
 
-/// Sanitized per-draw uniform payload (`192` bytes, `16`-byte aligned) bound at
+/// Sanitized per-draw uniform payload (`208` bytes, `16`-byte aligned) bound at
 /// `@group(3) @binding(0)` (color passes) and `@group(1) @binding(0)` (opaque & cutout shadows).
 ///
-/// Carrying `uv_scroll`, `texture_scale`, `elapsed_time`, `model_matrix`, and `normal_matrix`
-/// on the GPU keeps static ribbons with scrolling UV textures **and** moving `LineSpace::Local`
-/// entities at `0.00 ms` CPU tessellation and `0 B` vertex/index upload.
+/// Carrying `uv_scroll`, `texture_scale`, `uv1_transform`, `elapsed_time`, `model_matrix`, and
+/// `normal_matrix` on the GPU keeps static ribbons with scrolling UV textures **and** moving
+/// `LineSpace::Local` entities at `0.00 ms` CPU tessellation and `0 B` vertex/index upload.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LineDrawUniform {
     /// `[texture_scale_u, texture_scale_v, uv_scroll_u, uv_scroll_v]`.
     pub uv_transform: [f32; 4],
+    /// `[uv1_scale_u, uv1_scale_v, uv1_scroll_u, uv1_scroll_v]`.
+    pub uv1_transform: [f32; 4],
     /// `[elapsed_time, edge_softness_px, depth_fade_distance, emissive_intensity]`.
     pub render_params: [f32; 4],
     /// `[alpha_cutoff, is_premultiplied (0|1), tex_is_premul (0|1), receive_shadows (0|1)]`.
@@ -31,7 +33,7 @@ pub struct LineDrawUniform {
     pub normal_matrix: [[f32; 4]; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 192);
+const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 208);
 
 const IDENTITY_COLS: [[f32; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
@@ -48,6 +50,7 @@ impl Default for LineDrawUniform {
     fn default() -> Self {
         Self {
             uv_transform: [1.0, 1.0, 0.0, 0.0],
+            uv1_transform: [1.0, 1.0, 0.0, 0.0],
             render_params: [0.0, 1.0, 0.0, 1.0],
             mode_flags: [0.5, 0.0, 0.0, 0.0],
             pass_flags: [0.0, 0.0, 0.0, 0.0],
@@ -101,6 +104,10 @@ impl LineDrawUniform {
         let scale_v = finite_or(line.texture_scale[1], 1.0);
         let scroll_u = finite_or(line.uv_scroll[0], 0.0);
         let scroll_v = finite_or(line.uv_scroll[1], 0.0);
+        let uv1_scale_u = finite_or(line.uv1.texture_scale[0], 1.0);
+        let uv1_scale_v = finite_or(line.uv1.texture_scale[1], 1.0);
+        let uv1_scroll_u = finite_or(line.uv1.uv_scroll[0], 0.0);
+        let uv1_scroll_v = finite_or(line.uv1.uv_scroll[1], 0.0);
         let softness = finite_or(line.edge_softness_px, 1.0).max(0.0);
         let emissive = finite_or(line.emissive_intensity, 1.0).max(0.0);
         let cutout = line.render_mode.cutout_threshold();
@@ -114,6 +121,7 @@ impl LineDrawUniform {
 
         Self {
             uv_transform: [scale_u, scale_v, scroll_u, scroll_v],
+            uv1_transform: [uv1_scale_u, uv1_scale_v, uv1_scroll_u, uv1_scroll_v],
             render_params: [time, softness, fade_dist, emissive],
             mode_flags: [
                 cutout.unwrap_or(0.5),
@@ -441,6 +449,12 @@ pub const fn line_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     }
 }
 
+const LINE_UV1_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 1] = [wgpu::VertexAttribute {
+    offset: 0,
+    shader_location: 6,
+    format: wgpu::VertexFormat::Float32x2,
+}];
+
 /// Optional vertex buffer layout descriptor for stream `1` ([`LineLightingVertex`], `16` bytes),
 /// bound strictly for [`LineLightingMode::Lit`] pipelines.
 #[inline]
@@ -450,5 +464,18 @@ pub const fn line_lighting_vertex_layout() -> wgpu::VertexBufferLayout<'static> 
         array_stride: core::mem::size_of::<LineLightingVertex>() as u64,
         step_mode: wgpu::VertexStepMode::Vertex,
         attributes: &LINE_LIGHTING_VERTEX_ATTRIBUTES,
+    }
+}
+
+/// Secondary UV1 vertex buffer layout descriptor (`8` bytes, `@location(6)`).
+///
+/// Bound at vertex slot `1` for `Unlit` color pipelines and slot `2` for `Lit` color pipelines.
+#[inline]
+#[must_use]
+pub const fn line_uv1_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: core::mem::size_of::<LineUv1Vertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &LINE_UV1_VERTEX_ATTRIBUTES,
     }
 }

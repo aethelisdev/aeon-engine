@@ -14,6 +14,7 @@ struct CameraUniform {
 
 struct LinePrepassUniform {
     uv_transform: vec4<f32>,
+    uv1_transform: vec4<f32>,
     render_params: vec4<f32>,
     mode_flags: vec4<f32>,
     pass_flags: vec4<f32>,

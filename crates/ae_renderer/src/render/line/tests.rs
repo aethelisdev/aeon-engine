@@ -138,7 +138,7 @@ fn test_msaa_depth_shader_takes_min_across_all_samples() {
 
 #[test]
 fn test_uniform_abi_and_vertex_layouts_match_cpu_structs() {
-    assert_eq!(core::mem::size_of::<LineDrawUniform>(), 192);
+    assert_eq!(core::mem::size_of::<LineDrawUniform>(), 208);
     assert_eq!(core::mem::size_of::<LineDrawUniform>() % 16, 0);
 
     let u = LineDrawUniform::default()

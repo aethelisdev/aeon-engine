@@ -292,7 +292,15 @@ fn render_single_quad_and_read_pixel(
         pass.set_bind_group(1, &ctx.uniforms.light_bind_group, &[]);
         pass.set_bind_group(2, &ctx.shadow.shadow_bind_group, &[]);
         pass.set_bind_group(3, &bg, &[]);
+        let uv1_buf = ctx
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Line Test UV1"),
+                contents: bytemuck::cast_slice(&[[0.0_f32, 0.0_f32]; 4]),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
         pass.set_vertex_buffer(0, vbuf.slice(..));
+        pass.set_vertex_buffer(1, uv1_buf.slice(..));
         pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);
     }

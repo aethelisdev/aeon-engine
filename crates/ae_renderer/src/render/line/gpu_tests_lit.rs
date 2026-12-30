@@ -229,8 +229,14 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
         pass.set_bind_group(1, &uniforms.light_bind_group, &[]);
         pass.set_bind_group(2, &shadow.shadow_bind_group, &[]);
         pass.set_bind_group(3, &lit_bg, &[]);
+        let uv1_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Line Test Lit UV1"),
+            contents: bytemuck::cast_slice(&[[0.0_f32, 0.0_f32]; 4]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         pass.set_vertex_buffer(0, vbuf.slice(..));
         pass.set_vertex_buffer(1, lbuf.slice(..));
+        pass.set_vertex_buffer(2, uv1_buf.slice(..));
         pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);
     }
@@ -287,7 +293,13 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
         pass.set_bind_group(1, &uniforms.light_bind_group, &[]);
         pass.set_bind_group(2, &shadow.shadow_bind_group, &[]);
         pass.set_bind_group(3, &msaa_bg, &[]);
+        let uv1_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Line Test MSAA UV1"),
+            contents: bytemuck::cast_slice(&[[0.0_f32, 0.0_f32]; 4]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         pass.set_vertex_buffer(0, vbuf.slice(..));
+        pass.set_vertex_buffer(1, uv1_buf.slice(..));
         pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);
     }
