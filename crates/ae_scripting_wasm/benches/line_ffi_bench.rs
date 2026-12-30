@@ -19,7 +19,11 @@ const POINTS_PER_ROPE: usize = 24;
 const WARMUP_ITERS: usize = 10;
 const MEASURE_ITERS: usize = 100;
 
-fn flush_set_points_2d(world: &mut World, cmds: Vec<LineScriptCommand>) -> usize {
+fn flush_set_points_2d(
+    world: &mut World,
+    host: &mut HostStateBuffer,
+    cmds: Vec<LineScriptCommand>,
+) -> usize {
     let mut applied = 0_usize;
     for cmd in cmds {
         if let LineScriptCommand::SetPoints2D {
@@ -27,16 +31,19 @@ fn flush_set_points_2d(world: &mut World, cmds: Vec<LineScriptCommand>) -> usize
             points,
             z,
         } = cmd
-            && let Some(entity) = Entity::from_bits(entity_bits)
-            && let Ok(line) = world.get_mut::<LineRenderer>(entity)
         {
-            line.points.clear();
-            line.points.reserve(points.len());
-            for [x, y] in points {
-                line.points.push([x, y, z]);
+            if let Some(entity) = Entity::from_bits(entity_bits)
+                && let Ok(line) = world.get_mut::<LineRenderer>(entity)
+            {
+                line.points.clear();
+                line.points.reserve(points.len());
+                for &[x, y] in &points {
+                    line.points.push([x, y, z]);
+                }
+                line.bump_revision();
+                applied += 1;
             }
-            line.bump_revision();
-            applied += 1;
+            host.recycle_line_points_2d(points);
         }
     }
     applied
@@ -64,7 +71,7 @@ fn main() {
             ));
         }
         let cmds = host.ext_commands.drain::<LineScriptCommand>();
-        black_box(flush_set_points_2d(&mut world, cmds));
+        black_box(flush_set_points_2d(&mut world, &mut host, cmds));
     }
 
     let mut samples = Vec::with_capacity(MEASURE_ITERS);
@@ -81,7 +88,7 @@ fn main() {
             ));
         }
         let cmds = host.ext_commands.drain::<LineScriptCommand>();
-        last_applied = black_box(flush_set_points_2d(&mut world, cmds));
+        last_applied = black_box(flush_set_points_2d(&mut world, &mut host, cmds));
         samples.push(start.elapsed().as_secs_f64() * 1_000.0);
     }
 
@@ -112,6 +119,7 @@ fn main() {
     );
     let _ = writeln!(
         out,
-        "Alloc note: 0 Box allocs on direct path (push_ext_cmd_direct); 1 Vec<[f32;2]>/call remains in read_guest_pod_vec (disclosed per Rule 13)."
+        "Alloc note: 0 Box allocs + pooled Vec<[f32;2]> reuse via HostStateBuffer::recycle_line_points_2d (pool_len={}).",
+        host.line_points_2d_pool.len()
     );
 }

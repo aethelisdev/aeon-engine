@@ -5,7 +5,7 @@
 //! slice copies shared identically across `Wasmi` and `Wasmtime`.
 
 use super::buffers::HostStateBuffer;
-use crate::abi_contract::read_guest_pod_vec;
+use crate::abi_contract::read_guest_pod_into;
 use ae_ecs::Entity;
 use ae_scripting::{
     LineScriptCommand, MAX_LINE_POINTS_PER_CALL, sanitize_line_emissive, sanitize_line_point,
@@ -14,6 +14,23 @@ use ae_scripting::{
 };
 
 impl HostStateBuffer {
+    /// Returns consumed `SetPoints` / `SetPoints2D` backing `Vec`s to the host pool so
+    /// subsequent steady-state ticks reuse existing heap allocations.
+    pub fn recycle_line_points_2d(&mut self, mut points: Vec<[f32; 2]>) {
+        if self.line_points_2d_pool.len() < 256 {
+            points.clear();
+            self.line_points_2d_pool.push(points);
+        }
+    }
+
+    /// Returns a consumed 3D point `Vec` to the host pool for zero-allocation reuse.
+    pub fn recycle_line_points_3d(&mut self, mut points: Vec<[f32; 3]>) {
+        if self.line_points_3d_pool.len() < 256 {
+            points.clear();
+            self.line_points_3d_pool.push(points);
+        }
+    }
+
     /// Queues `LineScriptCommand::SetEnabled` for a valid entity.
     pub fn queue_line_set_enabled(&mut self, entity_bits: u64, enabled: bool) {
         if Entity::from_bits(entity_bits).is_some() {
@@ -24,7 +41,7 @@ impl HostStateBuffer {
         }
     }
 
-    /// Reads a contiguous `[f32; 3]` slice from guest linear memory in one allocation and queues
+    /// Reads a contiguous `[f32; 3]` slice from guest linear memory into a pooled `Vec` and queues
     /// `LineScriptCommand::SetPoints` (`1` = queued, `0` = rejected/invalid).
     ///
     /// Empty slices (`len == 0`) are accepted and clear the ribbon's control points; single-point
@@ -39,11 +56,12 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let Ok(points) = read_guest_pod_vec::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
-        else {
-            return 0;
-        };
-        if !validate_line_points_3d(&points, MAX_LINE_POINTS_PER_CALL) {
+        let mut points = self.line_points_3d_pool.pop().unwrap_or_default();
+        if read_guest_pod_into::<[f32; 3]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL, &mut points)
+            .is_err()
+            || !validate_line_points_3d(&points, MAX_LINE_POINTS_PER_CALL)
+        {
+            self.recycle_line_points_3d(points);
             return 0;
         }
         self.push_ext_cmd_direct(LineScriptCommand::SetPoints {
@@ -53,7 +71,7 @@ impl HostStateBuffer {
         1
     }
 
-    /// Reads a contiguous `[f32; 2]` slice from guest linear memory in one allocation (avoiding
+    /// Reads a contiguous `[f32; 2]` slice from guest linear memory into a pooled `Vec` (avoiding
     /// dummy `z = 0` guest packing) and queues `LineScriptCommand::SetPoints2D` (`1` / `0`).
     pub fn queue_line_set_points_2d(
         &mut self,
@@ -66,11 +84,12 @@ impl HostStateBuffer {
         if Entity::from_bits(entity_bits).is_none() {
             return 0;
         }
-        let Ok(points) = read_guest_pod_vec::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL)
-        else {
-            return 0;
-        };
-        if !validate_line_points_2d(&points, z, MAX_LINE_POINTS_PER_CALL) {
+        let mut points = self.line_points_2d_pool.pop().unwrap_or_default();
+        if read_guest_pod_into::<[f32; 2]>(mem, ptr, len, MAX_LINE_POINTS_PER_CALL, &mut points)
+            .is_err()
+            || !validate_line_points_2d(&points, z, MAX_LINE_POINTS_PER_CALL)
+        {
+            self.recycle_line_points_2d(points);
             return 0;
         }
         self.push_ext_cmd_direct(LineScriptCommand::SetPoints2D {

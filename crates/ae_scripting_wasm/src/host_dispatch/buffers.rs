@@ -66,6 +66,10 @@ pub struct HostStateBuffer {
     pub commands: Vec<ScriptCommand>,
     /// Type-bucketed deferred extension commands emitted during execution.
     pub ext_commands: ExtensionCommandQueue,
+    /// Recycled `Vec<[f32; 2]>` point buffers for zero-allocation steady-state `SetPoints2D`.
+    pub line_points_2d_pool: Vec<Vec<[f32; 2]>>,
+    /// Recycled `Vec<[f32; 3]>` point buffers for zero-allocation steady-state `SetPoints`.
+    pub line_points_3d_pool: Vec<Vec<[f32; 3]>>,
     /// Intra-callback write-through shadow overlay for synchronous same-frame 2D physics reads.
     pub physics_2d_shadow: Physics2DWriteShadow,
     /// Intra-callback write-through shadow overlay for synchronous same-frame `SpriteRenderer` reads.

@@ -177,13 +177,16 @@ pub fn write_guest_pod<T: Pod>(mem: &mut [u8], ptr: i32, value: &T) -> Result<()
     write_guest_bytes(mem, ptr, bytes_of(value))
 }
 
-/// Reads an array of `Pod` elements (`count <= max_items`) from guest linear memory.
-pub fn read_guest_pod_vec<T: Pod + Default>(
+/// Reads an array of `Pod` elements (`count <= max_items`) from guest linear memory into `out`,
+/// reusing existing heap capacity so steady-state batches perform zero allocations.
+pub fn read_guest_pod_into<T: Pod + Default>(
     mem: &[u8],
     ptr: i32,
     count: i32,
     max_items: usize,
-) -> Result<Vec<T>, &'static str> {
+    out: &mut Vec<T>,
+) -> Result<(), &'static str> {
+    out.clear();
     let count_usize = usize::try_from(count).map_err(|_| "negative batch count")?;
     if count_usize > max_items {
         return Err("batch item count exceeds sandbox limit");
@@ -199,12 +202,24 @@ pub fn read_guest_pod_vec<T: Pod + Default>(
     let raw = mem
         .get(start..end)
         .ok_or("guest batch read out of bounds")?;
-    let mut out = Vec::with_capacity(count_usize);
+    out.reserve(count_usize);
     for chunk in raw.chunks_exact(elem_size) {
         let mut item = T::default();
         bytemuck::bytes_of_mut(&mut item).copy_from_slice(chunk);
         out.push(item);
     }
+    Ok(())
+}
+
+/// Reads an array of `Pod` elements (`count <= max_items`) from guest linear memory.
+pub fn read_guest_pod_vec<T: Pod + Default>(
+    mem: &[u8],
+    ptr: i32,
+    count: i32,
+    max_items: usize,
+) -> Result<Vec<T>, &'static str> {
+    let mut out = Vec::new();
+    read_guest_pod_into(mem, ptr, count, max_items, &mut out)?;
     Ok(out)
 }
 
