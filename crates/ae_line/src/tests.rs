@@ -785,4 +785,20 @@ fn test_simplify_polyline_removed_indices_closed_loop_nan_and_deep_iterative() {
         simplify_polyline_removed_indices(&deep, false, 0.1).len(),
         4998
     );
+
+    // Closed 10x10 square with tiny tolerance must preserve all 4 corners (no lost corner m - 1).
+    let big_square = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [10.0, 10.0, 0.0],
+        [0.0, 10.0, 0.0],
+    ];
+    assert!(simplify_polyline_removed_indices(&big_square, true, 0.001).is_empty());
+
+    // m == 2 with a leading NaN vertex must still report the non-finite index for removal.
+    let two_finite_one_nan = [[f32::NAN, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    assert_eq!(
+        simplify_polyline_removed_indices(&two_finite_one_nan, false, 0.1),
+        vec![0]
+    );
 }

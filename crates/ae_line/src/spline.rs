@@ -212,7 +212,11 @@ pub fn simplify_polyline_removed_indices(
         .collect();
     let m = finite_indices.len();
     if m <= 2 {
-        return Vec::new();
+        return points
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (!Vec3::from_array(*p).is_finite()).then_some(i))
+            .collect();
     }
     let finite_pts: Vec<Vec3> = finite_indices
         .iter()
@@ -231,10 +235,19 @@ pub fn simplify_polyline_removed_indices(
                 far_idx = idx;
             }
         }
-        keep_compact[0] = true;
-        keep_compact[far_idx] = true;
-        mark_rdp_keep(&finite_pts, 0, far_idx, tol_sq, &mut keep_compact);
-        mark_rdp_keep(&finite_pts, far_idx, m - 1, tol_sq, &mut keep_compact);
+        // Append closing vertex `finite_pts[0]` so the second RDP half tests `far_idx -> 0`
+        // against vertex `m - 1` and the real closing edge instead of dropping corner `m - 1`.
+        let mut closed_pts = Vec::with_capacity(m + 1);
+        closed_pts.extend_from_slice(&finite_pts);
+        closed_pts.push(finite_pts[0]);
+        let mut keep_closed = vec![false; m + 1];
+        keep_closed[0] = true;
+        keep_closed[far_idx] = true;
+        keep_closed[m] = true;
+        mark_rdp_keep(&closed_pts, 0, far_idx, tol_sq, &mut keep_closed);
+        mark_rdp_keep(&closed_pts, far_idx, m, tol_sq, &mut keep_closed);
+        keep_compact.copy_from_slice(&keep_closed[..m]);
+
         if keep_compact.iter().filter(|&&k| k).count() < 3 {
             let mut best_third = None;
             let mut best_sq = -1.0_f32;
