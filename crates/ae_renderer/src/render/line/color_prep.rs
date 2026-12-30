@@ -355,7 +355,8 @@ pub fn prepare_line_color_draws(
         let line_uniform =
             LineDrawUniform::from_component(&item.line, ctx.elapsed_time, mat_ref.is_some())
                 .with_transform(gpu_model)
-                .with_prepass_roughness(prepass_roughness);
+                .with_prepass_roughness(prepass_roughness)
+                .with_probe_override(item.probe_intensity_override);
         let line_u_buf = upsert_cached_uniform(
             &mut scratch.line_uniform_buffers,
             ctx.device,

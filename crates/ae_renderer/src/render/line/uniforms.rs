@@ -8,12 +8,13 @@ use ae_line::{LineLightingVertex, LineUv1Vertex, LineVertex};
 use ae_pbr::PBR_DEPTH_FORMAT;
 use ae_plugin_api::{LineLightingMode, LineRenderMode, LineRenderer};
 
-/// Sanitized per-draw uniform payload (`208` bytes, `16`-byte aligned) bound at
+/// Sanitized per-draw uniform payload (`224` bytes, `16`-byte aligned) bound at
 /// `@group(3) @binding(0)` (color passes) and `@group(1) @binding(0)` (opaque & cutout shadows).
 ///
-/// Carrying `uv_scroll`, `texture_scale`, `uv1_transform`, `elapsed_time`, `model_matrix`, and
-/// `normal_matrix` on the GPU keeps static ribbons with scrolling UV textures **and** moving
-/// `LineSpace::Local` entities at `0.00 ms` CPU tessellation and `0 B` vertex/index upload.
+/// Carrying `uv_scroll`, `texture_scale`, `uv1_transform`, `elapsed_time`, `probe_params`,
+/// `model_matrix`, and `normal_matrix` on the GPU keeps static ribbons with scrolling UV textures
+/// **and** moving `LineSpace::Local` entities at `0.00 ms` CPU tessellation and `0 B` vertex/index
+/// upload.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LineDrawUniform {
@@ -25,15 +26,17 @@ pub struct LineDrawUniform {
     pub render_params: [f32; 4],
     /// `[alpha_cutoff, is_premultiplied (0|1), tex_is_premul (0|1), receive_shadows (0|1)]`.
     pub mode_flags: [f32; 4],
-    /// `[is_opaque_or_cutout (0|1), is_cutout (0|1), has_pbr_material (0|1), reserved]`.
+    /// `[is_opaque_or_cutout (0|1), is_cutout (0|1), has_pbr_material (0|1), prepass_roughness]`.
     pub pass_flags: [f32; 4],
+    /// `[probe_enabled (0|1), probe_intensity_override (-1 = global, >=0 = explicit), 0, 0]`.
+    pub probe_params: [f32; 4],
     /// Column-major object-to-world matrix (`IDENTITY` for world-space tessellated buffers).
     pub model_matrix: [[f32; 4]; 4],
     /// Inverse-transpose upper 3×3 matrix padded to 4×4 for lit normal transformation.
     pub normal_matrix: [[f32; 4]; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 208);
+const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 224);
 
 const IDENTITY_COLS: [[f32; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
@@ -54,6 +57,7 @@ impl Default for LineDrawUniform {
             render_params: [0.0, 1.0, 0.0, 1.0],
             mode_flags: [0.5, 0.0, 0.0, 0.0],
             pass_flags: [0.0, 0.0, 0.0, 0.0],
+            probe_params: [1.0, -1.0, 0.0, 0.0],
             model_matrix: IDENTITY_COLS,
             normal_matrix: IDENTITY_COLS,
         }
@@ -95,6 +99,21 @@ impl LineDrawUniform {
         self
     }
 
+    /// Sets the resolved [`ae_plugin_api::LineReflectionProbeMode`] override (`-1.0` = global
+    /// scene probe, `>= 0.0` = selected `Single(guid)` probe intensity). Ignored when `Off`.
+    #[inline]
+    #[must_use]
+    pub fn with_probe_override(mut self, intensity_override: f32) -> Self {
+        if self.probe_params[0] > 0.5 {
+            self.probe_params[1] = if intensity_override.is_finite() && intensity_override >= 0.0 {
+                intensity_override
+            } else {
+                -1.0
+            };
+        }
+        self
+    }
+
     /// Constructs a sanitized GPU uniform from `line`, frame `elapsed_time`, and whether an
     /// active ECS `PbrMaterial` is bound for lit shading.
     #[must_use]
@@ -119,6 +138,11 @@ impl LineDrawUniform {
             finite_or(line.depth_fade_distance, 0.0).max(0.0)
         };
 
+        let probe_enabled = !matches!(
+            line.reflection_probe_mode,
+            ae_plugin_api::LineReflectionProbeMode::Off
+        );
+
         Self {
             uv_transform: [scale_u, scale_v, scroll_u, scroll_v],
             uv1_transform: [uv1_scale_u, uv1_scale_v, uv1_scroll_u, uv1_scroll_v],
@@ -135,6 +159,7 @@ impl LineDrawUniform {
                 f32::from(u8::from(has_pbr_material)),
                 0.0,
             ],
+            probe_params: [f32::from(u8::from(probe_enabled)), -1.0, 0.0, 0.0],
             model_matrix: IDENTITY_COLS,
             normal_matrix: IDENTITY_COLS,
         }

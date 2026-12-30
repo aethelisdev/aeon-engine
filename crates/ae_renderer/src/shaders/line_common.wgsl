@@ -89,8 +89,10 @@ struct LineDrawUniform {
     render_params: vec4<f32>,
     // x: alpha_cutoff, y: is_premultiplied, z: tex_is_premul, w: receive_shadows
     mode_flags: vec4<f32>,
-    // x: is_opaque_or_cutout, y: is_cutout, z: has_pbr_material, w: reserved
+    // x: is_opaque_or_cutout, y: is_cutout, z: has_pbr_material, w: prepass_roughness
     pass_flags: vec4<f32>,
+    // x: probe_enabled (0|1), y: probe_intensity_override (-1 = global, >=0 = explicit)
+    probe_params: vec4<f32>,
     // Object-to-world transform for GPU-side static LineSpace::Local ribbons.
     model_matrix: mat4x4<f32>,
     // Inverse-transpose upper 3x3 padded to mat4x4 for lit normals under uniform/affine transforms.

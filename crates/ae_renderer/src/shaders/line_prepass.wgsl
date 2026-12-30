@@ -18,6 +18,7 @@ struct LinePrepassUniform {
     render_params: vec4<f32>,
     mode_flags: vec4<f32>,
     pass_flags: vec4<f32>,
+    probe_params: vec4<f32>,
     model_matrix: mat4x4<f32>,
     normal_matrix: mat4x4<f32>,
 }

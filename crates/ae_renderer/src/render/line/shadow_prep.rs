@@ -34,6 +34,8 @@ pub struct ExtractedLineItem {
     /// Cached un-transformed bounding sphere `(center, base_radius, width_pad)` in `line.space`
     /// so steady-state frustum culling avoids re-scanning control points every frame.
     pub cached_local_bounds: Option<(Vec3, f32, f32)>,
+    /// Resolved `Single(guid)` reflection probe intensity override (`-1.0` = global scene probe).
+    pub probe_intensity_override: f32,
 }
 
 /// Returns `true` when `line` should execute during color rendering passes.
@@ -216,6 +218,22 @@ fn sync_line_gpu_scalars(dst: &mut LineRenderer, src: &LineRenderer) {
     dst.uv1 = src.uv1;
 }
 
+fn lookup_entity_by_guid(
+    world: &ae_ecs::World,
+    slot: &mut Option<HashMap<ae_plugin_api::EntityGuid, ae_ecs::Entity>>,
+    guid: &ae_plugin_api::EntityGuid,
+) -> Option<ae_ecs::Entity> {
+    slot.get_or_insert_with(|| {
+        world
+            .query::<(ae_ecs::Entity, &ae_plugin_api::EntityGuid)>()
+            .iter()
+            .map(|(e, g)| (*g, e))
+            .collect()
+    })
+    .get(guid)
+    .copied()
+}
+
 /// Extracts all enabled, non-[`Hidden`] [`LineRenderer`] entities into `out`. When `frustum` is
 /// supplied, non-shadow-casting lines outside the camera frustum are skipped prior to cloning.
 /// Resolves `material_source` via a lazily constructed single-pass `EntityGuid -> Entity` map
@@ -278,24 +296,33 @@ pub fn extract_lines_from_world_culled(
         {
             line.material_source
                 .and_then(|guid| {
-                    let map = guid_map.get_or_insert_with(|| {
-                        world
-                            .query::<(ae_ecs::Entity, &ae_plugin_api::EntityGuid)>()
-                            .iter()
-                            .map(|(e, g)| (*g, e))
-                            .collect()
-                    });
-                    map.get(&guid)
-                        .and_then(|&src| world.get_copied::<PbrMaterial>(src).ok())
+                    lookup_entity_by_guid(world, &mut guid_map, &guid)
+                        .and_then(|src| world.get_copied::<PbrMaterial>(src).ok())
                 })
                 .or_else(|| own_pbr.copied())
         } else {
             None
         };
+        let probe_intensity_override = match line.reflection_probe_mode {
+            ae_plugin_api::LineReflectionProbeMode::Single(guid) => {
+                lookup_entity_by_guid(world, &mut guid_map, &guid)
+                    .and_then(|src| world.get_copied::<ae_plugin_api::ReflectionProbe>(src).ok())
+                    .map_or(-1.0, |probe| {
+                        if probe.intensity.is_finite() && probe.intensity >= 0.0 {
+                            probe.intensity
+                        } else {
+                            -1.0
+                        }
+                    })
+            }
+            ae_plugin_api::LineReflectionProbeMode::Off
+            | ae_plugin_api::LineReflectionProbeMode::BlendProbes => -1.0,
+        };
         if let Some(slot) = out.get_mut(write_idx) {
             slot.world_matrix = world_matrix;
             slot.pbr_material = pbr_material;
             slot.cached_local_bounds = bounds;
+            slot.probe_intensity_override = probe_intensity_override;
             if !slot_hit {
                 slot.entity_id = entity_id;
                 slot.line.clone_from(line);
@@ -315,6 +342,7 @@ pub fn extract_lines_from_world_culled(
                 line: line.clone(),
                 pbr_material,
                 cached_local_bounds: bounds,
+                probe_intensity_override,
             });
         }
         write_idx += 1;

@@ -366,6 +366,7 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
             line: shadows_only,
             pbr_material: None,
             cached_local_bounds: None,
+            probe_intensity_override: -1.0,
         },
         ExtractedLineItem {
             entity_id: 11,
@@ -373,6 +374,7 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
             line: no_shadow,
             pbr_material: None,
             cached_local_bounds: None,
+            probe_intensity_override: -1.0,
         },
     ];
     let mut prep_ctx = LineShadowPrepContext {
@@ -584,4 +586,58 @@ fn test_material_source_overrides_owner_pbr_and_bounding_sphere_tracks_profile_a
         "expected expanded sphere radius, got {}",
         sphere.1
     );
+}
+
+#[test]
+fn test_reflection_probe_mode_off_and_single_override_uniform_params() {
+    use ae_plugin_api::{EntityGuid, LineReflectionProbeMode, ReflectionProbe};
+
+    let probe_guid = EntityGuid(0xABCD_1234_0000_0099);
+    let mut world = ae_ecs::World::new();
+    world.spawn((
+        probe_guid,
+        ReflectionProbe {
+            intensity: 2.75,
+            ..Default::default()
+        },
+    ));
+    let mut single_line = LineRenderer {
+        lighting_mode: ae_plugin_api::LineLightingMode::Lit,
+        reflection_probe_mode: LineReflectionProbeMode::Single(probe_guid),
+        ..Default::default()
+    };
+    single_line.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    let mut off_line = LineRenderer {
+        lighting_mode: ae_plugin_api::LineLightingMode::Lit,
+        reflection_probe_mode: LineReflectionProbeMode::Off,
+        ..Default::default()
+    };
+    off_line.set_points(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]);
+    world.spawn((single_line,));
+    world.spawn((off_line,));
+
+    let mut extracted = Vec::new();
+    extract_lines_from_world(&world, &mut extracted);
+    assert_eq!(extracted.len(), 2);
+    let single = extracted
+        .iter()
+        .find(|i| {
+            matches!(
+                i.line.reflection_probe_mode,
+                LineReflectionProbeMode::Single(_)
+            )
+        })
+        .expect("single");
+    let off = extracted
+        .iter()
+        .find(|i| matches!(i.line.reflection_probe_mode, LineReflectionProbeMode::Off))
+        .expect("off");
+
+    let u_single = LineDrawUniform::from_component(&single.line, 0.0, false)
+        .with_probe_override(single.probe_intensity_override);
+    let u_off = LineDrawUniform::from_component(&off.line, 0.0, false)
+        .with_probe_override(off.probe_intensity_override);
+    assert_eq!(u_single.probe_params[0], 1.0);
+    assert!((u_single.probe_params[1] - 2.75).abs() < 1e-6);
+    assert_eq!(u_off.probe_params[0], 0.0);
 }

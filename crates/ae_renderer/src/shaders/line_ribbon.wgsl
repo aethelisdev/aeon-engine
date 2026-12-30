@@ -323,8 +323,9 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
     }
 
     var ambient_ibl = (1.0 - metallic) * albedo * light.ambient_color * ao;
-    if (pbr_config.feature_flags & LINE_FEATURE_IBL) != 0u {
-        let probe_gain = select(1.0, probe_box.box_max_intensity.w, probe_box.box_min_enabled.w > 0.5);
+    if line_u.probe_params.x > 0.5 && (pbr_config.feature_flags & LINE_FEATURE_IBL) != 0u {
+        let base_gain = select(1.0, probe_box.box_max_intensity.w, probe_box.box_min_enabled.w > 0.5);
+        let probe_gain = select(base_gain, line_u.probe_params.y, line_u.probe_params.y >= 0.0);
         let ibl_scale = pbr_config.ibl_intensity * max(probe_gain, 0.0);
         let n_dot_v = max(dot(n, v), 1e-4);
         let f_ibl = line_fresnel_schlick_roughness(n_dot_v, f0, roughness);
