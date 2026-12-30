@@ -150,7 +150,8 @@ fn emit_view_toggles(
         notifier.tag_redraw(PanelId::UiDesigner);
     });
     tb.add(
-        ToolbarButton::new("⚓ Anchors")
+        ToolbarButton::new("Anchors")
+            .icon(crate::ui::iris_bridge::icons::ICON_ANCHOR)
             .active(state.show_anchor_guides)
             .tag(UI_DESIGNER_TAG_ANCHORS_BTN)
             .tooltip("Toggle anchor guides and snap visualization"),

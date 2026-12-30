@@ -7,11 +7,12 @@
 //! and GPU texture atlas UVs for the cascading Add Component menu without duplicating ECS logic.
 
 use crate::ui::iris_bridge::icons::{
-    ICON_ANIMATION, ICON_AUDIO, ICON_BUTTON, ICON_CAMERA, ICON_CHECKBOX, ICON_CUBE, ICON_EYE_OPEN,
-    ICON_FLASK, ICON_FOLDER, ICON_GEAR, ICON_IMAGE, ICON_LAYERS, ICON_LIGHT, ICON_LIGHTNING,
-    ICON_MATERIAL, ICON_PACKAGE, ICON_PLUGIN, ICON_REFRESH, ICON_ROTATE, ICON_RULER, ICON_RUNNER,
-    ICON_SCRIPT, ICON_SET_SQUARE, ICON_SLIDERS, ICON_SPARKLE, ICON_STATS, ICON_TAG, ICON_TARGET,
-    ICON_TEXT, ICON_TEXT_INPUT, ICON_UI_PANEL, ICON_USER, ICON_WIREFRAME,
+    ICON_ANIMATION, ICON_AUDIO, ICON_BUTTON, ICON_CAMERA, ICON_CHECKBOX, ICON_CRYSTAL, ICON_CUBE,
+    ICON_EYE_OPEN, ICON_FLAG, ICON_FLASK, ICON_FOLDER, ICON_GEAR, ICON_IMAGE, ICON_LAYERS,
+    ICON_LIGHT, ICON_LIGHTNING, ICON_LINK, ICON_MATERIAL, ICON_MOBILE, ICON_PACKAGE, ICON_PIN,
+    ICON_PLUGIN, ICON_REFRESH, ICON_ROTATE, ICON_ROUGHNESS, ICON_RULER, ICON_RUNNER, ICON_SCRIPT,
+    ICON_SET_SQUARE, ICON_SLIDERS, ICON_SPARKLE, ICON_STATS, ICON_TAG, ICON_TARGET, ICON_TEXT,
+    ICON_TEXT_INPUT, ICON_UI_PANEL, ICON_USER, ICON_WAVE, ICON_WIREFRAME,
 };
 pub use ae_scene::{BUILTIN_COMPONENTS, BuiltinComponentSpec, find_builtin_component};
 use irisui::widgets::cascading_menu::CascadingMenuIcon;
@@ -28,8 +29,8 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"Collider2D" => CascadingMenuIcon::Texture(ICON_WIREFRAME),
         b"Velocity2D" => CascadingMenuIcon::Texture(ICON_LIGHTNING),
         b"ConstantForce2D" => CascadingMenuIcon::Text("💨"),
-        b"Joint2D" => CascadingMenuIcon::Text("🔗"),
-        b"Effector2D" => CascadingMenuIcon::Text("🌊"),
+        b"Joint2D" => CascadingMenuIcon::Texture(ICON_LINK),
+        b"Effector2D" => CascadingMenuIcon::Texture(ICON_WAVE),
         b"CharacterController2D" => CascadingMenuIcon::Texture(ICON_RUNNER),
         b"CharacterController" => CascadingMenuIcon::Text("🚶"),
         b"CharacterAction" => CascadingMenuIcon::Text("💨"),
@@ -45,7 +46,7 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"Light" => CascadingMenuIcon::Texture(ICON_LIGHT),
         b"Emissive" => CascadingMenuIcon::Texture(ICON_SPARKLE),
         b"PbrMaterial" => CascadingMenuIcon::Texture(ICON_MATERIAL),
-        b"ReflectionProbe" => CascadingMenuIcon::Text("🔮"),
+        b"ReflectionProbe" => CascadingMenuIcon::Texture(ICON_CRYSTAL),
         b"ModelId" => CascadingMenuIcon::Texture(ICON_CUBE),
         b"Shape" => CascadingMenuIcon::Texture(ICON_CUBE),
         b"LodGroup" => CascadingMenuIcon::Texture(ICON_EYE_OPEN),
@@ -64,15 +65,15 @@ pub const fn menu_icon_for_component(type_name: &str) -> CascadingMenuIcon {
         b"UiLayoutGroup" => CascadingMenuIcon::Texture(ICON_LAYERS),
         b"UiCanvas" => CascadingMenuIcon::Texture(ICON_IMAGE),
         b"UiCanvasGroup" => CascadingMenuIcon::Texture(ICON_FOLDER),
-        b"UiSafeArea" => CascadingMenuIcon::Text("📱"),
-        b"UiWorldAnchor" => CascadingMenuIcon::Text("📍"),
+        b"UiSafeArea" => CascadingMenuIcon::Texture(ICON_MOBILE),
+        b"UiWorldAnchor" => CascadingMenuIcon::Texture(ICON_PIN),
         b"UiPadding" => CascadingMenuIcon::Text("⬜"),
         b"UiSizeConstraint" => CascadingMenuIcon::Texture(ICON_RULER),
         b"UiAspectRatio" => CascadingMenuIcon::Texture(ICON_SET_SQUARE),
-        b"UiRelayoutBoundary" => CascadingMenuIcon::Text("🧱"),
+        b"UiRelayoutBoundary" => CascadingMenuIcon::Texture(ICON_ROUGHNESS),
         b"UiRenderTransform" => CascadingMenuIcon::Texture(ICON_REFRESH),
-        b"UiDirtyFlags" => CascadingMenuIcon::Text("🚩"),
-        b"UiPrefabInstanceLink" => CascadingMenuIcon::Text("🔗"),
+        b"UiDirtyFlags" => CascadingMenuIcon::Texture(ICON_FLAG),
+        b"UiPrefabInstanceLink" => CascadingMenuIcon::Texture(ICON_LINK),
         b"UiSlot" => CascadingMenuIcon::Texture(ICON_PACKAGE),
         _ => CascadingMenuIcon::Texture(ICON_PLUGIN),
     }

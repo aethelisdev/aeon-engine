@@ -256,7 +256,8 @@ pub fn draw_reflection_probe_card(
             "Reflection Probe",
             "🔮",
             Color::rgba(0.55, 0.45, 0.98, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_CRYSTAL),
         action_bus,
         draw_reflection_probe_body,
     );

@@ -14,7 +14,9 @@ use super::types::{
     TIMELINE_TAG_TOGGLE_RM_GIZMO, TimelinePanelState, TimelineViewMode, emit_player_mutation,
     timeline_tag,
 };
-use crate::ui::iris_bridge::icons::{ICON_PAUSE, ICON_PLAY, ICON_STOP};
+use crate::ui::iris_bridge::icons::{
+    ICON_PAUSE, ICON_PLAY, ICON_SKIP_START, ICON_STEP_FORWARD, ICON_STOP,
+};
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
 use irisui::dock::DeferredNotifier;
@@ -53,10 +55,10 @@ pub fn build_transport_toolbar(
             .border(1.0, scope.theme().divider)
             .clip_children(true),
         |row| {
-            render_transport_button(
+            render_transport_icon_button(
                 row,
                 "TimelineStepBackBtn",
-                "⏮",
+                ICON_SKIP_START,
                 TIMELINE_TAG_STEP_BACK,
                 false,
                 row.theme().button_idle_bg,
@@ -112,10 +114,10 @@ pub fn build_transport_toolbar(
                 });
             });
 
-            render_transport_button(
+            render_transport_icon_button(
                 row,
                 "TimelineStepFwdBtn",
-                "⏭",
+                ICON_STEP_FORWARD,
                 TIMELINE_TAG_STEP_FWD,
                 false,
                 row.theme().button_idle_bg,

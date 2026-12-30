@@ -11,8 +11,8 @@ use super::types::{
     TAG_POPUP_SNAP_GRID_GROUP,
 };
 use crate::ui::iris_bridge::icons::{
-    ICON_CAMERA, ICON_COMPASS, ICON_LIGHT, ICON_PALETTE, ICON_RULER, ICON_SET_SQUARE, ICON_SPARKLE,
-    ICON_WIREFRAME,
+    ICON_CAMERA, ICON_COMPASS, ICON_LIGHT, ICON_PALETTE, ICON_ROUGHNESS, ICON_RULER,
+    ICON_SET_SQUARE, ICON_SHADOW, ICON_SPARKLE, ICON_WIREFRAME,
 };
 use crate::ui::types::EngineUiAction;
 use ae_camera::{Camera, ProjectionMode};
@@ -72,7 +72,7 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(4).raw(),
-        Some(UiIcon::Glyph("🧱")),
+        Some(UiIcon::Atlas(ICON_ROUGHNESS)),
         "Roughness",
     ),
     AnchoredSelectOption::new(
@@ -82,7 +82,7 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(6).raw(),
-        Some(UiIcon::Glyph("🌒")),
+        Some(UiIcon::Atlas(ICON_SHADOW)),
         "Combined AO",
     ),
     AnchoredSelectOption::new(
@@ -107,7 +107,7 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(11).raw(),
-        Some(UiIcon::Glyph("🌓")),
+        Some(UiIcon::Atlas(ICON_SHADOW)),
         "Shadow Cascades",
     ),
 ];

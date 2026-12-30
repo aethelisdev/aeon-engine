@@ -56,12 +56,16 @@ fn emit_mock_entry_row(
             9.5,
             Color::rgba(0.76, 0.84, 0.90, 0.92),
         );
-        r.add(ToolbarButton::new("✎").tag(make_mock_edit_tag(idx)))
-            .on_click(|| {
-                drafts.mock_key.set_text(key.clone());
-                drafts.mock_value.set_text(val.clone());
-                notifier.tag_redraw(PanelId::UiDesigner);
-            });
+        r.add(
+            ToolbarButton::new("")
+                .icon(crate::ui::iris_bridge::icons::ICON_EDIT)
+                .tag(make_mock_edit_tag(idx)),
+        )
+        .on_click(|| {
+            drafts.mock_key.set_text(key.clone());
+            drafts.mock_value.set_text(val.clone());
+            notifier.tag_redraw(PanelId::UiDesigner);
+        });
         r.add(ToolbarButton::new("×").tag(make_mock_del_tag(idx)))
             .on_click(|| {
                 mock_vm.remove_value(&key);

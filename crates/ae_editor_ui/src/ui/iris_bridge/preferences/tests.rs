@@ -847,7 +847,7 @@ fn test_keymap_tab_exposes_2d_hand_and_transform_gizmos_and_3d_select_shortcuts(
         .iter()
         .filter_map(|(_, n)| n.text.as_deref())
         .collect();
-    assert!(labels_2d.contains(&"📐  2D Transform Gizmos"));
+    assert!(labels_2d.contains(&"2D Transform Gizmos"));
     assert!(labels_2d.contains(&"Hand / Pan Tool"));
     assert!(labels_2d.contains(&"Translate Mode"));
     assert!(labels_2d.contains(&"Rotate Mode"));
@@ -864,8 +864,8 @@ fn test_keymap_tab_exposes_2d_hand_and_transform_gizmos_and_3d_select_shortcuts(
         .iter()
         .filter_map(|(_, n)| n.text.as_deref())
         .collect();
-    assert!(labels_3d.contains(&"📐  Transform Gizmos"));
+    assert!(labels_3d.contains(&"Transform Gizmos"));
     assert!(labels_3d.contains(&"Hand / Pan Tool"));
     assert!(labels_3d.contains(&"Select Mode"));
-    assert!(!labels_3d.contains(&"📐  2D Transform Gizmos"));
+    assert!(!labels_3d.contains(&"2D Transform Gizmos"));
 }

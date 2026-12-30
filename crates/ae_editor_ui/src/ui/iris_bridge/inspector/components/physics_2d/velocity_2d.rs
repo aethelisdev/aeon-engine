@@ -9,7 +9,6 @@ use ae_plugin_api::Velocity2D;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
-use crate::ui::iris_bridge::icons::ICON_TRANSLATE;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -44,7 +43,7 @@ pub fn draw_velocity_2d_card(
             "➤",
             Color::rgba(0.32, 0.88, 0.65, 1.0),
         )
-        .atlas_icon(ICON_TRANSLATE),
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_ARROW_RIGHT),
         action_bus,
         draw_velocity_2d_body,
     );

@@ -210,7 +210,7 @@ fn build_console_panel_view(
             });
 
             tb.filter_pill_tagged(
-                Some(UiIcon::Glyph("📝")),
+                Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_EDIT)),
                 "Scratchpad",
                 *view.active_tab == ConsoleTab::Scratchpad,
                 Color::rgba(0.95, 0.70, 0.15, 0.95),
@@ -339,7 +339,8 @@ fn build_logs_toolbar(
     counts: ConsoleLogCounts,
 ) {
     tb.add(
-        ToolbarButton::new("🧹 Clear")
+        ToolbarButton::new("Clear")
+            .icon(crate::ui::iris_bridge::icons::ICON_CLEAR)
             .width(76.0)
             .tag(CONSOLE_TAG_CLEAR),
     )
@@ -414,7 +415,8 @@ fn build_scratchpad_toolbar(
     notifier: &mut Option<&mut DeferredNotifier<PanelId>>,
 ) {
     tb.add(
-        ToolbarButton::new("🧹 Clear")
+        ToolbarButton::new("Clear")
+            .icon(crate::ui::iris_bridge::icons::ICON_CLEAR)
             .width(76.0)
             .tag(CONSOLE_TAG_SCRATCHPAD_CLEAR),
     )

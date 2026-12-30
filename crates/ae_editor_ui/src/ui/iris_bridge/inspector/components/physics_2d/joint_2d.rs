@@ -12,7 +12,6 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 use super::common::draw_opt_f32_row;
-use crate::ui::iris_bridge::icons::ICON_LOCAL;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section_with_bus;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -558,7 +557,7 @@ pub fn draw_joint_2d_card(
             "⛓",
             Color::rgba(0.68, 0.52, 0.96, 1.0),
         )
-        .atlas_icon(ICON_LOCAL),
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_LINK),
         action_bus,
         |card, bus, joint| draw_joint_2d_body(card, world, entity, bus, joint),
     );

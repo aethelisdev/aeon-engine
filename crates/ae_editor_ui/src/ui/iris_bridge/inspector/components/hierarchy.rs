@@ -49,6 +49,7 @@ pub fn draw_parent_card(
             "🔗",
             Color::rgba(0.98, 0.80, 0.08, 1.0),
         )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_LINK)
         .removable(false)
         .resettable(false),
         |card| {

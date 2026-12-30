@@ -6,16 +6,19 @@
 //! Renders categorized hotkey cheat-sheets and keyboard shortcuts for viewport navigation,
 //! transform gizmos, and scene operations declaratively using [`UiScope`].
 
+use crate::ui::iris_bridge::icons::{ICON_GAMEPAD, ICON_SET_SQUARE, ICON_SPARKLE, ICON_WINDOW};
 use irisui::prelude::*;
 
 struct KeymapGroup {
+    icon: [f32; 4],
     title: &'static str,
     shortcuts: &'static [(&'static str, &'static str, &'static str)],
 }
 
 const KEYMAP_GROUPS: [KeymapGroup; 4] = [
     KeymapGroup {
-        title: "🎮  Viewport Navigation",
+        icon: ICON_GAMEPAD,
+        title: "Viewport Navigation",
         shortcuts: &[
             (
                 "Fly Navigation",
@@ -45,7 +48,8 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "📐  Transform Gizmos",
+        icon: ICON_SET_SQUARE,
+        title: "Transform Gizmos",
         shortcuts: &[
             (
                 "Hand / Pan Tool",
@@ -67,7 +71,8 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "✨  Scene Editing & History",
+        icon: ICON_SPARKLE,
+        title: "Scene Editing & History",
         shortcuts: &[
             ("Undo", "Ctrl + Z", "Revert last scene or transform action."),
             (
@@ -98,7 +103,8 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "🪟  Workspace & View Toggles",
+        icon: ICON_WINDOW,
+        title: "Workspace & View Toggles",
         shortcuts: &[
             (
                 "Toggle Preferences",
@@ -126,7 +132,8 @@ const KEYMAP_GROUPS: [KeymapGroup; 4] = [
 
 const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
     KeymapGroup {
-        title: "🎮  2D Viewport Navigation",
+        icon: ICON_GAMEPAD,
+        title: "2D Viewport Navigation",
         shortcuts: &[
             (
                 "Pan View",
@@ -146,7 +153,8 @@ const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "📐  2D Transform Gizmos",
+        icon: ICON_SET_SQUARE,
+        title: "2D Transform Gizmos",
         shortcuts: &[
             (
                 "Hand / Pan Tool",
@@ -167,7 +175,8 @@ const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "✨  Scene Editing & History",
+        icon: ICON_SPARKLE,
+        title: "Scene Editing & History",
         shortcuts: &[
             ("Undo", "Ctrl + Z", "Revert last scene or transform action."),
             (
@@ -198,7 +207,8 @@ const KEYMAP_GROUPS_2D: [KeymapGroup; 4] = [
         ],
     },
     KeymapGroup {
-        title: "🪟  Workspace & View Toggles",
+        icon: ICON_WINDOW,
+        title: "Workspace & View Toggles",
         shortcuts: &[
             (
                 "Toggle Preferences",
@@ -241,9 +251,37 @@ pub fn build_keymap_tab(scope: &mut UiScope<'_>) {
 }
 
 fn render_keymap_group(scope: &mut UiScope<'_>, group: &KeymapGroup) {
-    scope.titled_surface_card_named("KeymapGroupCard", "KeymapGroupTitle", group.title, |card| {
-        for &(name, hotkey, note) in group.shortcuts {
-            card.titled_badge_row(name, note, hotkey, Color::rgba(0.0, 0.90, 1.0, 1.0));
-        }
-    });
+    scope.container_named(
+        "KeymapGroupCard",
+        Style::new()
+            .flex_col()
+            .background(scope.theme().card_bg)
+            .border(1.0, scope.theme().card_border)
+            .border_radius(6.0)
+            .padding_insets(Insets::new(10.0, 12.0, 10.0, 12.0))
+            .margin_insets(Insets::new(0.0, 0.0, 10.0, 0.0)),
+        |card| {
+            card.container(
+                Style::new()
+                    .flex_row()
+                    .align_items(AlignItems::Center)
+                    .gap(6.0)
+                    .margin_insets(Insets::new(0.0, 0.0, 6.0, 0.0)),
+                |hdr| {
+                    hdr.icon(group.icon, Color::rgba(0.82, 0.86, 0.94, 1.0), 14.0);
+                    hdr.label_styled_passive(
+                        "KeymapGroupTitle",
+                        group.title,
+                        12.5,
+                        Color::rgba(1.0, 1.0, 1.0, 1.0),
+                        TextAlign::Left,
+                        Style::new(),
+                    );
+                },
+            );
+            for &(name, hotkey, note) in group.shortcuts {
+                card.titled_badge_row(name, note, hotkey, Color::rgba(0.0, 0.90, 1.0, 1.0));
+            }
+        },
+    );
 }

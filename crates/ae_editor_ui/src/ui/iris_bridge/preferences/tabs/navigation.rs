@@ -82,7 +82,7 @@ pub fn build_navigation_tab(scope: &mut UiScope<'_>, editor_config: &mut EditorC
 
     scope.collapsing_section(
         "nav_speeds",
-        Some(UiIcon::Glyph("🚀")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_ROCKET)),
         "Camera Flight Speeds",
         true,
         |body| {

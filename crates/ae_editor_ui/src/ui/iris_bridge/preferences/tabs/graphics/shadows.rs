@@ -19,7 +19,7 @@ const PCF_LABELS: [&str; 3] = ["Off (Sharp)", "3x3 Soft", "5x5 Ultra Soft"];
 pub fn build_shadows_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_shadows",
-        Some(UiIcon::Glyph("🌓")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SHADOW)),
         "Shadows",
         true,
         |body| {

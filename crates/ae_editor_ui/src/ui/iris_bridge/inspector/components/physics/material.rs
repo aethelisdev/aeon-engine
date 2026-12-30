@@ -83,7 +83,8 @@ pub fn draw_physics_material_card(
             "Physics Material",
             "🧱",
             Color::rgba(0.96, 0.62, 0.15, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_ROUGHNESS),
         action_bus,
         draw_physics_material_body,
     );

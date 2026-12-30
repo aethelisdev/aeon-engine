@@ -9,7 +9,8 @@
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::iris_bridge::icons::{
-    ICON_INFO_PANEL, ICON_PACKAGE, ICON_REDO, ICON_SAVE, ICON_SLIDERS, ICON_UNDO,
+    ICON_FILE_NEW, ICON_INFO_PANEL, ICON_PACKAGE, ICON_POWER, ICON_REDO, ICON_SAVE, ICON_SLIDERS,
+    ICON_UNDO,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
@@ -144,7 +145,11 @@ pub fn build_workbench_menubar_descriptor(
 /// Constructs the declarative 'File' menu section descriptor.
 fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
     MenuSectionDescriptor::titled("File")
-        .with_disabled(Some(UiIcon::Glyph("🗎")), "New Project", Some("Ctrl N"))
+        .with_disabled(
+            Some(UiIcon::Atlas(ICON_FILE_NEW)),
+            "New Project",
+            Some("Ctrl N"),
+        )
         .with_command_full(
             "🗁",
             "Load Scene",
@@ -172,7 +177,12 @@ fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
             EXPORT_MODAL_TAG,
         )
         .with_separator()
-        .with_command_full("⏻", "Exit", Some("Alt F4"), EngineUiAction::Exit)
+        .with_command_full(
+            UiIcon::Atlas(ICON_POWER),
+            "Exit",
+            Some("Alt F4"),
+            EngineUiAction::Exit,
+        )
 }
 
 /// Constructs the declarative 'Edit' menu section descriptor.

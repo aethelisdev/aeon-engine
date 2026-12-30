@@ -274,10 +274,21 @@ fn test_console_toolbar_buttons_and_search_hover_styling() {
         Some(tree.theme().button_hover_bg),
         "Clear button must have declarative hover background"
     );
+    let clear_icon = tree
+        .get(clear_node.children[0])
+        .expect("Clear button icon child must exist");
     assert_eq!(
-        clear_node.hover_text_color,
+        clear_icon.texture_uv,
+        Some(crate::ui::iris_bridge::icons::ICON_CLEAR),
+        "Clear button must render ICON_CLEAR"
+    );
+    let clear_label = tree
+        .get(clear_node.children[1])
+        .expect("Clear button label child must exist");
+    assert_eq!(
+        clear_label.hover_text_color,
         Some(tree.theme().text_primary),
-        "Clear button must have declarative hover text"
+        "Clear button label must have declarative hover text"
     );
 
     let (_, search_node) = tree

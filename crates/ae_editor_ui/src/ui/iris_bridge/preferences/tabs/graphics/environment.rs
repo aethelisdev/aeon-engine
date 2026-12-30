@@ -23,7 +23,7 @@ const SKY_LABELS: [&str; 3] = [
 pub fn build_environment_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_env",
-        Some(UiIcon::Glyph("⛅")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CLOUD)),
         "Environment & Sky",
         true,
         |body| {
@@ -83,13 +83,27 @@ pub fn build_environment_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSe
                     0.05,
                 );
 
-                s.label_styled_passive(
-                    "CloudsTitle",
-                    "☁  Procedural Clouds",
-                    12.0,
-                    Color::rgba(0.0, 0.90, 1.0, 1.0),
-                    TextAlign::Left,
-                    Style::new().margin_insets(Insets::new(8.0, 0.0, 6.0, 0.0)),
+                s.container(
+                    Style::new()
+                        .flex_row()
+                        .align_items(AlignItems::Center)
+                        .gap(6.0)
+                        .margin_insets(Insets::new(8.0, 0.0, 6.0, 0.0)),
+                    |hdr| {
+                        hdr.icon(
+                            crate::ui::iris_bridge::icons::ICON_CLOUD,
+                            Color::rgba(0.0, 0.90, 1.0, 1.0),
+                            14.0,
+                        );
+                        hdr.label_styled_passive(
+                            "CloudsTitle",
+                            "Procedural Clouds",
+                            12.0,
+                            Color::rgba(0.0, 0.90, 1.0, 1.0),
+                            TextAlign::Left,
+                            Style::new(),
+                        );
+                    },
                 );
                 s.property_slider(
                     "Cloud Coverage",

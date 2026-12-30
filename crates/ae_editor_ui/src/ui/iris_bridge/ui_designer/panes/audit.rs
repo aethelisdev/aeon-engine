@@ -35,17 +35,17 @@ pub use crate::ui::iris_bridge::ui_designer::tags::{
 const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(0).raw(),
-        Some(UiIcon::Glyph("📱")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MOBILE)),
         "Phone Portrait (390×844)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(1).raw(),
-        Some(UiIcon::Glyph("📱")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_MOBILE)),
         "Phone Landscape (844×390)",
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(2).raw(),
-        Some(UiIcon::Glyph("📲")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TABLET)),
         "Tablet (1024×768)",
     ),
     AnchoredSelectOption::new(
@@ -60,7 +60,7 @@ const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(5).raw(),
-        Some(UiIcon::Glyph("📺")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TV)),
         "TV 10-Foot (1920×1080)",
     ),
     AnchoredSelectOption::new(

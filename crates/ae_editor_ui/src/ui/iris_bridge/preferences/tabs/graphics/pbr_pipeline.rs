@@ -139,7 +139,7 @@ pub fn build_pbr_pipeline_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsS
 pub fn build_screen_space_lighting_card(scope: &mut UiScope<'_>, graphics: &mut GraphicsSettings) {
     scope.collapsing_section(
         "graphics_ssgi",
-        Some(UiIcon::Glyph("🌫️")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FOG)),
         "Screen-Space AO, SSR & Volumetrics",
         true,
         |body| {

@@ -14,7 +14,7 @@ use irisui::widgets::declarative::scope::PropertySliderOptions;
 pub fn build_history_card(scope: &mut UiScope<'_>, editor_config: &mut EditorConfig) {
     scope.collapsing_section(
         "editor_history",
-        Some(UiIcon::Glyph("📝")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_EDIT)),
         "History & Auto-Save",
         true,
         |body| {
