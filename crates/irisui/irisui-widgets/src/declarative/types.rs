@@ -133,7 +133,11 @@ pub fn format_compact_float(val: f32, max_decimals: usize) -> String {
     if !val.is_finite() {
         return format!("{}", val);
     }
-    let formatted = format!("{:.precision$}", val, precision = max_decimals);
+    let clean = if val == 0.0 { 0.0 } else { val };
+    let formatted = format!("{:.precision$}", clean, precision = max_decimals);
+    if max_decimals == 0 {
+        return formatted;
+    }
     if let Some(dot_idx) = formatted.find('.') {
         let trimmed = formatted.trim_end_matches('0');
         if trimmed.ends_with('.') {
@@ -150,7 +154,7 @@ pub fn format_compact_float(val: f32, max_decimals: usize) -> String {
 
 /// Evaluates a simple mathematical numeric expression string (e.g. `5-10`, `100/4`, `(2+3)*5`).
 ///
-/// Follows standard DCC /  inspection ergonomics:
+/// Follows standard DCC / inspection ergonomics:
 /// - Supports basic arithmetic operators: `+`, `-`, `*`, `/`.
 /// - Supports unary minus/plus: `-5`, `+10`, `5 + -2`.
 /// - Supports grouping parentheses: `(10 + 5) * 2`.
@@ -315,5 +319,15 @@ mod tests {
         let tag_b = scope.with_id(b, |s| s.next_tag("Item"));
         assert_ne!(tag_a, tag_b);
         assert_eq!(tag_a, a.child("Item"));
+    }
+
+    #[test]
+    fn test_format_compact_float_respects_zero_decimals_and_negative_zero() {
+        assert_eq!(format_compact_float(2.0, 0), "2");
+        assert_eq!(format_compact_float(-0.0, 0), "0");
+        assert_eq!(format_compact_float(2.4, 0), "2");
+        assert_eq!(format_compact_float(2.0, 2), "2.0");
+        assert_eq!(format_compact_float(2.35, 2), "2.35");
+        assert_eq!(format_compact_float(f32::NAN, 0), "NaN");
     }
 }
