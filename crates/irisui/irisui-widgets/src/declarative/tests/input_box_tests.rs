@@ -25,7 +25,7 @@ fn test_input_box_tagged_with_icon_and_caret_layout() {
                 true,
                 true,
             )
-            .with_icon("🔍");
+            .with_icon(irisui_core::UiIcon::Glyph("🔍"));
             tb.input_box_tagged(&props, tag);
         });
 
@@ -76,7 +76,7 @@ fn test_input_box_tagged_cursor_byte_idx_caret_positioning() {
                 true,
                 true,
             )
-            .with_icon("🔍")
+            .with_icon(irisui_core::UiIcon::Glyph("🔍"))
             .with_cursor_byte_idx(5);
             tb.input_box_tagged(&props, tag);
         });
@@ -114,7 +114,7 @@ fn test_input_box_tagged_long_text_clipping_and_visible_slice() {
                 true,
                 true,
             )
-            .with_icon("🔍")
+            .with_icon(irisui_core::UiIcon::Glyph("🔍"))
             .with_clear_tag(0x9999);
             tb.input_box_tagged(&props, tag);
         });

@@ -12,7 +12,7 @@ use crate::declarative::scope::core::UiScope;
 use crate::declarative::types::{ResponseFlags, WidgetResponse};
 use crate::declarative::widget::Widget;
 use crate::input::TextInputState;
-use irisui_core::UiTag;
+use irisui_core::{UiIcon, UiTag};
 
 /// Two-way bound single-line text input widget syncing directly with [`TextInputState`].
 ///
@@ -24,7 +24,7 @@ pub struct TextInputField<'a> {
     state: &'a mut TextInputState,
     placeholder: &'a str,
     width: f32,
-    icon: Option<&'a str>,
+    icon: Option<UiIcon>,
     font_size: f32,
     clearable: bool,
     tag: Option<u64>,
@@ -78,17 +78,17 @@ impl<'a> TextInputField<'a> {
         self
     }
 
-    /// Sets a leading icon glyph inside the left edge of the text field.
+    /// Sets a leading icon (`Glyph` or `Atlas`) inside the left edge of the text field.
     #[inline]
-    pub const fn icon(mut self, icon: &'a str) -> Self {
+    pub const fn icon(mut self, icon: UiIcon) -> Self {
         self.icon = Some(icon);
         self
     }
 
-    /// Applies the standard search magnifier icon (`"🔍"`).
+    /// Applies the standard search magnifier glyph icon.
     #[inline]
     pub const fn search_icon(mut self) -> Self {
-        self.icon = Some("🔍");
+        self.icon = Some(UiIcon::Glyph("🔍"));
         self
     }
 

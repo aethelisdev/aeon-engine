@@ -142,8 +142,8 @@ pub struct InputBoxProps<'a> {
     pub text: &'a str,
     /// Grayed-out hint text displayed when [`Self::text`] is empty.
     pub placeholder: &'a str,
-    /// Optional prefix icon glyph (e.g. `"🔍"`) displayed inside the left edge of the input.
-    pub icon: Option<&'a str>,
+    /// Optional prefix icon (`Glyph` or `Atlas`) displayed inside the left edge of the input.
+    pub icon: Option<irisui_core::UiIcon>,
     /// Font size in physical pixels used for dynamic glyph metric calculations.
     pub font_size: f32,
     /// Approximate visual layout width of [`Self::text`] in pixels for caret positioning.
@@ -234,8 +234,8 @@ impl<'a> InputBoxProps<'a> {
         self
     }
 
-    /// Attaches an optional prefix icon glyph (e.g. `"🔍"`) to this input box.
-    pub fn with_icon(mut self, icon: &'a str) -> Self {
+    /// Attaches an optional prefix icon (`Glyph` or `Atlas`) to this input box.
+    pub fn with_icon(mut self, icon: irisui_core::UiIcon) -> Self {
         self.icon = Some(icon);
         self
     }

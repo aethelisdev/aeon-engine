@@ -89,7 +89,7 @@ pub fn build_hierarchy_header(
                 TextInputField::new(search_input)
                     .placeholder("Search...")
                     .width(0.0)
-                    .search_icon()
+                    .icon(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH))
                     .clearable(true)
                     .tag(HIERARCHY_TAG_SEARCH_INPUT.raw())
                     .clear_tag(HIERARCHY_TAG_SEARCH_CLEAR.raw()),

@@ -408,7 +408,7 @@ fn emit_outliner_search_field(wrap: &mut UiScope<'_>, search_input: &mut TextInp
         TextInputField::new(search_input)
             .placeholder("Filter UI...")
             .width(0.0)
-            .search_icon()
+            .icon(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH))
             .clearable(true)
             .tag(UI_DESIGNER_TAG_OUTLINER_SEARCH)
             .clear_tag(UI_DESIGNER_TAG_OUTLINER_SEARCH_CLEAR),

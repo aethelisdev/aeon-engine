@@ -418,25 +418,42 @@ impl<'a> UiScope<'a> {
             node.set_style(box_style);
         }
 
-        if let Some(icon_str) = props.icon {
+        if let Some(icon) = props.icon {
             let icon_id = self.tree.create_node();
             if let Some(node) = self.tree.get_mut(icon_id) {
                 node.set_name("SearchIcon");
                 node.interactive = false;
                 node.role = WidgetRole::TextInputIcon;
-                node.set_text(icon_str);
-                node.font_size = 11.0;
-                node.line_height = theme_style.height;
-                node.text_align = TextAlign::Center;
-                node.text_color = theme_style.icon_color;
-                node.set_style(
-                    Style::new()
-                        .position_absolute()
-                        .left(7.0)
-                        .top(0.0)
-                        .width(14.0)
-                        .height(theme_style.height),
-                );
+                match icon {
+                    irisui_core::UiIcon::Glyph(icon_str) => {
+                        node.set_text(icon_str);
+                        node.font_size = 11.0;
+                        node.line_height = theme_style.height;
+                        node.text_align = TextAlign::Center;
+                        node.text_color = theme_style.icon_color;
+                        node.set_style(
+                            Style::new()
+                                .position_absolute()
+                                .left(7.0)
+                                .top(0.0)
+                                .width(14.0)
+                                .height(theme_style.height),
+                        );
+                    }
+                    irisui_core::UiIcon::Atlas(uv) => {
+                        let top = ((theme_style.height - 14.0) * 0.5).max(0.0).round();
+                        node.set_texture_uv(uv);
+                        node.set_texture_tint(theme_style.icon_color);
+                        node.set_style(
+                            Style::new()
+                                .position_absolute()
+                                .left(7.0)
+                                .top(top)
+                                .width(14.0)
+                                .height(14.0),
+                        );
+                    }
+                }
             }
             let _ = self.tree.add_child(box_id, icon_id);
         }

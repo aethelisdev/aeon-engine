@@ -355,7 +355,7 @@ fn build_logs_toolbar(
         TextInputField::new(view.search_input)
             .placeholder("Search logs...")
             .width(190.0)
-            .search_icon()
+            .icon(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH))
             .clearable(true)
             .tag(CONSOLE_TAG_SEARCH_INPUT)
             .clear_tag(CONSOLE_TAG_SEARCH_CLEAR),

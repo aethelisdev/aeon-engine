@@ -127,7 +127,7 @@ fn build_search_box(
                 .sync_external(external_query)
                 .placeholder("Search assets...")
                 .width(180.0)
-                .search_icon()
+                .icon(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SEARCH))
                 .clearable(true)
                 .tag(ASSETS_TAG_SEARCH_INPUT)
                 .clear_tag(ASSETS_TAG_SEARCH_CLEAR),
