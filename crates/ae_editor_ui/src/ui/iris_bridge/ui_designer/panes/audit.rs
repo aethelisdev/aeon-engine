@@ -360,6 +360,7 @@ fn emit_wcag_section(
             hdr.status_pill(
                 "UiWcagCountPill",
                 "UiWcagCountText",
+                None,
                 StackString::<16>::from_args(format_args!("{}", issues.len())).as_str(),
                 count_badge_color(issues.len()),
             );
@@ -429,6 +430,7 @@ fn emit_locale_badge_readout(pane: &mut UiScope<'_>, badge: UiLocaleOverflowBadg
     pane.status_pill(
         "UiLocaleOverflowPill",
         "UiLocaleOverflowText",
+        None,
         StackString::<48>::from_args(format_args!(
             "{:?} {}",
             badge.direction,

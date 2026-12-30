@@ -14,11 +14,7 @@ use irisui::workbench::ActionBus;
 
 #[inline]
 const fn grounded_label(is_grounded: bool) -> &'static str {
-    if is_grounded {
-        "🛡 Grounded"
-    } else {
-        "🛡 In Air"
-    }
+    if is_grounded { "Grounded" } else { "In Air" }
 }
 
 #[inline]
@@ -92,6 +88,7 @@ fn draw_character_controller_body(
     card.status_pill(
         "GroundedStatusPill",
         "GroundedStatusText",
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_SHIELD)),
         grounded_label(c.is_grounded),
         grounded_color(card.theme(), c.is_grounded),
     );
@@ -259,10 +256,15 @@ mod tests {
 
         let has_grounded_text = tree
             .iter()
-            .any(|(_, n)| n.text.as_deref() == Some("🛡 Grounded"));
+            .any(|(_, n)| n.text.as_deref() == Some("Grounded"));
         assert!(
             has_grounded_text,
-            "CharacterController must display '🛡 Grounded' text when is_grounded is true"
+            "CharacterController must display 'Grounded' text when is_grounded is true"
+        );
+        assert!(
+            tree.iter()
+                .any(|(_, n)| n.texture_uv == Some(crate::ui::iris_bridge::icons::ICON_SHIELD)),
+            "CharacterController grounded pill must render ICON_SHIELD"
         );
 
         // Verify initial state
@@ -326,10 +328,10 @@ mod tests {
 
         let has_in_air = tree
             .iter()
-            .any(|(_, n)| n.text.as_deref() == Some("🛡 In Air"));
+            .any(|(_, n)| n.text.as_deref() == Some("In Air"));
         assert!(
             has_in_air,
-            "draw_character_controller_card must render '🛡 In Air' when is_grounded is false"
+            "draw_character_controller_card must render 'In Air' when is_grounded is false"
         );
 
         let has_card = tree

@@ -79,6 +79,7 @@ fn emit_validation_pill(
     bar.status_pill(
         pill_name,
         text_name,
+        None,
         if ok { ok_label } else { err_label },
         status_color(ok),
     );

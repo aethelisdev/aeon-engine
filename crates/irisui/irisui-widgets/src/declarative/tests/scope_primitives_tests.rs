@@ -233,13 +233,14 @@ fn test_declarative_status_pill() {
     scope.status_pill(
         "GroundedStatusPill",
         "GroundedStatusText",
-        "🛡 Grounded",
+        Some(irisui_core::UiIcon::Glyph("🛡")),
+        "Grounded",
         irisui_core::Color::rgba(0.2, 0.8, 0.4, 1.0),
     );
 
     assert!(tree.has_node_named("GroundedStatusPill"));
     assert!(tree.has_node_named("GroundedStatusText"));
-    tree.assert_node_text("GroundedStatusText", "🛡 Grounded");
+    tree.assert_node_text("GroundedStatusText", "Grounded");
 }
 
 #[test]

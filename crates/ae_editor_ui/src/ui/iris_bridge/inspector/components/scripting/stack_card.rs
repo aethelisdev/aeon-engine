@@ -257,6 +257,7 @@ fn render_attachment_header_controls(
             b_scope.status_pill(
                 "ScriptLangPill",
                 "ScriptLangText",
+                None,
                 language_badge(entry.language).0,
                 language_badge(entry.language).1,
             );
@@ -264,6 +265,7 @@ fn render_attachment_header_controls(
                 s_scope.status_pill(
                     "ScriptStatusPill",
                     "ScriptStatusText",
+                    None,
                     status_badge_info(&snap.status, snap.reload_count).0,
                     status_badge_info(&snap.status, snap.reload_count).1,
                 );

@@ -14,7 +14,8 @@ pub use super::key_value::{format_file_size_stack, format_number_stack};
 use crate::declarative::scope::core::UiScope;
 use crate::declarative::types::WidgetResponse;
 use irisui_core::{
-    AlignItems, Color, Insets, JustifyContent, Style, TextAlign, TextWrap, WidgetCursor, WidgetRole,
+    AlignItems, Color, Insets, JustifyContent, Style, TextAlign, TextWrap, UiIcon, WidgetCursor,
+    WidgetRole,
 };
 
 /// Descriptor struct configuring word-wrapping, style layout, and typography for wrapped text labels.
@@ -504,36 +505,39 @@ impl<'a> UiScope<'a> {
         });
     }
 
-    /// Emits a styled status pill row with a named container and passive text label.
-    ///
-    /// Eliminates deeply nested container closures and multi-level indentation pyramids
-    /// when rendering status indicators and state readouts in inspector cards.
-    ///
-    /// # Arguments
-    /// * `container_name` - Descriptive debug identifier for the pill container node.
-    /// * `label_name` - Descriptive debug identifier for the inner text label node.
-    /// * `text` - Display status text string.
-    /// * `color` - Status text foreground color.
+    /// Emits a styled status pill row with an optional leading [`UiIcon`].
     pub fn status_pill(
         &mut self,
         container_name: impl Into<String>,
         label_name: impl Into<String>,
+        icon: Option<UiIcon>,
         text: impl Into<String>,
         color: Color,
     ) {
-        self.status_pill_styled(container_name, label_name, text, 10.5, color, 18.0);
+        let style = Style::new()
+            .flex_row()
+            .align_items(AlignItems::Center)
+            .gap(4.0)
+            .height(18.0);
+        self.container_named(container_name, style, |scope| {
+            if let Some(ui_icon) = icon {
+                scope.ui_icon(ui_icon, color, 12.0);
+            }
+            scope.label_styled_passive(
+                label_name,
+                text,
+                10.5,
+                color,
+                TextAlign::Left,
+                Style::new().height(18.0),
+            );
+        });
     }
 
     /// Emits a compact status badge pill with automatic container and label identifiers.
-    ///
-    /// Eliminates caller-side node naming boilerplate when displaying status flags (e.g. `[🛡 Grounded]`).
-    ///
-    /// # Arguments
-    /// * `text` - Display status text string.
-    /// * `color` - Status text foreground color.
     #[inline]
     pub fn status_badge(&mut self, text: impl Into<String>, color: Color) {
-        self.status_pill("StatusBadge", "StatusText", text, color);
+        self.status_pill("StatusBadge", "StatusText", None, text, color);
     }
 
     /// Renders a muted, passive description or hint label inside a card container.
@@ -653,39 +657,6 @@ impl<'a> UiScope<'a> {
     ///
     /// Eliminates deeply nested container closures and multi-level indentation pyramids
     /// while granting total layout freedom over typographic scale and capsule height.
-    ///
-    /// # Arguments
-    /// * `container_name` - Descriptive debug identifier for the pill container node.
-    /// * `label_name` - Descriptive debug identifier for the inner text label node.
-    /// * `text` - Display status text string.
-    /// * `font_size` - Typographic point size for the label.
-    /// * `color` - Status text foreground color.
-    /// * `height` - Vertical height of the status capsule row in physical pixels.
-    pub fn status_pill_styled(
-        &mut self,
-        container_name: impl Into<String>,
-        label_name: impl Into<String>,
-        text: impl Into<String>,
-        font_size: f32,
-        color: Color,
-        height: f32,
-    ) {
-        let style = Style::new()
-            .flex_row()
-            .align_items(AlignItems::Center)
-            .height(height);
-        self.container_named(container_name, style, |scope| {
-            scope.label_styled_passive(
-                label_name,
-                text,
-                font_size,
-                color,
-                TextAlign::Left,
-                Style::new().height(height),
-            );
-        });
-    }
-
     /// Emits a clickable text hyperlink with persistent tag, left text alignment, and automatic hover styling.
     ///
     /// Changes text color dynamically on hover and returns an interactive [`WidgetResponse`].

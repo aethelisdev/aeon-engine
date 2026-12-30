@@ -284,6 +284,7 @@ fn emit_selection_pill(row: &mut UiScope<'_>, selected_count: usize) {
     row.status_pill(
         "SelectedCountPill",
         "SelectedCountText",
+        None,
         StackString::<24>::from_args(format_args!("{selected_count} selected")).as_str(),
         Color::rgba(0.28, 0.72, 0.96, 0.95),
     );

@@ -128,6 +128,7 @@ fn render_load_error_card(scope: &mut UiScope<'_>, err_msg: &str) {
         c.status_pill(
             "ScriptDataErrorPill",
             "ScriptDataErrorText",
+            None,
             "Decode Failed",
             c.theme().danger,
         );
@@ -161,38 +162,18 @@ fn render_schema_meta_card(vp: &mut UiScope<'_>, asset: &mut ScriptDataAsset) {
     vp.card_panel("ScriptDataMetaCard", |meta| {
         meta.prop_text_styled("Schema:", &mut asset.schema_name, Some(68.0), "schema_name");
         match asset.validate() {
-            Ok(()) => {
-                meta.container_named(
-                    "ScriptDataValidPill",
-                    Style::new()
-                        .flex_row()
-                        .align_items(AlignItems::Center)
-                        .gap(4.0)
-                        .padding_insets(Insets::symmetric(2.0, 8.0))
-                        .border_radius(4.0)
-                        .background(meta.theme().success.with_alpha(0.16))
-                        .border(1.0, meta.theme().success.with_alpha(0.45)),
-                    |pill| {
-                        pill.icon(
-                            crate::ui::iris_bridge::icons::ICON_CHECK,
-                            pill.theme().success,
-                            12.0,
-                        );
-                        pill.label_styled_passive(
-                            "ScriptDataValidText",
-                            "Schema Valid",
-                            11.0,
-                            pill.theme().success,
-                            TextAlign::Left,
-                            Style::new(),
-                        );
-                    },
-                );
-            }
+            Ok(()) => meta.status_pill(
+                "ScriptDataValidPill",
+                "ScriptDataValidText",
+                Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CHECK)),
+                "Schema Valid",
+                meta.theme().success,
+            ),
             Err(err) => {
                 meta.status_pill(
                     "ScriptDataInvalidPill",
                     "ScriptDataInvalidText",
+                    None,
                     "⚠ Invalid Schema",
                     meta.theme().danger,
                 );

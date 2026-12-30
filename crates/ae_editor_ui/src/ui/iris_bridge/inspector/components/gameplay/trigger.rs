@@ -59,6 +59,7 @@ pub fn draw_trigger_zone_card(
             card.status_pill(
                 "TriggerStatusPill",
                 "TriggerStatusLbl",
+                None,
                 trigger_status_text(zone.is_triggered),
                 trigger_status_color(card.theme(), zone.is_triggered),
             );

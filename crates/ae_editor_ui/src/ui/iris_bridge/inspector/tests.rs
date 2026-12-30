@@ -517,8 +517,8 @@ fn test_inspector_live_sync_detects_play_transform_and_grounded_mutations() {
         tree_initial
             .iter()
             .any(|(_, n)| n.name.as_deref() == Some("GroundedStatusText")
-                && n.text.as_deref() == Some("🛡 In Air")),
-        "Initial render must show '🛡 In Air'"
+                && n.text.as_deref() == Some("In Air")),
+        "Initial render must show 'In Air'"
     );
     assert!(
         !state.sync_live_changes_at(&world, Some(entity), registry, t0, interval),
@@ -550,8 +550,8 @@ fn test_inspector_live_sync_detects_play_transform_and_grounded_mutations() {
         tree_updated
             .iter()
             .any(|(_, n)| n.name.as_deref() == Some("GroundedStatusText")
-                && n.text.as_deref() == Some("🛡 Grounded")),
-        "Updated render must show '🛡 Grounded'"
+                && n.text.as_deref() == Some("Grounded")),
+        "Updated render must show 'Grounded'"
     );
     assert!(
         tree_updated
