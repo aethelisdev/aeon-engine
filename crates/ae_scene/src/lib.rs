@@ -19,6 +19,7 @@ pub mod serialization;
 pub mod spawning;
 pub mod streaming;
 pub mod ui_migration;
+pub mod upload_budget;
 
 pub use asset_spawning::{spawn_model_from_path, spawn_parsed_model_at, spawn_sprite_from_path};
 pub use autosave::{
@@ -64,3 +65,7 @@ pub use streaming::{
     release_entity_assets,
 };
 pub use ui_migration::{UiAssetMigrationError, UiAssetMigrator};
+pub use upload_budget::{
+    DEFAULT_BUFFER_TEXTURE_BUDGET_MS, DEFAULT_MAX_PIPELINES_PER_FRAME, StagedGpuUploadQueue,
+    StagingAssetPins, UPLOAD_PROGRESS_END, UPLOAD_PROGRESS_START, UploadStepReport,
+};

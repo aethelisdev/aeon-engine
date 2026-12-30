@@ -13,22 +13,18 @@ use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_transform::update_hierarchy_transforms;
 use ae_world::{
-    AlignedBuffer, AssetGuid, EntityRecord, GuidGenerator, PartitionCell, SCENE_ASSET_BINDING_TYPE,
+    AlignedBuffer, AssetGuid, EntityRecord, GuidGenerator, SCENE_ASSET_BINDING_TYPE,
     SceneAssetBinding, SpatialCellCoord, VfsProvider, WORLD_MANIFEST_FILENAME, WorldDocument,
     WorldResult, resolve_partitioned_world_paths,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Cursor};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
-/// Maximum binary world archive manifest size accepted when opening a scene (256 MiB).
-pub const MAX_SCENE_FILE_SIZE: u64 = 256 * 1024 * 1024;
-
-/// Maximum total entity count permitted inside a single decoded `.aeworld` scene.
-pub const MAX_SCENE_ENTITIES: usize = 500_000;
+pub use ae_assets::{MAX_SCENE_ENTITIES, MAX_SCENE_FILE_SIZE, decode_world_document_from_vfs};
 
 /// Prefixed virtual filesystem view scoping chunk reads to `<world_parent>/cells/*.aechunk`.
 pub struct PrefixedWorldVfs {
@@ -87,48 +83,6 @@ impl VfsProvider for PrefixedWorldVfs {
     fn list_entries(&self) -> Vec<String> {
         self.inner.list_entries()
     }
-}
-
-/// Decodes a [`WorldDocument`] and all referenced spatial cells directly from `vfs` without OS
-/// filesystem directory assumptions.
-///
-/// Handles both monolithic `.aeworld` archives and partitioned directories whose chunks live under
-/// `<world_parent>/cells/<x>_<y>_<z>.aechunk`.
-///
-/// # Errors
-/// Returns [`ae_world::WorldIoError`] on missing entries, corrupted headers, or CRC32 mismatches.
-pub fn decode_world_document_from_vfs(
-    vfs: &dyn VfsProvider,
-    world_virtual_path: &str,
-    known_hashes: Option<&HashSet<u64>>,
-) -> WorldResult<(WorldDocument, bool)> {
-    let normalized = world_virtual_path.replace('\\', "/");
-    let manifest_bytes = vfs.read_bytes(&normalized)?;
-    let mut cursor = Cursor::new(manifest_bytes.as_slice());
-    let (index, is_partitioned) = WorldDocument::read_index_with_flags(&mut cursor, known_hashes)?;
-
-    if !is_partitioned {
-        return WorldDocument::decode_full(&manifest_bytes, known_hashes).map(|doc| (doc, false));
-    }
-
-    let world_parent = Path::new(&normalized)
-        .parent()
-        .map_or_else(String::new, |p| p.to_string_lossy().replace('\\', "/"));
-
-    let mut cells = BTreeMap::new();
-    for part in &index.partitions {
-        let rel = part.coord.relative_chunk_path();
-        let full_rel = if world_parent.is_empty() {
-            rel
-        } else {
-            format!("{world_parent}/{rel}")
-        };
-        let chunk_bytes = vfs.read_bytes(&full_rel)?;
-        let cell = PartitionCell::decode_chunk(&chunk_bytes, known_hashes)?;
-        cells.insert(part.coord, cell);
-    }
-
-    WorldDocument::from_index_and_cells(index, cells).map(|doc| (doc, true))
 }
 
 /// Validates and decodes an `.aeworld` archive or partitioned folder on disk and builds a
