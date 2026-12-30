@@ -172,6 +172,24 @@ fn test_asset_manager_shader_ref_count_and_sweep() {
 }
 
 #[test]
+fn test_release_entity_assets_releases_line_texture_and_shader_safely() {
+    let mut world = World::new();
+    let mut pool = AssetStorage::<()>::new();
+    let tex = pool.insert(());
+    let shader = pool.insert(());
+    let mut mgr = AssetManager::new();
+    let ent = world.spawn((ae_plugin_api::LineRenderer {
+        texture: Some(tex),
+        custom_shader: Some(shader),
+        ..Default::default()
+    },));
+    // Must not panic or leave ref counts positive on missing/unretained handles.
+    crate::streaming::release_entity_assets(&world, &mut mgr, ent);
+    assert_eq!(mgr.texture_ref_count(tex), 0);
+    assert_eq!(mgr.shader_ref_count(shader), 0);
+}
+
+#[test]
 fn test_garbage_collect_prunes_stale_path_maps() {
     let mut pool = AssetStorage::<()>::new();
     let dead_model = pool.insert(());

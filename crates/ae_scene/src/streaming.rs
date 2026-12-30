@@ -403,12 +403,24 @@ fn link_parent_child(world: &mut World, child: Entity, parent: Entity) {
     }
 }
 
-fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, entity: Entity) {
+pub(crate) fn release_entity_assets(
+    world: &World,
+    asset_manager: &mut AssetManager,
+    entity: Entity,
+) {
     if let Ok(model_id) = world.get_copied::<ModelId>(entity) {
         asset_manager.release_model(model_id.0);
     }
     if let Ok(sprite_id) = world.get_copied::<SpriteId>(entity) {
         asset_manager.release_texture(sprite_id.0);
+    }
+    if let Ok(line) = world.get_cloned::<ae_plugin_api::LineRenderer>(entity) {
+        if let Some(tex) = line.texture {
+            asset_manager.release_texture(tex);
+        }
+        if let Some(shader) = line.custom_shader {
+            asset_manager.release_shader(shader);
+        }
     }
 }
 
@@ -533,6 +545,12 @@ pub fn bind_entity_assets_from_binding(
                 vfs.map(|provider| render_state.load_texture_from_vfs(am, provider, path))
                     .filter(|&h| am.textures.get(h).is_some())
             })
+            .or_else(|| {
+                std::path::Path::new(path)
+                    .is_file()
+                    .then(|| render_state.load_texture(am, path))
+                    .filter(|&h| am.textures.get(h).is_some())
+            })
     };
 
     if let Some(ref sp) = binding.sprite_path
@@ -545,12 +563,13 @@ pub fn bind_entity_assets_from_binding(
         }
     }
 
-    if let Some(ref ltp) = binding.line_texture_path
-        && let Some(tid) = resolve_texture(asset_manager, ltp)
-    {
-        asset_manager.retain_texture(tid);
+    if let Some(ref ltp) = binding.line_texture_path {
+        let resolved_tex = resolve_texture(asset_manager, ltp);
+        if let Some(tid) = resolved_tex {
+            asset_manager.retain_texture(tid);
+        }
         if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
-            line.texture = Some(tid);
+            line.texture = resolved_tex;
         }
     }
 
@@ -573,9 +592,9 @@ pub fn bind_entity_assets_from_binding(
             });
         if let Some(sh) = sh_opt {
             asset_manager.retain_shader(sh);
-            if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
-                line.custom_shader = Some(sh);
-            }
+        }
+        if let Ok(line) = world.get_mut::<ae_plugin_api::LineRenderer>(entity) {
+            line.custom_shader = sh_opt;
         }
     }
 }
