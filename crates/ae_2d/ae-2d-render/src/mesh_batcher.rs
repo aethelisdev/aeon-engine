@@ -132,9 +132,11 @@ impl Mesh2DPipeline {
     }
 }
 
-/// Coalesced indexed draw batch sharing a single texture handle inside [`Mesh2DBatcher`].
+/// Coalesced indexed draw batch sharing `(sorting_layer, order_in_layer)` and texture handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mesh2DBatch {
+    /// Signed `(sorting_layer, order_in_layer)` decoded from [`SpriteSortKey`].
+    pub sort_layer_order: (i32, i32),
     /// Bound texture FFI handle key (`0` uses fallback white texture).
     pub texture_id: u32,
     /// Starting offset into the uploaded GPU index buffer.
@@ -210,8 +212,12 @@ impl Mesh2DBatcher {
             }],
         });
 
-        let white_texture_bind_group =
-            create_white_texture_bind_group(device, queue, &pipeline.texture_layout);
+        let white_texture_bind_group = create_white_texture_bind_group(
+            device,
+            queue,
+            &pipeline.texture_layout,
+            wgpu::FilterMode::Linear,
+        );
 
         Self {
             vertex_buffer,
@@ -316,6 +322,47 @@ impl Mesh2DBatcher {
         );
     }
 
+    /// Returns all sorted uploaded mesh batches for interleaved replay.
+    #[inline]
+    #[must_use]
+    pub fn batches(&self) -> &[Mesh2DBatch] {
+        &self.batches
+    }
+
+    /// Binds the mesh pipeline, camera `@group(0)`, and shared vertex/index buffers.
+    pub fn bind_pipeline_and_buffers<'a>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        pipeline: &'a Mesh2DPipeline,
+    ) {
+        rpass.set_pipeline(&pipeline.pipeline);
+        rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+        rpass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        rpass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    }
+
+    /// Renders a single indexed mesh batch by index assuming [`Self::bind_pipeline_and_buffers`]
+    /// is active on `rpass`.
+    pub fn render_batch<'a, F>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        batch_idx: usize,
+        lookup_texture: F,
+    ) where
+        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+    {
+        let Some(batch) = self.batches.get(batch_idx) else {
+            return;
+        };
+        let bind_group = lookup_texture(batch.texture_id).unwrap_or(&self.white_texture_bind_group);
+        rpass.set_bind_group(1, bind_group, &[]);
+        rpass.draw_indexed(
+            batch.first_index..(batch.first_index + batch.index_count),
+            0,
+            0..1,
+        );
+    }
+
     /// Renders all sorted indexed batches into `rpass`.
     pub fn render<'a, F>(
         &'a self,
@@ -328,20 +375,9 @@ impl Mesh2DBatcher {
         if self.batches.is_empty() {
             return;
         }
-        rpass.set_pipeline(&pipeline.pipeline);
-        rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-        rpass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        rpass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-
-        for batch in &self.batches {
-            let bind_group =
-                lookup_texture(batch.texture_id).unwrap_or(&self.white_texture_bind_group);
-            rpass.set_bind_group(1, bind_group, &[]);
-            rpass.draw_indexed(
-                batch.first_index..(batch.first_index + batch.index_count),
-                0,
-                0..1,
-            );
+        self.bind_pipeline_and_buffers(rpass, pipeline);
+        for idx in 0..self.batches.len() {
+            self.render_batch(rpass, idx, &lookup_texture);
         }
     }
 }
@@ -376,13 +412,16 @@ fn pack_sorted_mesh_batches(
             out_indices.push(base_vertex + u32::from(clamped));
         }
 
-        let tex_id = (sub.sort_key.0 & 0xFFFF_FFFF) as u32;
+        let layer_order = sub.sort_key.layer_and_order();
+        let tex_id = sub.sort_key.texture_id();
         if let Some(last) = out_batches.last_mut()
+            && last.sort_layer_order == layer_order
             && last.texture_id == tex_id
         {
             last.index_count += sub.index_count as u32;
         } else {
             out_batches.push(Mesh2DBatch {
+                sort_layer_order: layer_order,
                 texture_id: tex_id,
                 first_index: first_idx_pos,
                 index_count: sub.index_count as u32,
@@ -447,13 +486,57 @@ mod tests {
 
         assert_eq!(out_v.len(), 6);
         assert_eq!(out_i, vec![0, 1, 2, 3, 4, 5]);
-        // Coalesced into 1 draw batch for shared texture_id 10!
+        // Separate (layer, order) buckets remain split for exact interleaved sorting.
+        assert_eq!(
+            out_b,
+            vec![
+                Mesh2DBatch {
+                    sort_layer_order: (0, 0),
+                    texture_id: 10,
+                    first_index: 0,
+                    index_count: 3,
+                },
+                Mesh2DBatch {
+                    sort_layer_order: (2, 0),
+                    texture_id: 10,
+                    first_index: 3,
+                    index_count: 3,
+                },
+            ]
+        );
+
+        // Matching (layer, order, texture) submissions coalesce into one indexed draw call.
+        let mut same_subs = vec![
+            Mesh2DSubmission {
+                sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                src_vertex_start: 0,
+                vertex_count: 3,
+                src_index_start: 0,
+                index_count: 3,
+            },
+            Mesh2DSubmission {
+                sort_key: SpriteSortKey::from_layer_order_texture(1, 4, 10),
+                src_vertex_start: 3,
+                vertex_count: 3,
+                src_index_start: 3,
+                index_count: 3,
+            },
+        ];
+        pack_sorted_mesh_batches(
+            &mut same_subs,
+            &staging_v,
+            &staging_i,
+            &mut out_v,
+            &mut out_i,
+            &mut out_b,
+        );
         assert_eq!(
             out_b,
             vec![Mesh2DBatch {
+                sort_layer_order: (1, 4),
                 texture_id: 10,
                 first_index: 0,
-                index_count: 6
+                index_count: 6,
             }]
         );
     }

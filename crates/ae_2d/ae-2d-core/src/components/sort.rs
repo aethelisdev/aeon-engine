@@ -68,4 +68,20 @@ impl SpriteSortKey {
             ((unsigned_layer as u64) << 48) | ((unsigned_y as u64) << 32) | (texture_index as u64);
         Self(key)
     }
+
+    /// Decodes the signed `(sorting_layer, order_in_layer)` pair stored in bits `[63..32]`.
+    #[inline]
+    #[must_use]
+    pub const fn layer_and_order(self) -> (i32, i32) {
+        let layer = (((self.0 >> 48) as u16) ^ 0x8000) as i16 as i32;
+        let order = ((((self.0 >> 32) & 0xFFFF) as u16) ^ 0x8000) as i16 as i32;
+        (layer, order)
+    }
+
+    /// Decodes the 32-bit texture handle index stored in bits `[31..0]`.
+    #[inline]
+    #[must_use]
+    pub const fn texture_id(self) -> u32 {
+        (self.0 & 0xFFFF_FFFF) as u32
+    }
 }

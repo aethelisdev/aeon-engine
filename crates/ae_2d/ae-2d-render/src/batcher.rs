@@ -7,7 +7,7 @@ use cgmath::Matrix4;
 use wgpu::util::DeviceExt;
 
 use crate::instance::{SpriteInstance, SpriteVertex};
-use crate::pipeline::Sprite2DPipeline;
+use crate::pipeline::{Sprite2DPipeline, create_white_texture_bind_group};
 use ae_2d_core::SpriteSortKey;
 
 /// Default quad vertices centered at origin with standard normalized UVs.
@@ -33,8 +33,12 @@ const QUAD_VERTICES: [SpriteVertex; 4] = [
 /// Triangle index indices forming two triangles for the quad.
 const QUAD_INDICES: [u16; 6] = [0, 1, 2, 2, 3, 0];
 
-/// Represents a single render batch sharing the same texture bind group.
+/// Represents a single render batch sharing a `(sorting_layer, order_in_layer)` and texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpriteBatch {
+    /// Signed `(sorting_layer, order_in_layer)` decoded from [`SpriteSortKey`].
+    pub sort_layer_order: (i32, i32),
+
     /// Texture bind group index or key.
     pub texture_id: u32,
 
@@ -111,64 +115,12 @@ impl SpriteBatcher {
             }],
         });
 
-        // 1x1 solid white fallback texture
-        let size = wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        };
-
-        let white_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Sprite2D White Fallback Texture"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &white_texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &[255, 255, 255, 255],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4),
-                rows_per_image: Some(1),
-            },
-            size,
+        let white_texture_bind_group = create_white_texture_bind_group(
+            device,
+            queue,
+            &pipeline.texture_layout,
+            wgpu::FilterMode::Nearest,
         );
-
-        let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("Sprite2D Sampler"),
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let white_texture_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Sprite2D White BindGroup"),
-            layout: &pipeline.texture_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&white_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
 
         Self {
             quad_vertex_buffer,
@@ -227,20 +179,24 @@ impl SpriteBatcher {
             });
         }
 
-        // Build continuous batch ranges and pack raw instance bytes
+        // Build continuous batch ranges partitioned by (layer, order, texture) for exact interleaving.
         let mut packed_instances = Vec::with_capacity(total_instances);
-        let mut current_texture_id = (self.scratch_keys[0].0.0 & 0xFFFF_FFFF) as u32;
+        let mut current_layer_order = self.scratch_keys[0].0.layer_and_order();
+        let mut current_texture_id = self.scratch_keys[0].0.texture_id();
         let mut start_idx = 0u32;
         let mut count = 0u32;
 
         for (idx, (key, instance)) in self.scratch_keys.iter().enumerate() {
-            let tex_id = (key.0 & 0xFFFF_FFFF) as u32;
-            if tex_id != current_texture_id {
+            let layer_order = key.layer_and_order();
+            let tex_id = key.texture_id();
+            if layer_order != current_layer_order || tex_id != current_texture_id {
                 self.batches.push(SpriteBatch {
+                    sort_layer_order: current_layer_order,
                     texture_id: current_texture_id,
                     start_instance: start_idx,
                     instance_count: count,
                 });
+                current_layer_order = layer_order;
                 current_texture_id = tex_id;
                 start_idx = idx as u32;
                 count = 0;
@@ -251,6 +207,7 @@ impl SpriteBatcher {
 
         if count > 0 {
             self.batches.push(SpriteBatch {
+                sort_layer_order: current_layer_order,
                 texture_id: current_texture_id,
                 start_instance: start_idx,
                 instance_count: count,
@@ -261,6 +218,48 @@ impl SpriteBatcher {
             &self.instance_buffer,
             0,
             bytemuck::cast_slice(&packed_instances),
+        );
+    }
+
+    /// Returns all sorted uploaded sprite batches for interleaved replay.
+    #[inline]
+    #[must_use]
+    pub fn batches(&self) -> &[SpriteBatch] {
+        &self.batches
+    }
+
+    /// Binds the sprite pipeline, camera `@group(0)`, and shared quad/instance/index buffers.
+    pub fn bind_pipeline_and_buffers<'a>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        pipeline: &'a Sprite2DPipeline,
+    ) {
+        rpass.set_pipeline(&pipeline.pipeline);
+        rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+        rpass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+        rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
+        rpass.set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+    }
+
+    /// Renders a single sprite batch range by index assuming [`Self::bind_pipeline_and_buffers`]
+    /// is active on `rpass`.
+    pub fn render_batch<'a, F>(
+        &'a self,
+        rpass: &mut wgpu::RenderPass<'a>,
+        batch_idx: usize,
+        lookup_texture: F,
+    ) where
+        F: Fn(u32) -> Option<&'a wgpu::BindGroup>,
+    {
+        let Some(batch) = self.batches.get(batch_idx) else {
+            return;
+        };
+        let bind_group = lookup_texture(batch.texture_id).unwrap_or(&self.white_texture_bind_group);
+        rpass.set_bind_group(1, bind_group, &[]);
+        rpass.draw_indexed(
+            0..6,
+            0,
+            batch.start_instance..(batch.start_instance + batch.instance_count),
         );
     }
 
@@ -279,22 +278,9 @@ impl SpriteBatcher {
             return;
         }
 
-        rpass.set_pipeline(&pipeline.pipeline);
-        rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-        rpass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
-        rpass.set_vertex_buffer(1, self.instance_buffer.slice(..));
-        rpass.set_index_buffer(self.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-
-        for batch in &self.batches {
-            let bind_group =
-                lookup_texture(batch.texture_id).unwrap_or(&self.white_texture_bind_group);
-
-            rpass.set_bind_group(1, bind_group, &[]);
-            rpass.draw_indexed(
-                0..6,
-                0,
-                batch.start_instance..(batch.start_instance + batch.instance_count),
-            );
+        self.bind_pipeline_and_buffers(rpass, pipeline);
+        for idx in 0..self.batches.len() {
+            self.render_batch(rpass, idx, &lookup_texture);
         }
     }
 }

@@ -132,19 +132,21 @@ pub(crate) fn create_2d_texture_layout(
     })
 }
 
-/// Builds a 1x1 white fallback texture bind group sharing `texture_layout`.
-pub(crate) fn create_white_texture_bind_group(
+/// Uploads a reusable 1x1 opaque white fallback texture and returns its sampled view.
+///
+/// Shared across sprite, mesh, and ribbon 2D batchers so no duplicate fallback textures are built.
+pub(crate) fn create_white_1x1_texture_view(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    texture_layout: &wgpu::BindGroupLayout,
-) -> wgpu::BindGroup {
+    label: &str,
+) -> wgpu::TextureView {
     let size = wgpu::Extent3d {
         width: 1,
         height: 1,
         depth_or_array_layers: 1,
     };
     let white_texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("2D White Fallback Texture"),
+        label: Some(label),
         size,
         mip_level_count: 1,
         sample_count: 1,
@@ -168,13 +170,23 @@ pub(crate) fn create_white_texture_bind_group(
         },
         size,
     );
-    let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+    white_texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Builds a 1x1 white fallback texture bind group sharing `texture_layout`.
+pub(crate) fn create_white_texture_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture_layout: &wgpu::BindGroupLayout,
+    filter: wgpu::FilterMode,
+) -> wgpu::BindGroup {
+    let white_view = create_white_1x1_texture_view(device, queue, "2D White Fallback Texture");
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("2D Mesh Sampler"),
+        label: Some("2D Fallback Sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
+        mag_filter: filter,
+        min_filter: filter,
         ..Default::default()
     });
     device.create_bind_group(&wgpu::BindGroupDescriptor {

@@ -11,6 +11,7 @@
 pub mod batcher;
 pub mod grid;
 pub mod instance;
+pub mod line_batcher;
 pub mod mesh_batcher;
 pub mod pipeline;
 
@@ -20,5 +21,9 @@ mod tests;
 pub use batcher::{SpriteBatch, SpriteBatcher};
 pub use grid::{Grid2DPipeline, Grid2DUniform};
 pub use instance::{SpriteInstance, SpriteVertex};
+pub use line_batcher::{
+    Line2DBatch, Line2DBatcher, Line2DBlendMode, Line2DDrawDesc, Line2DPipeline, Line2DSamplerMode,
+    Line2DUniform, Line2DVertex,
+};
 pub use mesh_batcher::{Mesh2DBatch, Mesh2DBatcher, Mesh2DPipeline, Mesh2DVertex};
 pub use pipeline::Sprite2DPipeline;
