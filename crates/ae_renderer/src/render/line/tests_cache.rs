@@ -78,8 +78,15 @@ fn test_static_cache_key_canonicalizes_negative_zero_and_ignores_world_transform
         LineStaticCacheKey::from_line(7, &local_line, m_pos),
         LineStaticCacheKey::from_line(7, &local_line, m_moved)
     );
-    // Uniform scale also keeps the exact same GPU local-space key.
+    // Uniform scale keeps the GPU local-space key when scale_width_with_transform is enabled,
+    // and falls back cleanly to CPU world-space baking when disabled.
+    local_line.scale_width_with_transform = true;
     assert_eq!(
+        LineStaticCacheKey::from_line(7, &local_line, m_pos),
+        LineStaticCacheKey::from_line(7, &local_line, Mat4::from_scale(Vec3::splat(2.0)))
+    );
+    local_line.scale_width_with_transform = false;
+    assert_ne!(
         LineStaticCacheKey::from_line(7, &local_line, m_pos),
         LineStaticCacheKey::from_line(7, &local_line, Mat4::from_scale(Vec3::splat(2.0)))
     );

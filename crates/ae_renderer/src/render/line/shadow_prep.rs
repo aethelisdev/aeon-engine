@@ -158,16 +158,21 @@ fn world_sphere_from_bounds(
     let (center, base_radius, width_pad) = bounds;
     if matches!(space, ae_plugin_api::LineSpace::Local) {
         let wc = world_matrix.transform_point3(center);
-        let max_scale = world_matrix
-            .x_axis
-            .truncate()
-            .length()
-            .max(world_matrix.y_axis.truncate().length())
-            .max(world_matrix.z_axis.truncate().length());
-        let pad_scale = max_scale.max(1.0);
+        let sx2 = world_matrix.x_axis.truncate().length_squared();
+        let sy2 = world_matrix.y_axis.truncate().length_squared();
+        let sz2 = world_matrix.z_axis.truncate().length_squared();
+        let max_scale = sx2.max(sy2).max(sz2).sqrt();
+        // For sheared/non-uniform transforms, use Frobenius norm (>= spectral norm) to avoid
+        // premature frustum culling on equal-length sheared axes.
+        let radius_scale = if ae_line::has_non_uniform_scale(world_matrix) {
+            (sx2 + sy2 + sz2).sqrt()
+        } else {
+            max_scale
+        };
+        let pad_scale = radius_scale.max(1.0);
         (
             wc,
-            (base_radius * max_scale + width_pad * pad_scale).max(0.01),
+            (base_radius * radius_scale + width_pad * pad_scale).max(0.01),
         )
     } else {
         (center, (base_radius + width_pad).max(0.01))
@@ -269,6 +274,7 @@ pub fn extract_lines_from_world_culled(
         }
         let pbr_material = if matches!(line.lighting_mode, ae_plugin_api::LineLightingMode::Lit)
             || line.material_source.is_some()
+            || line.texture.is_none()
         {
             line.material_source
                 .and_then(|guid| {

@@ -137,13 +137,12 @@ impl<'a, 'enc> ShadowCascadePass<'a, 'enc> {
     }
 
     /// Draws an indexed mesh with a caller-supplied shadow pipeline (e.g. `LineRenderer`
-    /// opaque or cutout ribbons) while keeping `@group(0)` bound to the active cascade matrix.
+    /// opaque or cutout ribbons) while keeping `@group(0)` bound to the active cascade matrix
+    /// and optionally binding an auxiliary vertex stream at slot `1` (e.g. `uv1` mask UVs).
     ///
     /// Note: This replaces the active render pipeline (and `@group(1)` when `cutout_bind_group`
     /// is `Some`). Invoke it after standard primitive/model draws, or explicitly restore
     /// [`Self::begin_direct_opaque_stage`] / [`Self::begin_cutout_stage`] afterward.
-    /// Records an indexed draw using a caller-supplied pipeline, optional `@group(1)` cutout
-    /// bind group, and optional auxiliary vertex stream bound at slot `1` (e.g. `uv1` mask UVs).
     pub fn draw_indexed_with_pipeline(
         &mut self,
         pipeline: &'a wgpu::RenderPipeline,
