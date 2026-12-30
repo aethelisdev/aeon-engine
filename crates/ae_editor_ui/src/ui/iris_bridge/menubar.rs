@@ -9,8 +9,9 @@
 
 use crate::ui::iris_bridge::export_modal::EXPORT_MODAL_TAG;
 use crate::ui::iris_bridge::icons::{
-    ICON_CLOSE, ICON_FILE_NEW, ICON_INFO_PANEL, ICON_PACKAGE, ICON_PAUSE, ICON_PLAY, ICON_POWER,
-    ICON_REDO, ICON_SAVE, ICON_SLIDERS, ICON_STEP_FORWARD, ICON_STOP, ICON_UNDO,
+    ICON_CLOSE, ICON_FILE_NEW, ICON_FOLDER_OPEN, ICON_INFO_PANEL, ICON_PACKAGE, ICON_PAUSE,
+    ICON_PLAY, ICON_POWER, ICON_REDO, ICON_SAVE, ICON_SLIDERS, ICON_STEP_FORWARD, ICON_STOP,
+    ICON_UNDO, ICON_WINDOW_MAXIMIZE, ICON_WINDOW_MINIMIZE,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::{EditorScriptingStatus, EngineUiAction};
@@ -151,7 +152,7 @@ fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
             Some("Ctrl N"),
         )
         .with_command_full(
-            "🗁",
+            UiIcon::Atlas(ICON_FOLDER_OPEN),
             "Load Scene",
             Some("Ctrl O"),
             EngineUiAction::OpenLoadSceneDialog,
@@ -347,8 +348,18 @@ fn attach_right_controls(
                 EngineUiAction::ChangeMode(ae_core::modules::EngineMode::Edit),
             )
     })
-    .with_window_control(None, "—", false, WINDOW_CONTROL_TAG_MINIMIZE)
-    .with_window_control(None, "□", false, WINDOW_CONTROL_TAG_MAXIMIZE)
+    .with_window_control(
+        Some(UiIcon::Atlas(ICON_WINDOW_MINIMIZE)),
+        "",
+        false,
+        WINDOW_CONTROL_TAG_MINIMIZE,
+    )
+    .with_window_control(
+        Some(UiIcon::Atlas(ICON_WINDOW_MAXIMIZE)),
+        "",
+        false,
+        WINDOW_CONTROL_TAG_MAXIMIZE,
+    )
     .with_window_control(
         Some(UiIcon::Atlas(ICON_CLOSE)),
         "",

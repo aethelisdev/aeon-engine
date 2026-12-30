@@ -32,7 +32,8 @@ pub fn draw_moving_platform_card(
             "Moving Platform",
             "🚡",
             Color::rgba(0.70, 0.50, 1.0, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_PLATFORM),
         action_bus,
         |card, plat| {
             fields::prop_f32(card, "Speed (m/s)", &mut plat.speed, 0.0..=100.0, 0.1);

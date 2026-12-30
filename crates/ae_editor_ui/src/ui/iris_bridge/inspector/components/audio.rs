@@ -114,7 +114,8 @@ pub fn draw_audio_listener_card(
             "Audio Listener",
             "👂",
             Color::rgba(0.65, 0.55, 0.98, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_EAR),
         |card, _listener| {
             card.label_desc(
                 "AudioListenerDesc",

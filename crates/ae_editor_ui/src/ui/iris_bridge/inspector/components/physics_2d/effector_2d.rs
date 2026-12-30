@@ -11,7 +11,6 @@ use irisui::prelude::*;
 use irisui::workbench::ActionBus;
 
 use super::common::draw_layer_mask_row;
-use crate::ui::iris_bridge::icons::ICON_WORLD;
 use crate::ui::iris_bridge::inspector::component_edit::edit_component_section;
 use crate::ui::iris_bridge::inspector::fields;
 use crate::ui::iris_bridge::inspector::section::SectionDesc;
@@ -256,7 +255,7 @@ pub fn draw_effector_2d_card(
             "≋",
             Color::rgba(0.24, 0.85, 0.82, 1.0),
         )
-        .atlas_icon(ICON_WORLD),
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_WAVE),
         action_bus,
         draw_effector_2d_body,
     );

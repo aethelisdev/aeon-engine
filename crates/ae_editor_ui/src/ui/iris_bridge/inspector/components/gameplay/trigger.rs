@@ -51,7 +51,7 @@ pub fn draw_trigger_zone_card(
             "",
             Color::rgba(0.98, 0.80, 0.15, 1.0),
         )
-        .atlas_icon(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_SENSOR),
         action_bus,
         |card, zone| {
             fields::prop_f32(card, "Speed (m/s)", &mut zone.speed, 0.0..=100.0, 0.1);

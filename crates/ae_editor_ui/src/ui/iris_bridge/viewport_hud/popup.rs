@@ -11,8 +11,9 @@ use super::types::{
     TAG_POPUP_SNAP_GRID_GROUP,
 };
 use crate::ui::iris_bridge::icons::{
-    ICON_CAMERA, ICON_COMPASS, ICON_LIGHT, ICON_PALETTE, ICON_ROUGHNESS, ICON_RULER,
-    ICON_SET_SQUARE, ICON_SHADOW, ICON_SPARKLE, ICON_WIREFRAME,
+    ICON_BOLT, ICON_CAMERA, ICON_CAVITY, ICON_COMPASS, ICON_LIGHT, ICON_MIRROR, ICON_PALETTE,
+    ICON_ROUGHNESS, ICON_RULER, ICON_SET_SQUARE, ICON_SHADOW, ICON_SPARKLE, ICON_SUN_CLOUD,
+    ICON_WIREFRAME,
 };
 use crate::ui::types::EngineUiAction;
 use ae_camera::{Camera, ProjectionMode};
@@ -77,7 +78,7 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(5).raw(),
-        Some(UiIcon::Glyph("🔩")),
+        Some(UiIcon::Atlas(ICON_BOLT)),
         "Metallic",
     ),
     AnchoredSelectOption::new(
@@ -87,7 +88,7 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(7).raw(),
-        Some(UiIcon::Glyph("🌤️")),
+        Some(UiIcon::Atlas(ICON_SUN_CLOUD)),
         "IBL Reflection",
     ),
     AnchoredSelectOption::new(
@@ -97,12 +98,12 @@ pub const SHADING_MODE_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(9).raw(),
-        Some(UiIcon::Glyph("🕳️")),
+        Some(UiIcon::Atlas(ICON_CAVITY)),
         "GTAO Buffer",
     ),
     AnchoredSelectOption::new(
         TAG_POPUP_SHADING_GROUP.indexed(10).raw(),
-        Some(UiIcon::Glyph("🪞")),
+        Some(UiIcon::Atlas(ICON_MIRROR)),
         "SSR Buffer",
     ),
     AnchoredSelectOption::new(

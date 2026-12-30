@@ -65,7 +65,7 @@ const BREAKPOINT_OPTIONS: &[AnchoredSelectOption<'_>] = &[
     ),
     AnchoredSelectOption::new(
         UI_DESIGNER_TAG_BP_ITEM_BASE.indexed(6).raw(),
-        Some(UiIcon::Glyph("📖")),
+        Some(UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_FOLDABLE)),
         "Foldable Dual (2208×1840)",
     ),
 ];

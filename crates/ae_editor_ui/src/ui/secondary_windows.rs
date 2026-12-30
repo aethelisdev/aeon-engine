@@ -126,6 +126,7 @@ fn active_tab_of(dock_win: &irisui::dock::FloatingWindow<PanelId>) -> Option<Pan
 fn emit_control_button(
     row: &mut UiScope<'_>,
     tag: u64,
+    icon_uv: Option<[f32; 4]>,
     glyph: &str,
     is_close: bool,
     on_click: impl FnOnce(),
@@ -136,18 +137,31 @@ fn emit_control_button(
         WidgetRole::Button,
         tag,
         |cell| {
-            cell.label_styled_passive(
-                glyph,
-                glyph,
-                11.0,
-                if is_close && cell.is_tag_hovered(tag) {
-                    Color::WHITE
-                } else {
-                    cell.theme().text_secondary
-                },
-                TextAlign::Center,
-                Style::new(),
-            );
+            cell.when_some(icon_uv, |c, uv| {
+                c.icon(
+                    uv,
+                    if is_close && c.is_tag_hovered(tag) {
+                        Color::WHITE
+                    } else {
+                        c.theme().text_secondary
+                    },
+                    12.0,
+                );
+            });
+            cell.when(icon_uv.is_none(), |c| {
+                c.label_styled_passive(
+                    glyph,
+                    glyph,
+                    11.0,
+                    if is_close && c.is_tag_hovered(tag) {
+                        Color::WHITE
+                    } else {
+                        c.theme().text_secondary
+                    },
+                    TextAlign::Center,
+                    Style::new(),
+                );
+            });
         },
     )
     .on_click(on_click);
@@ -182,34 +196,57 @@ fn emit_aeon_titlebar(
             );
             bar.row_with().gap(0.0).show(|r| {
                 r.when(show_dock_back, |inner| {
-                    emit_control_button(inner, SECONDARY_WIN_TAG_DOCK_BACK, "↙", false, || {
-                        *on_dock_back = true;
-                    });
+                    emit_control_button(
+                        inner,
+                        SECONDARY_WIN_TAG_DOCK_BACK,
+                        None,
+                        "↙",
+                        false,
+                        || {
+                            *on_dock_back = true;
+                        },
+                    );
                 });
                 emit_control_button(
                     r,
                     SECONDARY_WIN_TAG_FULLSCREEN,
-                    if frame_ctx.is_fullscreen {
-                        "🗗"
+                    Some(if frame_ctx.is_fullscreen {
+                        crate::ui::iris_bridge::icons::ICON_WINDOW_RESTORE
                     } else {
-                        "⛶"
-                    },
+                        crate::ui::iris_bridge::icons::ICON_FULLSCREEN
+                    }),
+                    "Fullscreen",
                     false,
                     || frame_ctx.request_toggle_fullscreen(),
                 );
-                emit_control_button(r, SECONDARY_WIN_TAG_MINIMIZE, "—", false, || {
-                    frame_ctx.request_minimize();
-                });
+                emit_control_button(
+                    r,
+                    SECONDARY_WIN_TAG_MINIMIZE,
+                    Some(crate::ui::iris_bridge::icons::ICON_WINDOW_MINIMIZE),
+                    "Minimize",
+                    false,
+                    || frame_ctx.request_minimize(),
+                );
                 emit_control_button(
                     r,
                     SECONDARY_WIN_TAG_MAXIMIZE,
-                    if frame_ctx.is_maximized { "❐" } else { "□" },
+                    Some(if frame_ctx.is_maximized {
+                        crate::ui::iris_bridge::icons::ICON_WINDOW_RESTORE
+                    } else {
+                        crate::ui::iris_bridge::icons::ICON_WINDOW_MAXIMIZE
+                    }),
+                    "Maximize",
                     false,
                     || frame_ctx.request_toggle_maximize(),
                 );
-                emit_control_button(r, SECONDARY_WIN_TAG_CLOSE, "✕", true, || {
-                    frame_ctx.request_close();
-                });
+                emit_control_button(
+                    r,
+                    SECONDARY_WIN_TAG_CLOSE,
+                    Some(crate::ui::iris_bridge::icons::ICON_CLOSE),
+                    "Close",
+                    true,
+                    || frame_ctx.request_close(),
+                );
             });
         },
     );

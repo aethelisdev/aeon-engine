@@ -93,7 +93,6 @@ impl TreeDataSource for SceneHierarchySource<'_> {
 #[derive(Clone, Copy, Debug)]
 enum EntityIcon {
     Texture([f32; 4], Color),
-    Text(&'static str),
 }
 
 #[inline]
@@ -228,11 +227,20 @@ fn resolve_glyph_or_folder_icon(ent_ref: &ae_ecs::EntityRef<'_>, is_selected: bo
             selection_accent(is_selected),
         )
     } else if ent_ref.has::<ae_plugin_api::MovingPlatform>() {
-        EntityIcon::Text("🚡")
+        EntityIcon::Texture(
+            crate::ui::iris_bridge::icons::ICON_PLATFORM,
+            selection_accent(is_selected),
+        )
     } else if ent_ref.has::<ae_plugin_api::TriggerZone>() {
-        EntityIcon::Texture(ICON_LIGHTNING, selection_accent(is_selected))
+        EntityIcon::Texture(
+            crate::ui::iris_bridge::icons::ICON_SENSOR,
+            selection_accent(is_selected),
+        )
     } else if ent_ref.has::<ae_plugin_api::CharacterAction>() {
-        EntityIcon::Text("🔫")
+        EntityIcon::Texture(
+            crate::ui::iris_bridge::icons::ICON_GUN,
+            selection_accent(is_selected),
+        )
     } else if ent_ref.has::<ae_plugin_api::SpriteId>() {
         EntityIcon::Texture(ICON_IMAGE, selection_accent(is_selected))
     } else {
@@ -371,16 +379,9 @@ const fn row_text_color(is_selected: bool, is_visible: bool) -> Color {
     }
 }
 
-fn render_entity_icon(row_s: &mut UiScope<'_>, icon: EntityIcon, is_selected: bool) {
+fn render_entity_icon(row_s: &mut UiScope<'_>, icon: EntityIcon, _is_selected: bool) {
     match icon {
         EntityIcon::Texture(uv, tint) => row_s.icon(uv, tint, 16.0),
-        EntityIcon::Text(glyph) => row_s.label_with_width(
-            glyph.trim(),
-            16.0,
-            11.0,
-            selection_accent(is_selected),
-            TextAlign::Center,
-        ),
     }
 }
 

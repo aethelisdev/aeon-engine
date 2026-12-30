@@ -78,7 +78,8 @@ pub fn draw_character_action_card(
             "CharacterAction",
             "💨",
             Color::rgba(0.68, 0.40, 0.96, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_WIND),
         action_bus,
         draw_character_action_body,
     );

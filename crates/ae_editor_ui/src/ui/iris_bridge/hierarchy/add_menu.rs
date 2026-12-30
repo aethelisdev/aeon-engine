@@ -17,7 +17,7 @@ use irisui::workbench::ActionBus;
 const ADD_MENU_UI_CONTROLS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Color Picker",
-        UiIcon::Glyph("🎨"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_PALETTE),
         EngineUiAction::SpawnUiElement(UiElementType::ColorPicker),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -45,12 +45,12 @@ const ADD_MENU_UI_MENUS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Tabs Container",
-        UiIcon::Glyph("📑"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TABS),
         EngineUiAction::SpawnUiElement(UiElementType::Tabs),
     ),
     CascadingMenuEntry::item_with_icon(
         "Tooltip Overlay",
-        UiIcon::Glyph("💬"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TOOLTIP),
         EngineUiAction::SpawnUiElement(UiElementType::Tooltip),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -83,7 +83,7 @@ const ADD_MENU_UI_CONTAINERS: &[CascadingMenuEntry<'static, EngineUiAction>] = &
     ),
     CascadingMenuEntry::item_with_icon(
         "Toast Banner",
-        UiIcon::Glyph("🔔"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_BELL),
         EngineUiAction::SpawnUiElement(UiElementType::Toast),
     ),
 ];
@@ -91,12 +91,12 @@ const ADD_MENU_UI_CONTAINERS: &[CascadingMenuEntry<'static, EngineUiAction>] = &
 const ADD_MENU_UI_DATA: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Virtual List",
-        UiIcon::Glyph("📃"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIST),
         EngineUiAction::SpawnUiElement(UiElementType::VirtualList),
     ),
     CascadingMenuEntry::item_with_icon(
         "Tree View",
-        UiIcon::Glyph("🌲"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_HIERARCHY),
         EngineUiAction::SpawnUiElement(UiElementType::TreeView),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -127,7 +127,7 @@ const ADD_MENU_UI_DEVICE: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
 const ADD_MENU_UI_CANVAS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "Panel / Canvas Box",
-        UiIcon::Glyph("🟩"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_BLOCK),
         EngineUiAction::SpawnUiElement(UiElementType::Panel),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -247,12 +247,12 @@ const ADD_MENU_3D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     ),
     CascadingMenuEntry::item_with_icon(
         "Capsule",
-        UiIcon::Glyph("💊"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CAPSULE),
         EngineUiAction::SpawnShape(ae_plugin_api::Shape::Capsule),
     ),
     CascadingMenuEntry::item_with_icon(
         "Torus",
-        UiIcon::Glyph("🍩"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_TORUS),
         EngineUiAction::SpawnShape(ae_plugin_api::Shape::Torus),
     ),
     CascadingMenuEntry::item_with_icon(
@@ -265,7 +265,7 @@ const ADD_MENU_3D_OBJECTS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
 const ADD_MENU_STRESS_BENCHMARKS: &[CascadingMenuEntry<'static, EngineUiAction>] = &[
     CascadingMenuEntry::item_with_icon(
         "OpenWorld (10km)",
-        UiIcon::Glyph("🏰"),
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_CASTLE),
         EngineUiAction::AaaOpenWorldTest,
     ),
     CascadingMenuEntry::item_with_icon(
@@ -283,7 +283,11 @@ const ADD_MENU_STRESS_BENCHMARKS: &[CascadingMenuEntry<'static, EngineUiAction>]
         UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_LIGHTNING),
         EngineUiAction::StressTest(10_000_000),
     ),
-    CascadingMenuEntry::item_with_icon("Explode!", UiIcon::Glyph("💥"), EngineUiAction::Explode),
+    CascadingMenuEntry::item_with_icon(
+        "Explode!",
+        UiIcon::Atlas(crate::ui::iris_bridge::icons::ICON_EXPLOSION),
+        EngineUiAction::Explode,
+    ),
 ];
 
 const ADD_MENU_ROOT_2D: &[CascadingMenuEntry<'static, EngineUiAction>] = &[

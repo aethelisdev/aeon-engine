@@ -114,7 +114,8 @@ pub fn draw_character_controller_card(
             "Kinematic Character Controller",
             "🚶",
             Color::rgba(0.96, 0.30, 0.65, 1.0),
-        ),
+        )
+        .atlas_icon(crate::ui::iris_bridge::icons::ICON_RUNNER),
         action_bus,
         draw_character_controller_body,
     );
