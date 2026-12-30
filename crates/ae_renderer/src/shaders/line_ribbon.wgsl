@@ -174,6 +174,33 @@ fn line_sample_csm_shadow(world_pos: vec3<f32>) -> f32 {
     return sum / max(samples, 1.0);
 }
 
+fn line_evaluate_exponential_height_fog(
+    base_color: vec3<f32>,
+    world_pos: vec3<f32>,
+    cam_pos: vec3<f32>,
+) -> vec3<f32> {
+    let fog_distance = light.fog_params.w;
+    let density = light.height_fog_params.z;
+    if fog_distance <= 1.0 || density <= 1e-6 {
+        return base_color;
+    }
+    let ray = world_pos - cam_pos;
+    let dist = length(ray);
+    let falloff = max(light.height_fog_params.x, 0.0005);
+    let h0 = max(cam_pos.y - light.height_fog_params.y, -200.0);
+    let optical_h0 = density * exp(-clamp(falloff * h0, -10.0, 40.0));
+    let kd = falloff * ray.y;
+    let height_integral = select(
+        (1.0 - exp(-clamp(kd, -40.0, 40.0))) / kd,
+        1.0 - 0.5 * kd,
+        abs(kd) < 1e-4,
+    );
+    let optical_depth = max(optical_h0 * dist * height_integral, 0.0);
+    let max_opacity = clamp(light.height_fog_params.w, 0.0, 1.0);
+    let transmittance = max(exp(-optical_depth), 1.0 - max_opacity);
+    return mix(light.fog_params.rgb, base_color, transmittance);
+}
+
 @fragment
 fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
     let scrolled_uv = line_scrolled_uv(in.uv);
@@ -231,7 +258,18 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
     );
     let ao_strength = select(0.0, clamp(material.pbr_params.w, 0.0, 1.0), has_mat);
     let ao_tex = select(1.0, ao_sample, has_mat && (mat_mask & LINE_TEX_AO) != 0u);
-    let ao = mix(1.0, ao_tex, ao_strength);
+    let static_ao = mix(1.0, ao_tex, ao_strength);
+    let screen_dim = max(vec2<f32>(textureDimensions(gtao_texture)), vec2<f32>(1.0));
+    let screen_uv = clamp(in.clip_position.xy / screen_dim, vec2<f32>(0.0), vec2<f32>(1.0));
+    var gtao = 1.0;
+    if (pbr_config.feature_flags & LINE_FEATURE_GTAO) != 0u
+        && pbr_config.gtao_strength > 0.001
+        && pbr_config.quality_tier <= LINE_TIER_HIGH
+    {
+        let gtao_raw = textureSampleLevel(gtao_texture, screen_sampler, screen_uv, 0.0).r;
+        gtao = clamp(mix(1.0, gtao_raw, pbr_config.gtao_strength), 0.0, 1.0);
+    }
+    let ao = min(static_ao, gtao);
     let reflectance = select(0.5, clamp(material.pbr_params.z, 0.0, 1.0), has_mat);
     let f0 = mix(vec3<f32>(0.16 * reflectance * reflectance), albedo, metallic);
 
@@ -270,8 +308,24 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
         let mip = roughness * max(pbr_config.max_reflection_mip, 0.0);
         let prefiltered = textureSampleLevel(ibl_prefiltered, ibl_sampler, refl_dir, mip).rgb * ibl_scale;
         let brdf = textureSampleLevel(ibl_brdf_lut, ibl_sampler, vec2<f32>(n_dot_v, roughness), 0.0).rg;
-        let ibl_spec = prefiltered * (f_ibl * brdf.x + vec3<f32>(brdf.y));
+        var ibl_spec = prefiltered * (f_ibl * brdf.x + vec3<f32>(brdf.y));
+        if line_u.pass_flags.x > 0.5
+            && (pbr_config.feature_flags & LINE_FEATURE_SSR) != 0u
+            && pbr_config.ssr_strength > 0.001
+            && pbr_config.quality_tier <= LINE_TIER_HIGH
+        {
+            let ssr_sample = textureSampleLevel(ssr_texture, screen_sampler, screen_uv, 0.0);
+            let ssr_fade = clamp(ssr_sample.a * pbr_config.ssr_strength * (1.0 - roughness), 0.0, 1.0);
+            ibl_spec = mix(ibl_spec, ssr_sample.rgb * (f_ibl * brdf.x + vec3<f32>(brdf.y)), ssr_fade);
+        }
         ambient_ibl = (kd_ibl * albedo * irr + ibl_spec) * ao;
+    }
+
+    var shaded_lit = lit_rgb + ambient_ibl;
+    let volumetric_handles_fog = (pbr_config.feature_flags & LINE_FEATURE_VOLUMETRIC_FOG) != 0u
+        && pbr_config.quality_tier <= LINE_TIER_HIGH;
+    if !volumetric_handles_fog {
+        shaded_lit = line_evaluate_exponential_height_fog(shaded_lit, in.world_pos, camera.camera_pos.xyz);
     }
 
     let em_tex = select(vec3<f32>(1.0), emissive_sample, has_mat && (mat_mask & LINE_TEX_EMISSIVE) != 0u);
@@ -281,7 +335,7 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
         has_mat,
     );
     return line_compose_lit_color(
-        lit_rgb + ambient_ibl,
+        shaded_lit,
         mat_emissive,
         base_sample.a,
         in.color.a,

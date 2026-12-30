@@ -334,6 +334,18 @@ fn test_custom_shader_validation_accepts_valid_and_rejects_malformed() {
         validate_custom_line_shader(bad_loc, LineLightingMode::Unlit, LineDepthMode::Disabled)
             .is_err()
     );
+    // Reject mismatched resource type on @group(1) @binding(0) (texture instead of uniform).
+    let bad_bind = "@group(1) @binding(0) var wrong_tex: texture_2d<f32>; @vertex fn vs_unlit() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); } @fragment fn fs_unlit() -> @location(0) vec4<f32> { let _ = textureDimensions(wrong_tex); return vec4<f32>(1.0); }";
+    assert!(
+        validate_custom_line_shader(bad_bind, LineLightingMode::Unlit, LineDepthMode::Disabled)
+            .is_err()
+    );
+    // Reject unknown binding slot on @group(3) @binding(9).
+    let bad_slot = "@group(3) @binding(9) var<uniform> extra_u: vec4<f32>; @vertex fn vs_unlit() -> @builtin(position) vec4<f32> { return extra_u; } @fragment fn fs_unlit() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+    assert!(
+        validate_custom_line_shader(bad_slot, LineLightingMode::Unlit, LineDepthMode::Disabled)
+            .is_err()
+    );
 
     let wrong_ep =
         "@vertex fn other_vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }";

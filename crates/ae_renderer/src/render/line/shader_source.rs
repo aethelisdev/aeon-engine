@@ -115,6 +115,96 @@ fn validate_vertex_inputs(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectedBindingKind {
+    UniformBuffer,
+    Texture2DFloat,
+    TextureCubeFloat,
+    TextureDepth2D { multi: bool },
+    TextureDepth2DArray,
+    SamplerFiltering,
+    SamplerComparison,
+}
+
+fn expected_binding_kind(
+    group: u32,
+    binding: u32,
+    depth_mode: LineDepthMode,
+) -> Option<ExpectedBindingKind> {
+    use ExpectedBindingKind::*;
+    match (group, binding) {
+        (0, 0 | 1) | (1, 0 | 8) | (2, 2) | (3, 0 | 4) => Some(UniformBuffer),
+        (1, 1 | 2) => Some(TextureCubeFloat),
+        (1, 3 | 5 | 6) | (3, 1 | 5..=8) => Some(Texture2DFloat),
+        (1, 4 | 7) | (3, 2) => Some(SamplerFiltering),
+        (2, 0) => Some(TextureDepth2DArray),
+        (2, 1) => Some(SamplerComparison),
+        (3, 3) => match depth_mode {
+            LineDepthMode::Disabled => None,
+            LineDepthMode::SingleSample => Some(TextureDepth2D { multi: false }),
+            LineDepthMode::Multisampled => Some(TextureDepth2D { multi: true }),
+        },
+        _ => None,
+    }
+}
+
+fn matches_binding_kind(
+    module: &naga::Module,
+    global: &naga::GlobalVariable,
+    expected: ExpectedBindingKind,
+) -> bool {
+    let ty = &module.types[global.ty].inner;
+    match expected {
+        ExpectedBindingKind::UniformBuffer => {
+            matches!(global.space, naga::AddressSpace::Uniform)
+        }
+        ExpectedBindingKind::Texture2DFloat => matches!(
+            ty,
+            naga::TypeInner::Image {
+                dim: naga::ImageDimension::D2,
+                arrayed: false,
+                class: naga::ImageClass::Sampled {
+                    kind: naga::ScalarKind::Float,
+                    multi: false,
+                },
+            }
+        ),
+        ExpectedBindingKind::TextureCubeFloat => matches!(
+            ty,
+            naga::TypeInner::Image {
+                dim: naga::ImageDimension::Cube,
+                arrayed: false,
+                class: naga::ImageClass::Sampled {
+                    kind: naga::ScalarKind::Float,
+                    multi: false,
+                },
+            }
+        ),
+        ExpectedBindingKind::TextureDepth2D { multi } => matches!(
+            ty,
+            naga::TypeInner::Image {
+                dim: naga::ImageDimension::D2,
+                arrayed: false,
+                class: naga::ImageClass::Depth { multi: m },
+            } if *m == multi
+        ),
+        ExpectedBindingKind::TextureDepth2DArray => matches!(
+            ty,
+            naga::TypeInner::Image {
+                dim: naga::ImageDimension::D2,
+                arrayed: true,
+                class: naga::ImageClass::Depth { multi: false },
+            }
+        ),
+        ExpectedBindingKind::SamplerFiltering => {
+            matches!(ty, naga::TypeInner::Sampler { comparison: false })
+        }
+        ExpectedBindingKind::SamplerComparison => {
+            matches!(ty, naga::TypeInner::Sampler { comparison: true })
+        }
+    }
+}
+
 fn validate_global_bindings(
     module: &naga::Module,
     depth_mode: LineDepthMode,
@@ -123,43 +213,21 @@ fn validate_global_bindings(
         let Some(rb) = global.binding else {
             continue;
         };
-        if rb.group > 3 {
+        let Some(expected) = expected_binding_kind(rb.group, rb.binding, depth_mode) else {
             return Err(CustomShaderValidationError {
-                message: format!("binding @group({}) exceeds WebGPU 0..=3 limit", rb.group),
+                message: format!(
+                    "binding @group({}) @binding({}) is not permitted for {depth_mode:?}",
+                    rb.group, rb.binding
+                ),
             });
-        }
-        if rb.group == 3 && rb.binding == 3 {
-            let ty_inner = &module.types[global.ty].inner;
-            match (depth_mode, ty_inner) {
-                (LineDepthMode::Disabled, _) => {
-                    return Err(CustomShaderValidationError {
-                        message:
-                            "depth-free Opaque/Cutout shader must not bind @group(3) @binding(3)"
-                                .to_string(),
-                    });
-                }
-                (
-                    LineDepthMode::SingleSample,
-                    naga::TypeInner::Image {
-                        class: naga::ImageClass::Depth { multi: false },
-                        ..
-                    },
-                )
-                | (
-                    LineDepthMode::Multisampled,
-                    naga::TypeInner::Image {
-                        class: naga::ImageClass::Depth { multi: true },
-                        ..
-                    },
-                ) => {}
-                _ => {
-                    return Err(CustomShaderValidationError {
-                        message: format!(
-                            "@group(3) @binding(3) depth image type does not match {depth_mode:?}"
-                        ),
-                    });
-                }
-            }
+        };
+        if !matches_binding_kind(module, global, expected) {
+            return Err(CustomShaderValidationError {
+                message: format!(
+                    "binding @group({}) @binding({}) resource type does not match expected {expected:?}",
+                    rb.group, rb.binding
+                ),
+            });
         }
     }
     Ok(())
