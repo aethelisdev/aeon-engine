@@ -69,14 +69,15 @@ fn test_line2d_vertex_and_uniform_layout_alignment() {
     assert_eq!(layout.attributes[3].format, wgpu::VertexFormat::Float16x2);
     assert_eq!(std::mem::size_of::<Line2DUniform>(), 112);
 
-    // Negative/boundary round-trip on SpriteSortKey signed decoding.
+    // Lossless full i32 signed decoding on SpriteSortKey (no i16 saturation).
     let key = SpriteSortKey::from_layer_order_texture(-12, 34, 99);
     assert_eq!(key.layer_and_order(), (-12, 34));
     assert_eq!(key.texture_id(), 99);
-    let clamped = SpriteSortKey::from_layer_order_texture(i32::MIN, i32::MAX, 0);
-    assert_eq!(
-        clamped.layer_and_order(),
-        (i16::MIN as i32, i16::MAX as i32)
+    let extremes = SpriteSortKey::from_layer_order_texture(i32::MIN, i32::MAX, 0);
+    assert_eq!(extremes.layer_and_order(), (i32::MIN, i32::MAX));
+    assert!(
+        SpriteSortKey::from_layer_order_texture(-50_000, 0, 0)
+            < SpriteSortKey::from_layer_order_texture(-40_000, 0, 0)
     );
 }
 

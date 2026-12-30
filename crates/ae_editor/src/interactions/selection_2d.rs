@@ -96,7 +96,7 @@ enum HitRank2D {
     /// Non-sprite entity (or point outside sprite bounds) hit via `Collider2D`.
     ColliderOnly { query_seq: usize },
     /// Rendered `SpriteRenderer` quad ranked identically to `SpriteBatcher` painter order.
-    Sprite { sort_key: u64, draw_seq: usize },
+    Sprite { sort_key: u128, draw_seq: usize },
 }
 
 /// Evaluates whether `candidate` appears visually in front of `current` in 2D viewport order.
