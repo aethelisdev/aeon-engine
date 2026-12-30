@@ -577,4 +577,44 @@ mod tests {
             .expect("child gt");
         assert!((child_gt.0.w.y - (parent_pos.y + 2.0)).abs() < 1e-4);
     }
+
+    #[test]
+    fn test_remove_despawned_entities_preserves_other_scene_bodies() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+        let e_keep = world.spawn((
+            Position::new(0.0, 2.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 1.0,
+            },
+            Collider::default(),
+            ae_plugin_api::TransformDirty,
+        ));
+        let e_drop = world.spawn((
+            Position::new(5.0, 2.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 1.0,
+            },
+            Collider::default(),
+            ae_plugin_api::TransformDirty,
+        ));
+        physics.sync_ecs_to_physics(&mut world, |_| None);
+        assert_eq!(physics.entity_to_body.len(), 2);
+
+        let keep_handle = physics.entity_to_body[&e_keep];
+        assert_eq!(physics.remove_despawned_entities(&[e_drop]), 1);
+        assert_eq!(physics.remove_despawned_entities(&[e_drop]), 0);
+        assert_eq!(physics.entity_to_body.len(), 1);
+        assert_eq!(physics.entity_to_body[&e_keep], keep_handle);
+        assert!(physics.rigid_body_set.get(keep_handle).is_some());
+        assert!(!physics.entity_to_collider_scale.contains_key(&e_drop));
+    }
 }

@@ -113,6 +113,43 @@ impl PhysicsWorld {
         self.scratch_dirty_to_clear.clear();
     }
 
+    /// Incrementally removes a single entity's rigidbody, attached colliders, joints, and cached
+    /// scale metadata without resetting the rest of the simulation world.
+    ///
+    /// Returns `true` when any physics state was removed for `entity`.
+    pub(crate) fn remove_entity_state(&mut self, entity: Entity) -> bool {
+        let had_scale = self.entity_to_collider_scale.remove(&entity).is_some();
+        let Some(handle) = self.entity_to_body.remove(&entity) else {
+            return had_scale;
+        };
+        self.body_to_entity.remove(&handle);
+        self.rigid_body_set.remove(
+            handle,
+            &mut self.island_manager,
+            &mut self.collider_set,
+            &mut self.impulse_joint_set,
+            &mut self.multibody_joint_set,
+            &mut self.soft_body_set,
+            true,
+        );
+        true
+    }
+
+    /// Incrementally removes physics bodies, colliders, impulse/multibody joints, and scale cache
+    /// entries belonging strictly to `despawned` entities (preserving all other open `Additive`
+    /// scenes untouched).
+    ///
+    /// Returns the number of entities for which physics state was removed.
+    pub fn remove_despawned_entities(&mut self, despawned: &[Entity]) -> usize {
+        let mut removed = 0usize;
+        for &entity in despawned {
+            if self.remove_entity_state(entity) {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     fn with_body_checked(
         &mut self,
         entity: Entity,

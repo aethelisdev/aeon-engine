@@ -34,19 +34,7 @@ impl PhysicsWorld {
         }
         for i in 0..self.scratch_to_remove.len() {
             let entity = self.scratch_to_remove[i];
-            self.entity_to_collider_scale.remove(&entity);
-            if let Some(handle) = self.entity_to_body.remove(&entity) {
-                self.body_to_entity.remove(&handle);
-                self.rigid_body_set.remove(
-                    handle,
-                    &mut self.island_manager,
-                    &mut self.collider_set,
-                    &mut self.impulse_joint_set,
-                    &mut self.multibody_joint_set,
-                    &mut self.soft_body_set,
-                    true,
-                );
-            }
+            self.remove_entity_state(entity);
         }
 
         // 2. Add or update active bodies
