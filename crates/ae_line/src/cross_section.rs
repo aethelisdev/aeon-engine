@@ -4,7 +4,8 @@
 //! Twist frame rotation and swept 3D cross-section geometry emitters (`MultiPlane`, `Tube`,
 //! and `CustomProfile`) with real outward normals, dual UVs (`uv0`/`uv1`), and optional end caps.
 
-use crate::joins::push_vertex;
+use crate::half::pack_hdr_rgba_f16;
+use crate::joins::{SDF_LEFT_F16, SDF_RIGHT_F16, SDF_ZERO_F16, push_vertex_packed};
 use crate::types::{LineAabb, LineScratchBuffer};
 use core::f32::consts::PI;
 use glam::Vec3;
@@ -65,25 +66,26 @@ pub fn emit_multi_plane_geometry(
                 .normalize_or(scratch.normals[i]);
             let s_rot = t.cross(n_rot).normalize_or(scratch.sides[i]);
             let lighting = emit_lighting.then_some((n_rot, t));
+            let packed_color = pack_hdr_rgba_f16(color);
 
             let l_idx = scratch.vertices.len() as u32;
-            push_vertex(
+            push_vertex_packed(
                 scratch,
                 aabb,
                 pos - s_rot * half_w,
-                color,
+                packed_color,
                 [u0, 0.0],
-                [-1.0, 0.0],
+                SDF_LEFT_F16,
                 lighting,
             );
             let r_idx = scratch.vertices.len() as u32;
-            push_vertex(
+            push_vertex_packed(
                 scratch,
                 aabb,
                 pos + s_rot * half_w,
-                color,
+                packed_color,
                 [u0, 1.0],
-                [1.0, 0.0],
+                SDF_RIGHT_F16,
                 lighting,
             );
             if i > 0 {
@@ -109,9 +111,10 @@ pub fn emit_tube_geometry(
 ) {
     let segs = sides.clamp(3, 32) as usize;
     scratch.profile_scratch.clear();
+    let step = (2.0 * PI) / segs as f32;
     for k in 0..segs {
-        let theta = (k as f32 / segs as f32) * 2.0 * PI;
-        scratch.profile_scratch.push([theta.cos(), theta.sin()]);
+        let (sin_t, cos_t) = (k as f32 * step).sin_cos();
+        scratch.profile_scratch.push([cos_t, sin_t]);
     }
     emit_swept_profile(true, true, closed_seam, emit_lighting, aabb, scratch);
 }
@@ -187,49 +190,66 @@ fn emit_swept_profile(
     }
 
     let base_vertex = scratch.vertices.len() as u32;
+    scratch.vertices.reserve(n * ring_verts);
+    scratch.uv1_vertices.reserve(n * ring_verts);
+    if emit_lighting {
+        scratch.lighting_vertices.reserve(n * ring_verts);
+    }
     for i in 0..n {
         let pos = scratch.spine_pts[i];
         let half_w = scratch.half_widths[i];
-        let color = scratch.colors[i];
+        let packed_color = pack_hdr_rgba_f16(scratch.colors[i]);
         let u0 = scratch.u_coords[i];
         scratch.current_u1 = scratch.uv1_coords[i];
         let side = scratch.sides[i];
         let normal = scratch.normals[i];
         let tangent = scratch.tangents[i];
+        let tangent_f16 =
+            emit_lighting.then(|| pack_hdr_rgba_f16([tangent.x, tangent.y, tangent.z, 1.0]));
 
         for k in 0..ring_verts {
-            let p2 = scratch.profile_scratch[k % m];
+            let p_idx = if k == m { 0 } else { k };
+            let p2 = scratch.profile_scratch[p_idx];
             let v_coord = scratch.profile_v_coords[k] * inv_perim;
-            let world_offset = (side * p2[0] + normal * p2[1]) * half_w;
-            let local_n = if is_unit_circle {
-                (side * p2[0] + normal * p2[1]).normalize_or(normal)
-            } else {
-                let prev_p = if k == 0 && !closed_profile {
-                    p2
+            let radial = side * p2[0] + normal * p2[1];
+            let world_offset = radial * half_w;
+            let pos_v = pos + world_offset;
+            aabb.include_sphere(pos_v, 0.0);
+            scratch.vertices.push(crate::vertex::LineVertex {
+                position: pos_v.to_array(),
+                color_hdr_f16: packed_color,
+                uv: [u0, v_coord],
+                sdf_edge: SDF_ZERO_F16,
+            });
+            scratch.uv1_vertices.push(crate::vertex::LineUv1Vertex {
+                uv1: [scratch.current_u1, v_coord],
+            });
+            if let Some(t_f16) = tangent_f16 {
+                let local_n = if is_unit_circle {
+                    // `side` and `normal` are orthonormal and `p2` sits on the unit circle.
+                    radial
                 } else {
-                    scratch.profile_scratch[(k + m - 1) % m]
+                    let prev_p = if p_idx == 0 && !closed_profile {
+                        p2
+                    } else {
+                        scratch.profile_scratch[if p_idx == 0 { m - 1 } else { p_idx - 1 }]
+                    };
+                    let next_p = if p_idx + 1 == m && !closed_profile {
+                        p2
+                    } else {
+                        scratch.profile_scratch[if p_idx + 1 == m { 0 } else { p_idx + 1 }]
+                    };
+                    let d = [next_p[0] - prev_p[0], next_p[1] - prev_p[1]];
+                    let out_2d = [d[1], -d[0]];
+                    (side * out_2d[0] + normal * out_2d[1]).normalize_or(normal)
                 };
-                let next_p = if k + 1 == m && !closed_profile {
-                    p2
-                } else {
-                    scratch.profile_scratch[(k + 1) % m]
-                };
-                let d = [next_p[0] - prev_p[0], next_p[1] - prev_p[1]];
-                // Outward perpendicular in (side, normal) plane for CCW profile winding.
-                let out_2d = [d[1], -d[0]];
-                (side * out_2d[0] + normal * out_2d[1]).normalize_or(normal)
-            };
-            let lighting = emit_lighting.then_some((local_n, tangent));
-            // Solid 3D profiles use `sdf_edge = (0, 0)` so edges stay crisp (no hollow fade).
-            push_vertex(
-                scratch,
-                aabb,
-                pos + world_offset,
-                color,
-                [u0, v_coord],
-                [0.0, 0.0],
-                lighting,
-            );
+                scratch
+                    .lighting_vertices
+                    .push(crate::vertex::LineLightingVertex {
+                        normal_f16: pack_hdr_rgba_f16([local_n.x, local_n.y, local_n.z, 0.0]),
+                        tangent_f16: t_f16,
+                    });
+            }
         }
     }
 
@@ -271,6 +291,7 @@ fn emit_profile_cap(
     let tangent = scratch.tangents[spine_idx];
     let cap_n = if is_start { -tangent } else { tangent };
     let lighting = emit_lighting.then_some((cap_n, side));
+    let packed_color = pack_hdr_rgba_f16(color);
 
     // Use profile centroid so offset/shifted closed profiles cap cleanly without crossing origin.
     let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
@@ -282,26 +303,27 @@ fn emit_profile_cap(
     let cap_center = center + (side * (cx * inv_m) + normal * (cy * inv_m)) * half_w;
 
     let center_idx = scratch.vertices.len() as u32;
-    push_vertex(
+    push_vertex_packed(
         scratch,
         aabb,
         cap_center,
-        color,
+        packed_color,
         [u0, 0.5],
-        [0.0, 0.0],
+        SDF_ZERO_F16,
         lighting,
     );
     let rim_start = scratch.vertices.len() as u32;
+    let inv_m_uv = 1.0 / (m as f32);
     for k in 0..m {
         let p2 = scratch.profile_scratch[k];
         let pos = center + (side * p2[0] + normal * p2[1]) * half_w;
-        push_vertex(
+        push_vertex_packed(
             scratch,
             aabb,
             pos,
-            color,
-            [u0, (k as f32) / (m as f32)],
-            [0.0, 0.0],
+            packed_color,
+            [u0, (k as f32) * inv_m_uv],
+            SDF_ZERO_F16,
             lighting,
         );
     }

@@ -10,6 +10,7 @@ pub mod cross_section;
 pub mod frame;
 pub mod half;
 pub mod joins;
+pub mod sampling;
 pub mod sanitize;
 pub mod spline;
 pub mod tessellator;

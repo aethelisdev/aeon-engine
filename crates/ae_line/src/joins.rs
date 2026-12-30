@@ -27,6 +27,42 @@ pub(crate) struct CapVertexParams {
     pub emit_lighting: bool,
 }
 
+/// Pre-packed IEEE-754 `f16` representation of `0.0`.
+pub(crate) const SDF_ZERO_F16: [u16; 2] = [0x0000, 0x0000];
+/// Pre-packed IEEE-754 `f16` representation of `[-1.0, 0.0]`.
+pub(crate) const SDF_LEFT_F16: [u16; 2] = [0xBC00, 0x0000];
+/// Pre-packed IEEE-754 `f16` representation of `[+1.0, 0.0]`.
+pub(crate) const SDF_RIGHT_F16: [u16; 2] = [0x3C00, 0x0000];
+
+/// Pushes one ribbon vertex using pre-packed `f16` color and SDF edge coordinates.
+#[inline]
+pub(crate) fn push_vertex_packed(
+    scratch: &mut LineScratchBuffer,
+    aabb: &mut LineAabb,
+    pos: Vec3,
+    color_hdr_f16: [u16; 4],
+    uv: [f32; 2],
+    sdf_edge: [u16; 2],
+    lighting: Option<(Vec3, Vec3)>,
+) {
+    aabb.include_sphere(pos, 0.0);
+    scratch.vertices.push(LineVertex {
+        position: pos.to_array(),
+        color_hdr_f16,
+        uv,
+        sdf_edge,
+    });
+    scratch.uv1_vertices.push(LineUv1Vertex {
+        uv1: [scratch.current_u1, uv[1]],
+    });
+    if let Some((normal, tangent)) = lighting {
+        scratch.lighting_vertices.push(LineLightingVertex {
+            normal_f16: pack_hdr_rgba_f16([normal.x, normal.y, normal.z, 0.0]),
+            tangent_f16: pack_hdr_rgba_f16([tangent.x, tangent.y, tangent.z, 1.0]),
+        });
+    }
+}
+
 /// Pushes one ribbon vertex (and optional lighting vertex when `emit_lighting` is `true`).
 #[inline]
 pub(crate) fn push_vertex(
@@ -38,22 +74,15 @@ pub(crate) fn push_vertex(
     sdf_edge: [f32; 2],
     lighting: Option<(Vec3, Vec3)>,
 ) {
-    aabb.include_sphere(pos, 0.0);
-    scratch.vertices.push(LineVertex {
-        position: pos.to_array(),
-        color_hdr_f16: pack_hdr_rgba_f16(color),
+    push_vertex_packed(
+        scratch,
+        aabb,
+        pos,
+        pack_hdr_rgba_f16(color),
         uv,
-        sdf_edge: pack_sdf_edge(sdf_edge),
-    });
-    scratch.uv1_vertices.push(LineUv1Vertex {
-        uv1: [scratch.current_u1, uv[1]],
-    });
-    if let Some((normal, tangent)) = lighting {
-        scratch.lighting_vertices.push(LineLightingVertex {
-            normal_f16: pack_hdr_rgba_f16([normal.x, normal.y, normal.z, 0.0]),
-            tangent_f16: pack_hdr_rgba_f16([tangent.x, tangent.y, tangent.z, 1.0]),
-        });
-    }
+        pack_sdf_edge(sdf_edge),
+        lighting,
+    );
 }
 
 /// Geometric inputs for computing a clamped corner miter vector via [`compute_corner_miter`].

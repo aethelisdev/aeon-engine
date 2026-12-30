@@ -12,18 +12,19 @@ use crate::cross_section::{
     apply_frame_twist, emit_custom_profile_geometry, emit_multi_plane_geometry, emit_tube_geometry,
 };
 use crate::frame::{RibbonFrameInput, RibbonFrameOutputs, build_ribbon_frames};
+use crate::half::pack_hdr_rgba_f16;
 use crate::joins::{
-    CapVertexParams, CornerMiterInput, compute_corner_miter, emit_corner_join, emit_end_cap,
-    push_vertex,
+    CapVertexParams, CornerMiterInput, SDF_LEFT_F16, SDF_RIGHT_F16, compute_corner_miter,
+    emit_corner_join, emit_end_cap, push_vertex_packed,
 };
+use crate::sampling::{compute_arc_lengths_and_uvs, populate_widths_colors_and_twist};
 use crate::sanitize::sanitize_control_points_with_indices;
 use crate::spline::catmull_rom_subdivide;
 use crate::types::{
     LineAabb, LineRibbonInput, LineScratchBuffer, LineTessellationStats, LineViewParams,
 };
 use ae_plugin_api::{
-    LineCornerStyle, LineCrossSection, LineLightingMode, LinePointAttributes, LineRenderer,
-    LineSpace, LineSubdivision, LineTextureMode, LineWidthMode,
+    LineCornerStyle, LineCrossSection, LineLightingMode, LineRenderer, LineSubdivision,
 };
 use glam::Mat4;
 
@@ -129,29 +130,33 @@ pub fn tessellate_ribbon(
     );
 
     populate_widths_colors_and_twist(input, view, total_len, scratch);
-    // On closed loops, redistribute any non-2pi twist mismatch linearly across arc length so the
-    // seam normal closes continuously without ripping `Planar`, `MultiPlane`, or `Tube` geometry.
-    if closed_seam && scratch.twist_rads.len() >= 2 && total_len > 1e-6 {
-        let t0 = scratch.twist_rads[0];
-        let t_end = scratch.twist_rads[scratch.twist_rads.len() - 1];
-        let tau = core::f32::consts::TAU;
-        let rem = (t_end - t0) - ((t_end - t0) / tau).round() * tau;
-        if rem.abs() > 1e-5 {
-            for (tw, &arc) in scratch
-                .twist_rads
-                .iter_mut()
-                .zip(scratch.arc_lengths.iter())
-            {
-                *tw -= rem * (arc / total_len);
+    let has_twist = !input.twist_curve.keys.is_empty() || !input.point_attributes.is_empty();
+    if has_twist {
+        // On closed loops, redistribute any non-2pi twist mismatch linearly across arc length so
+        // the seam normal closes continuously without ripping `Planar`, `MultiPlane`, or `Tube`.
+        if closed_seam && scratch.twist_rads.len() >= 2 && total_len > 1e-6 {
+            let t0 = scratch.twist_rads[0];
+            let t_end = scratch.twist_rads[scratch.twist_rads.len() - 1];
+            let tau = core::f32::consts::TAU;
+            let rem = (t_end - t0) - ((t_end - t0) / tau).round() * tau;
+            if rem.abs() > 1e-5 {
+                let inv_len = 1.0 / total_len;
+                for (tw, &arc) in scratch
+                    .twist_rads
+                    .iter_mut()
+                    .zip(scratch.arc_lengths.iter())
+                {
+                    *tw -= rem * (arc * inv_len);
+                }
             }
         }
+        apply_frame_twist(
+            &scratch.tangents,
+            &mut scratch.normals,
+            &mut scratch.sides,
+            &scratch.twist_rads,
+        );
     }
-    apply_frame_twist(
-        &scratch.tangents,
-        &mut scratch.normals,
-        &mut scratch.sides,
-        &scratch.twist_rads,
-    );
 
     let emit_lighting = matches!(input.lighting_mode, LineLightingMode::Lit);
     let mut aabb = LineAabb::EMPTY;
@@ -304,197 +309,6 @@ fn build_spine(
     }
 }
 
-fn eval_longitudinal_u(
-    mode: LineTextureMode,
-    arc: f32,
-    total_len: f32,
-    i: usize,
-    seg_count: f32,
-) -> f32 {
-    match mode {
-        LineTextureMode::Stretch => arc / total_len,
-        LineTextureMode::Tile { units_per_repeat } => {
-            let period = if units_per_repeat.is_finite() && units_per_repeat > 1e-6 {
-                units_per_repeat
-            } else {
-                1.0
-            };
-            arc / period
-        }
-        LineTextureMode::DistributePerSegment => i as f32 / seg_count,
-        LineTextureMode::RepeatPerSegment { repeats } => {
-            let r = if repeats.is_finite() && repeats > 1e-6 {
-                repeats
-            } else {
-                1.0
-            };
-            i as f32 * r
-        }
-    }
-}
-
-fn compute_arc_lengths_and_uvs(input: &LineRibbonInput<'_>, scratch: &mut LineScratchBuffer) {
-    let n = scratch.spine_pts.len();
-    let mut accum = 0.0_f32;
-    scratch.arc_lengths.push(0.0);
-    for i in 1..n {
-        accum += scratch.spine_pts[i - 1].distance(scratch.spine_pts[i]);
-        scratch.arc_lengths.push(accum);
-    }
-    let total_len = accum.max(1e-6);
-    let seg_count = (n - 1).max(1) as f32;
-
-    for (i, &arc) in scratch.arc_lengths.iter().enumerate() {
-        scratch.u_coords.push(eval_longitudinal_u(
-            input.texture_mode,
-            arc,
-            total_len,
-            i,
-            seg_count,
-        ));
-        scratch.uv1_coords.push(eval_longitudinal_u(
-            input.uv1_mode,
-            arc,
-            total_len,
-            i,
-            seg_count,
-        ));
-    }
-}
-
-fn sample_point_attributes(
-    attrs: &[LinePointAttributes],
-    src_indices: &[usize],
-    src_param: f32,
-    closed_seam: bool,
-    src_count: usize,
-) -> LinePointAttributes {
-    if attrs.is_empty() || !src_param.is_finite() || src_count == 0 {
-        return LinePointAttributes::default();
-    }
-    let get = |compact_idx: usize| -> LinePointAttributes {
-        let orig_idx = src_indices.get(compact_idx).copied().unwrap_or(compact_idx);
-        let mut a = attrs.get(orig_idx).copied().unwrap_or_default();
-        a.sanitize();
-        a
-    };
-    let max_idx = if closed_seam && src_count >= 3 {
-        src_count
-    } else {
-        src_count.saturating_sub(1)
-    };
-    let p = src_param.clamp(0.0, max_idx as f32);
-    let i0 = p.floor() as usize;
-    let frac = p - (i0 as f32);
-    let a0 = get(if closed_seam { i0 % src_count } else { i0 });
-    let i1 = i0 + 1;
-    let a1 = get(if closed_seam {
-        i1 % src_count
-    } else {
-        i1.min(src_count.saturating_sub(1))
-    });
-    LinePointAttributes {
-        width_scale: a0.width_scale + (a1.width_scale - a0.width_scale) * frac,
-        color: [
-            a0.color[0] + (a1.color[0] - a0.color[0]) * frac,
-            a0.color[1] + (a1.color[1] - a0.color[1]) * frac,
-            a0.color[2] + (a1.color[2] - a0.color[2]) * frac,
-            a0.color[3] + (a1.color[3] - a0.color[3]) * frac,
-        ],
-        twist_rad: a0.twist_rad + (a1.twist_rad - a0.twist_rad) * frac,
-    }
-}
-
-fn populate_widths_colors_and_twist(
-    input: &LineRibbonInput<'_>,
-    view: &LineViewParams,
-    total_len: f32,
-    scratch: &mut LineScratchBuffer,
-) {
-    let width_mul = if input.width_multiplier.is_finite() && input.width_multiplier > 0.0 {
-        input.width_multiplier
-    } else {
-        0.0
-    };
-    let transform_scale =
-        if matches!(input.space, LineSpace::Local) && input.scale_width_with_transform {
-            let sx = input.world_matrix.x_axis.truncate().length();
-            let sy = input.world_matrix.y_axis.truncate().length();
-            let sz = input.world_matrix.z_axis.truncate().length();
-            let avg = (sx + sy + sz) / 3.0;
-            if avg.is_finite() && avg > 0.0 {
-                avg
-            } else {
-                1.0
-            }
-        } else {
-            1.0
-        };
-    let min_px = if input.min_screen_width_px.is_finite() && input.min_screen_width_px > 0.0 {
-        input.min_screen_width_px
-    } else {
-        0.0
-    };
-    let closed_seam = input.closed_loop && scratch.sanitized_pts.len() >= 3;
-    let src_count = scratch.sanitized_pts.len();
-
-    for (idx, (pt, &arc)) in scratch
-        .spine_pts
-        .iter()
-        .zip(scratch.arc_lengths.iter())
-        .enumerate()
-    {
-        let t = (arc / total_len).clamp(0.0, 1.0);
-        let src_p = scratch.spine_src_t.get(idx).copied().unwrap_or(idx as f32);
-        let attr = sample_point_attributes(
-            input.point_attributes,
-            &scratch.sanitized_src_indices,
-            src_p,
-            closed_seam,
-            src_count,
-        );
-        let curve_w = input.width_curve.sample(t) * attr.width_scale * width_mul * transform_scale;
-        let base_c = input.color_gradient.sample(t);
-        let mut color = [
-            base_c[0] * attr.color[0],
-            base_c[1] * attr.color[1],
-            base_c[2] * attr.color[2],
-            (base_c[3] * attr.color[3]).clamp(0.0, 1.0),
-        ];
-        let twist = input.twist_curve.sample(t) + attr.twist_rad;
-
-        let world_w = match input.width_mode {
-            LineWidthMode::World => {
-                if min_px > 0.0 {
-                    let px_per_unit = view.pixels_per_world_unit(*pt);
-                    let raw_px = curve_w * px_per_unit;
-                    if raw_px < min_px {
-                        let alpha_scale = (raw_px / min_px).clamp(0.0, 1.0);
-                        color[3] *= alpha_scale;
-                        min_px / px_per_unit
-                    } else {
-                        curve_w
-                    }
-                } else {
-                    curve_w
-                }
-            }
-            LineWidthMode::ScreenPixels => {
-                let px_per_unit = view.pixels_per_world_unit(*pt);
-                let clamped_px = curve_w.max(min_px);
-                if curve_w < min_px && min_px > 0.0 {
-                    color[3] *= (curve_w / min_px).clamp(0.0, 1.0);
-                }
-                clamped_px / px_per_unit
-            }
-        };
-
-        scratch.half_widths.push(world_w.max(0.0) * 0.5);
-        scratch.colors.push(color);
-        scratch.twist_rads.push(twist);
-    }
-}
-
 struct CornerJoinSpec {
     outer_sign: f32,
     side_prev: glam::Vec3,
@@ -533,10 +347,20 @@ fn evaluate_corner_at(
     let tangent = scratch.tangents[i];
 
     let is_interior = i > 0 && i + 1 < n;
-    let (p_prev, p_next) = if is_interior {
-        (scratch.spine_pts[i - 1], scratch.spine_pts[i + 1])
+    let (p_prev, p_next, prev_len, next_len) = if is_interior {
+        (
+            scratch.spine_pts[i - 1],
+            scratch.spine_pts[i + 1],
+            scratch.arc_lengths[i] - scratch.arc_lengths[i - 1],
+            scratch.arc_lengths[i + 1] - scratch.arc_lengths[i],
+        )
     } else if closed_seam && n >= 3 {
-        (scratch.spine_pts[n - 2], scratch.spine_pts[1])
+        (
+            scratch.spine_pts[n - 2],
+            scratch.spine_pts[1],
+            scratch.arc_lengths[n - 1] - scratch.arc_lengths[n - 2],
+            scratch.arc_lengths[1] - scratch.arc_lengths[0],
+        )
     } else {
         return CornerEval {
             left_pos: pos - side * half_w,
@@ -545,10 +369,16 @@ fn evaluate_corner_at(
         };
     };
 
-    let prev_len = pos.distance(p_prev);
-    let next_len = p_next.distance(pos);
-    let t_prev = (pos - p_prev).normalize_or(tangent);
-    let t_next = (p_next - pos).normalize_or(tangent);
+    let t_prev = if prev_len > 1e-6 {
+        (pos - p_prev) * (1.0 / prev_len)
+    } else {
+        tangent
+    };
+    let t_next = if next_len > 1e-6 {
+        (p_next - pos) * (1.0 / next_len)
+    } else {
+        tangent
+    };
     let s_prev = t_prev.cross(normal).normalize_or(side);
     let s_next = t_next.cross(normal).normalize_or(side);
     let outer_sign = if s_prev.dot(t_next) > 0.0 { -1.0 } else { 1.0 };
@@ -612,6 +442,12 @@ fn emit_ribbon_geometry(
     scratch: &mut LineScratchBuffer,
 ) {
     let n = scratch.spine_pts.len();
+    scratch.vertices.reserve(n * 2);
+    scratch.uv1_vertices.reserve(n * 2);
+    scratch.indices.reserve((n.saturating_sub(1)) * 6);
+    if emit_lighting {
+        scratch.lighting_vertices.reserve(n * 2);
+    }
     let mut left_indices_start = 0u32;
     let mut right_indices_start = 1u32;
     let mut prev_l = 0u32;
@@ -621,6 +457,7 @@ fn emit_ribbon_geometry(
         let pos = scratch.spine_pts[i];
         let half_w = scratch.half_widths[i];
         let color = scratch.colors[i];
+        let packed_color = pack_hdr_rgba_f16(color);
         let u = scratch.u_coords[i];
         scratch.current_u1 = scratch.uv1_coords[i];
         let side = scratch.sides[i];
@@ -631,23 +468,23 @@ fn emit_ribbon_geometry(
         let corner = evaluate_corner_at(input, scratch, i, closed_seam);
 
         let left_idx = scratch.vertices.len() as u32;
-        push_vertex(
+        push_vertex_packed(
             scratch,
             aabb,
             corner.left_pos,
-            color,
+            packed_color,
             [u, 0.0],
-            [-1.0, 0.0],
+            SDF_LEFT_F16,
             lighting,
         );
         let right_idx = scratch.vertices.len() as u32;
-        push_vertex(
+        push_vertex_packed(
             scratch,
             aabb,
             corner.right_pos,
-            color,
+            packed_color,
             [u, 1.0],
-            [1.0, 0.0],
+            SDF_RIGHT_F16,
             lighting,
         );
 
@@ -685,23 +522,33 @@ fn emit_ribbon_geometry(
             if i + 1 < n {
                 let next_outer_idx = scratch.vertices.len() as u32;
                 let outer_v = if join.outer_sign < 0.0 { 0.0 } else { 1.0 };
-                push_vertex(
+                let outer_sdf = if join.outer_sign < 0.0 {
+                    SDF_LEFT_F16
+                } else {
+                    SDF_RIGHT_F16
+                };
+                let inner_sdf = if join.outer_sign < 0.0 {
+                    SDF_RIGHT_F16
+                } else {
+                    SDF_LEFT_F16
+                };
+                push_vertex_packed(
                     scratch,
                     aabb,
                     join.outer_out,
-                    color,
+                    packed_color,
                     [u, outer_v],
-                    [join.outer_sign, 0.0],
+                    outer_sdf,
                     lighting,
                 );
                 let next_inner_idx = scratch.vertices.len() as u32;
-                push_vertex(
+                push_vertex_packed(
                     scratch,
                     aabb,
                     join.inner_pt,
-                    color,
+                    packed_color,
                     [u, 1.0 - outer_v],
-                    [-join.outer_sign, 0.0],
+                    inner_sdf,
                     lighting,
                 );
                 prev_l = if join.outer_sign < 0.0 {

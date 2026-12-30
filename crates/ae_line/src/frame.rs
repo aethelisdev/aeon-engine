@@ -60,7 +60,7 @@ pub fn build_ribbon_frames(input: RibbonFrameInput<'_>, out: RibbonFrameOutputs<
         return;
     }
 
-    compute_tangents(spine, closed_seam, tangents);
+    compute_tangents(spine, arc_lengths, closed_seam, tangents);
     let fallback_up = view.camera_up.normalize_or(Vec3::Y);
 
     match alignment {
@@ -68,14 +68,16 @@ pub fn build_ribbon_frames(input: RibbonFrameInput<'_>, out: RibbonFrameOutputs<
             let view_fwd = view.camera_forward.normalize_or(Vec3::NEG_Z);
             let mut prev_side = Vec3::X;
             for (pt, tangent) in spine.iter().zip(tangents.iter()) {
+                // `tangent x to_cam` direction is scale-invariant, so skip normalizing `to_cam`.
                 let to_cam = if view.directional_billboard {
                     -view_fwd
                 } else {
-                    (view.camera_pos - *pt).normalize_or(-view_fwd)
+                    view.camera_pos - *pt
                 };
                 let side = stable_side(*tangent, to_cam, prev_side, fallback_up);
                 prev_side = side;
-                let normal = side.cross(*tangent).normalize_or(to_cam);
+                // Both `side` and `*tangent` are unit length and orthogonal.
+                let normal = side.cross(*tangent);
                 normals.push(normal);
                 sides.push(side);
             }
@@ -158,7 +160,7 @@ pub fn redistribute_closed_loop_twist(
     normals[last] = n_start;
 }
 
-fn compute_tangents(spine: &[Vec3], closed_seam: bool, out: &mut Vec<Vec3>) {
+fn compute_tangents(spine: &[Vec3], arc_lengths: &[f32], closed_seam: bool, out: &mut Vec<Vec3>) {
     let n = spine.len();
     for i in 0..n {
         let raw = if i == 0 {
@@ -174,8 +176,18 @@ fn compute_tangents(spine: &[Vec3], closed_seam: bool, out: &mut Vec<Vec3>) {
                 spine[n - 1] - spine[n - 2]
             }
         } else {
-            let prev = (spine[i] - spine[i - 1]).normalize_or(Vec3::ZERO);
-            let next = (spine[i + 1] - spine[i]).normalize_or(Vec3::ZERO);
+            let prev_len = arc_lengths[i] - arc_lengths[i - 1];
+            let next_len = arc_lengths[i + 1] - arc_lengths[i];
+            let prev = if prev_len > 1e-6 {
+                (spine[i] - spine[i - 1]) * (1.0 / prev_len)
+            } else {
+                Vec3::ZERO
+            };
+            let next = if next_len > 1e-6 {
+                (spine[i + 1] - spine[i]) * (1.0 / next_len)
+            } else {
+                Vec3::ZERO
+            };
             let avg = prev + next;
             if avg.length_squared() > 1e-8 {
                 avg
@@ -198,7 +210,8 @@ fn fill_fixed_normal_frames(
     for tangent in tangents {
         let side = stable_side(*tangent, target_normal, prev_side, fallback_up);
         prev_side = side;
-        let normal = side.cross(*tangent).normalize_or(target_normal);
+        // Both `side` and `*tangent` are unit length and orthogonal.
+        let normal = side.cross(*tangent);
         normals.push(normal);
         sides.push(side);
     }
@@ -206,8 +219,9 @@ fn fill_fixed_normal_frames(
 
 #[inline]
 fn stable_side(tangent: Vec3, normal: Vec3, prev_side: Vec3, fallback_up: Vec3) -> Vec3 {
+    let n_len_sq = normal.length_squared();
     let candidate = tangent.cross(normal);
-    if candidate.length_squared() > 1e-8 {
+    if n_len_sq > 1e-12 && candidate.length_squared() > 1e-8 * n_len_sq {
         return candidate.normalize();
     }
     let alt = tangent.cross(fallback_up);
