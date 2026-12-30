@@ -8,11 +8,12 @@ use ae_line::{LineLightingVertex, LineVertex};
 use ae_pbr::PBR_DEPTH_FORMAT;
 use ae_plugin_api::{LineLightingMode, LineRenderMode, LineRenderer};
 
-/// Sanitized per-draw uniform payload (`64` bytes, `16`-byte aligned) bound at
-/// `@group(3) @binding(0)` (color passes) and `@group(1) @binding(0)` (cutout shadow passes).
+/// Sanitized per-draw uniform payload (`192` bytes, `16`-byte aligned) bound at
+/// `@group(3) @binding(0)` (color passes) and `@group(1) @binding(0)` (opaque & cutout shadows).
 ///
-/// Carrying `uv_scroll`, `texture_scale`, and `elapsed_time` on the GPU prevents static
-/// ribbons with scrolling UV textures from re-tessellating on the CPU every frame.
+/// Carrying `uv_scroll`, `texture_scale`, `elapsed_time`, `model_matrix`, and `normal_matrix`
+/// on the GPU keeps static ribbons with scrolling UV textures **and** moving `LineSpace::Local`
+/// entities at `0.00 ms` CPU tessellation and `0 B` vertex/index upload.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LineDrawUniform {
@@ -24,9 +25,20 @@ pub struct LineDrawUniform {
     pub mode_flags: [f32; 4],
     /// `[is_opaque_or_cutout (0|1), is_cutout (0|1), has_pbr_material (0|1), reserved]`.
     pub pass_flags: [f32; 4],
+    /// Column-major object-to-world matrix (`IDENTITY` for world-space tessellated buffers).
+    pub model_matrix: [[f32; 4]; 4],
+    /// Inverse-transpose upper 3×3 matrix padded to 4×4 for lit normal transformation.
+    pub normal_matrix: [[f32; 4]; 4],
 }
 
-const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 64);
+const _: () = assert!(core::mem::size_of::<LineDrawUniform>() == 192);
+
+const IDENTITY_COLS: [[f32; 4]; 4] = [
+    [1.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
 
 fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() { value } else { fallback }
@@ -39,11 +51,39 @@ impl Default for LineDrawUniform {
             render_params: [0.0, 1.0, 0.0, 1.0],
             mode_flags: [0.5, 0.0, 0.0, 0.0],
             pass_flags: [0.0, 0.0, 0.0, 0.0],
+            model_matrix: IDENTITY_COLS,
+            normal_matrix: IDENTITY_COLS,
         }
     }
 }
 
 impl LineDrawUniform {
+    /// Applies a GPU-side `model_matrix` and derives its sanitized inverse-transpose
+    /// `normal_matrix` (falling back to identity for singular or non-finite matrices).
+    #[must_use]
+    pub fn with_transform(mut self, model_matrix: glam::Mat4) -> Self {
+        if model_matrix == glam::Mat4::IDENTITY || !model_matrix.is_finite() {
+            self.model_matrix = IDENTITY_COLS;
+            self.normal_matrix = IDENTITY_COLS;
+            return self;
+        }
+        let m3 = glam::Mat3::from_mat4(model_matrix);
+        let det = m3.determinant();
+        let n_cols = if det.is_finite() && det.abs() > 1e-10 {
+            let inv_t = m3.inverse().transpose();
+            [
+                inv_t.x_axis.extend(0.0).to_array(),
+                inv_t.y_axis.extend(0.0).to_array(),
+                inv_t.z_axis.extend(0.0).to_array(),
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        } else {
+            IDENTITY_COLS
+        };
+        self.model_matrix = model_matrix.to_cols_array_2d();
+        self.normal_matrix = n_cols;
+        self
+    }
     /// Constructs a sanitized GPU uniform from `line`, frame `elapsed_time`, and whether an
     /// active ECS `PbrMaterial` is bound for lit shading.
     #[must_use]
@@ -79,6 +119,8 @@ impl LineDrawUniform {
                 f32::from(u8::from(has_pbr_material)),
                 0.0,
             ],
+            model_matrix: IDENTITY_COLS,
+            normal_matrix: IDENTITY_COLS,
         }
     }
 }
@@ -363,7 +405,7 @@ const LINE_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
     wgpu::VertexAttribute {
         offset: 28,
         shader_location: 3,
-        format: wgpu::VertexFormat::Snorm16x2,
+        format: wgpu::VertexFormat::Float16x2,
     },
 ];
 

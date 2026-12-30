@@ -14,7 +14,7 @@ struct LineVertexInput {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) sdf_edge_packed: vec2<f32>,
+    @location(3) sdf_edge: vec2<f32>,
 }
 
 struct LineLightingInput {
@@ -42,21 +42,22 @@ struct LineLitOutput {
 @vertex
 fn vs_unlit(v: LineVertexInput) -> LineUnlitOutput {
     var out: LineUnlitOutput;
-    out.clip_position = camera.view_proj * vec4<f32>(v.position, 1.0);
+    let world_pos = line_u.model_matrix * vec4<f32>(v.position, 1.0);
+    out.clip_position = camera.view_proj * world_pos;
     out.color = v.color;
     out.uv = v.uv;
-    out.sdf_edge = v.sdf_edge_packed * LINE_SDF_PACK_SCALE;
+    out.sdf_edge = v.sdf_edge;
     return out;
 }
 
 @fragment
 fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
     let scrolled_uv = line_scrolled_uv(in.uv);
-    let edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
+    let edge_alpha = select(line_sdf_edge_alpha(in.sdf_edge), 1.0, line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5);
     let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
 
     if line_u.pass_flags.y > 0.5
-        && (base_sample.a * in.color.a * edge_alpha) < max(line_u.mode_flags.x, 0.01)
+        && (base_sample.a * in.color.a * line_sdf_edge_alpha(in.sdf_edge)) < max(line_u.mode_flags.x, 0.01)
     {
         discard;
     }
@@ -69,13 +70,16 @@ fn fs_unlit(in: LineUnlitOutput) -> @location(0) vec4<f32> {
 @vertex
 fn vs_lit(v: LineVertexInput, l: LineLightingInput) -> LineLitOutput {
     var out: LineLitOutput;
-    out.clip_position = camera.view_proj * vec4<f32>(v.position, 1.0);
+    let world_pos = (line_u.model_matrix * vec4<f32>(v.position, 1.0)).xyz;
+    out.clip_position = camera.view_proj * vec4<f32>(world_pos, 1.0);
     out.color = v.color;
     out.uv = v.uv;
-    out.sdf_edge = v.sdf_edge_packed * LINE_SDF_PACK_SCALE;
-    out.world_pos = v.position;
-    out.world_normal = line_safe_normalize(l.normal.xyz, vec3<f32>(0.0, 0.0, 1.0));
-    let t_dir = line_safe_normalize(l.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+    out.sdf_edge = v.sdf_edge;
+    out.world_pos = world_pos;
+    let n_ws = (line_u.normal_matrix * vec4<f32>(l.normal.xyz, 0.0)).xyz;
+    let t_ws = (line_u.model_matrix * vec4<f32>(l.tangent.xyz, 0.0)).xyz;
+    out.world_normal = line_safe_normalize(n_ws, vec3<f32>(0.0, 0.0, 1.0));
+    let t_dir = line_safe_normalize(t_ws, vec3<f32>(1.0, 0.0, 0.0));
     out.world_tangent = vec4<f32>(t_dir, select(-1.0, 1.0, l.tangent.w >= 0.0));
     return out;
 }
@@ -210,7 +214,8 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
         scrolled_uv * material.uv_tiling_offset.xy + material.uv_tiling_offset.zw,
         has_mat,
     );
-    let edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
+    let sdf_edge_alpha = line_sdf_edge_alpha(in.sdf_edge);
+    let edge_alpha = select(sdf_edge_alpha, 1.0, line_u.pass_flags.x > 0.5 && line_u.pass_flags.y <= 0.5);
     let base_sample = textureSample(line_texture, line_sampler, scrolled_uv);
     let normal_sample = textureSample(t_normal, line_sampler, pbr_uv).xyz * 2.0 - vec3<f32>(1.0);
     let mr_sample = textureSample(t_metallic_roughness, line_sampler, pbr_uv);
@@ -218,7 +223,7 @@ fn fs_lit(in: LineLitOutput, @builtin(front_facing) is_front: bool) -> @location
     let ao_sample = textureSample(t_ao, line_sampler, pbr_uv).r;
 
     if line_u.pass_flags.y > 0.5
-        && (base_sample.a * in.color.a * edge_alpha) < max(line_u.mode_flags.x, 0.01)
+        && (base_sample.a * in.color.a * sdf_edge_alpha) < max(line_u.mode_flags.x, 0.01)
     {
         discard;
     }

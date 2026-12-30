@@ -4,8 +4,6 @@
 // Depth-only and alpha-tested cutout ShadowDepth shader for LineRenderer ribbons.
 // Matches ae_pbr::ShadowSystem light_space_bgl_vs at @group(0).
 
-const LINE_SHADOW_SDF_PACK_SCALE: f32 = 2.0;
-
 struct CascadeUniform {
     matrix: mat4x4<f32>,
 }
@@ -19,6 +17,10 @@ struct LineShadowUniform {
     mode_flags: vec4<f32>,
     // x: is_opaque_or_cutout, y: is_cutout, z: has_pbr_material, w: reserved
     pass_flags: vec4<f32>,
+    // Object-to-world transform for GPU-side static LineSpace::Local ribbons.
+    model_matrix: mat4x4<f32>,
+    // Inverse-transpose upper 3x3 padded to mat4x4 (layout parity with LineDrawUniform).
+    normal_matrix: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> cascade: CascadeUniform;
@@ -31,7 +33,7 @@ struct LineShadowVertexInput {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) sdf_edge_packed: vec2<f32>,
+    @location(3) sdf_edge: vec2<f32>,
 }
 
 struct LineShadowCutoutOutput {
@@ -43,15 +45,17 @@ struct LineShadowCutoutOutput {
 
 @vertex
 fn vs_line_shadow(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return cascade.matrix * vec4<f32>(position, 1.0);
+    let world_pos = line_u.model_matrix * vec4<f32>(position, 1.0);
+    return cascade.matrix * world_pos;
 }
 
 @vertex
 fn vs_line_shadow_cutout(v: LineShadowVertexInput) -> LineShadowCutoutOutput {
     var out: LineShadowCutoutOutput;
-    out.clip_position = cascade.matrix * vec4<f32>(v.position, 1.0);
+    let world_pos = line_u.model_matrix * vec4<f32>(v.position, 1.0);
+    out.clip_position = cascade.matrix * world_pos;
     out.uv = v.uv;
-    out.sdf_edge = v.sdf_edge_packed * LINE_SHADOW_SDF_PACK_SCALE;
+    out.sdf_edge = v.sdf_edge;
     out.vertex_alpha = v.color.a;
     return out;
 }

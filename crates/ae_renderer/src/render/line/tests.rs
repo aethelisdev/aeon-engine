@@ -8,7 +8,7 @@
 use super::*;
 use ae_camera::CameraUniform;
 use ae_light::{LightSpaceUniform, LightUniform};
-use ae_line::{LineLightingVertex, LineVertex, SDF_EDGE_PACK_SCALE};
+use ae_line::{LineLightingVertex, LineVertex};
 use ae_pbr::{
     PBR_DEPTH_FORMAT, PbrGlobalConfigUniform, PbrMaterialUniform, ReflectionProbeUniform,
 };
@@ -112,18 +112,28 @@ fn test_all_builtin_line_wgsl_variants_validate_with_naga_and_match_abi() {
 }
 
 #[test]
-fn test_wgsl_sdf_scale_constant_matches_ae_line() {
-    let expected = format!("const LINE_SDF_PACK_SCALE: f32 = {SDF_EDGE_PACK_SCALE:.1};");
-    let expected_shadow =
-        format!("const LINE_SHADOW_SDF_PACK_SCALE: f32 = {SDF_EDGE_PACK_SCALE:.1};");
-    assert!(build_line_shader_source(LineDepthMode::SingleSample).contains(&expected));
-    assert!(LINE_SHADOW_SHADER_SOURCE.contains(&expected_shadow));
+fn test_msaa_depth_shader_takes_min_across_all_samples() {
+    let msaa_src = build_line_shader_source(LineDepthMode::Multisampled);
+    assert!(msaa_src.contains("textureNumSamples(scene_depth_ms)"));
+    assert!(msaa_src.contains("min(closest, textureLoad(scene_depth_ms, px, i32(s)))"));
+    assert!(!msaa_src.contains("LINE_SDF_PACK_SCALE"));
+    assert!(!LINE_SHADOW_SHADER_SOURCE.contains("LINE_SHADOW_SDF_PACK_SCALE"));
 }
 
 #[test]
 fn test_uniform_abi_and_vertex_layouts_match_cpu_structs() {
-    assert_eq!(core::mem::size_of::<LineDrawUniform>(), 64);
+    assert_eq!(core::mem::size_of::<LineDrawUniform>(), 192);
     assert_eq!(core::mem::size_of::<LineDrawUniform>() % 16, 0);
+
+    let u = LineDrawUniform::default()
+        .with_transform(glam::Mat4::from_scale(glam::Vec3::new(2.0, 4.0, 1.0)));
+    assert_eq!(u.normal_matrix[0][0], 0.5);
+    assert_eq!(u.normal_matrix[1][1], 0.25);
+    assert_eq!(u.normal_matrix[2][2], 1.0);
+    // Singular transform falls back cleanly to identity normal matrix.
+    let bad = LineDrawUniform::default().with_transform(glam::Mat4::from_scale(glam::Vec3::ZERO));
+    assert_eq!(bad.normal_matrix[0][0], 1.0);
+    assert_eq!(bad.normal_matrix[1][1], 1.0);
 
     let v_layout = line_vertex_layout();
     assert_eq!(
@@ -131,7 +141,7 @@ fn test_uniform_abi_and_vertex_layouts_match_cpu_structs() {
         core::mem::size_of::<LineVertex>() as u64
     );
     assert_eq!(v_layout.attributes[1].format, wgpu::VertexFormat::Float16x4);
-    assert_eq!(v_layout.attributes[3].format, wgpu::VertexFormat::Snorm16x2);
+    assert_eq!(v_layout.attributes[3].format, wgpu::VertexFormat::Float16x2);
 
     let l_layout = line_lighting_vertex_layout();
     assert_eq!(

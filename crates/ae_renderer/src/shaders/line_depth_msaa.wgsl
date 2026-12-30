@@ -10,5 +10,12 @@ fn line_scene_depth_dimensions() -> vec2<i32> {
 }
 
 fn line_load_scene_depth(px: vec2<i32>) -> f32 {
-    return textureLoad(scene_depth_ms, px, 0);
+    // Standard-Z (CompareFunction::Less): select the closest depth sample across all MSAA
+    // sub-samples so silhouettes never leak background depth and produce 1 px bright edge halos.
+    let sample_count = textureNumSamples(scene_depth_ms);
+    var closest = textureLoad(scene_depth_ms, px, 0);
+    for (var s: u32 = 1u; s < sample_count; s = s + 1u) {
+        closest = min(closest, textureLoad(scene_depth_ms, px, i32(s)));
+    }
+    return closest;
 }

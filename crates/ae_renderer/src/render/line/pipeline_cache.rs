@@ -110,7 +110,10 @@ impl LinePipelineCache {
         );
         let shadow_opaque_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Line Shadow Opaque Pipeline Layout"),
-            bind_group_layouts: &[Some(external.light_space_vs_bgl)],
+            bind_group_layouts: &[
+                Some(external.light_space_vs_bgl),
+                Some(&layouts.shadow_uniform_bgl),
+            ],
             immediate_size: 0,
         });
         let shadow_cutout_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

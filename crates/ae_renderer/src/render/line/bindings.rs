@@ -57,18 +57,21 @@ pub struct LineBindGroupLayouts {
     pub draw_bgl_single: wgpu::BindGroupLayout,
     /// `@group(3)` layout for `msaa_samples > 1` (`texture_depth_multisampled_2d`).
     pub draw_bgl_msaa: wgpu::BindGroupLayout,
+    /// `@group(1)` layout for non-cutout opaque `ShadowDepth` passes (uniform transform only).
+    pub shadow_uniform_bgl: wgpu::BindGroupLayout,
     /// `@group(1)` layout for alpha-tested `ShadowDepth` cutout passes (no scene depth hazard).
     pub shadow_cutout_bgl: wgpu::BindGroupLayout,
 }
 
 impl LineBindGroupLayouts {
-    /// Allocates all three color-pass `@group(3)` layouts and the cutout shadow `@group(1)` layout.
+    /// Allocates all three color-pass `@group(3)` layouts and both shadow `@group(1)` layouts.
     #[must_use]
     pub fn new(device: &wgpu::Device) -> Self {
         Self {
             draw_bgl_no_depth: create_draw_bgl(device, LineDepthMode::Disabled),
             draw_bgl_single: create_draw_bgl(device, LineDepthMode::SingleSample),
             draw_bgl_msaa: create_draw_bgl(device, LineDepthMode::Multisampled),
+            shadow_uniform_bgl: create_shadow_uniform_bgl(device),
             shadow_cutout_bgl: create_shadow_cutout_bgl(device),
         }
     }
@@ -147,6 +150,13 @@ fn create_draw_bgl(device: &wgpu::Device, depth_mode: LineDepthMode) -> wgpu::Bi
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
         entries: &entries,
+    })
+}
+
+fn create_shadow_uniform_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("line_shadow_uniform_bind_group_layout"),
+        entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
     })
 }
 
@@ -369,6 +379,23 @@ pub struct LineShadowCutoutBindGroupDesc<'a> {
     pub albedo_view: &'a wgpu::TextureView,
     /// Filtering sampler matching `LineSamplerMode`.
     pub sampler: &'a wgpu::Sampler,
+}
+
+/// Creates a `@group(1)` uniform-only bind group for opaque `ShadowDepth` ribbon passes.
+#[must_use]
+pub fn create_line_shadow_uniform_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    line_uniform_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("line_shadow_uniform_bind_group"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: line_uniform_buffer.as_entire_binding(),
+        }],
+    })
 }
 
 /// Creates a `@group(1)` bind group for alpha-tested `ShadowDepth` ribbon passes.

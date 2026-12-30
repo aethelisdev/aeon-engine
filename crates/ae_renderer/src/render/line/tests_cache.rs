@@ -70,16 +70,24 @@ fn test_static_cache_key_canonicalizes_negative_zero_and_ignores_world_transform
     let mut local_line = LineRenderer::default();
     local_line.set_space(LineSpace::Local);
     local_line.set_alignment(LineAlignment::FixedNormal([0.0, 1.0, 0.0]));
+    local_line.scale_width_with_transform = false;
     let m_pos = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.0));
-    let m_neg = Mat4::from_translation(Vec3::new(-0.0, -0.0, -0.0));
+    let m_moved = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0));
+    // Rigid moves keep the exact same static key (GPU model_matrix handles translation/rotation).
     assert_eq!(
         LineStaticCacheKey::from_line(7, &local_line, m_pos),
-        LineStaticCacheKey::from_line(7, &local_line, m_neg)
+        LineStaticCacheKey::from_line(7, &local_line, m_moved)
     );
-    let m_moved = Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0));
+    // Uniform scale also keeps the exact same GPU local-space key.
+    assert_eq!(
+        LineStaticCacheKey::from_line(7, &local_line, m_pos),
+        LineStaticCacheKey::from_line(7, &local_line, Mat4::from_scale(Vec3::splat(2.0)))
+    );
+    // Non-uniform scale with scale_width_with_transform == false falls back to world-space baking.
+    let m_non_uniform = Mat4::from_scale(Vec3::new(3.0, 1.0, 1.0));
     assert_ne!(
         LineStaticCacheKey::from_line(7, &local_line, m_pos),
-        LineStaticCacheKey::from_line(7, &local_line, m_moved)
+        LineStaticCacheKey::from_line(7, &local_line, m_non_uniform)
     );
 }
 
@@ -214,9 +222,10 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
     assert_eq!(cache.stats().static_hits, 1);
     assert_eq!(cache.stats().static_bytes_uploaded, 0);
 
-    // Moving Local entity invalidates key while reusing the single resident slot (no leak).
+    // Moving Local entity keeps 100% cache hit (0.00 ms CPU tessellation, 0 B vertex upload)
+    // because GPU model_matrix handles rigid/uniform transforms.
     cache.begin_frame();
-    let _ = cache.prepare_entry(
+    let moved_entry = cache.prepare_entry(
         &device,
         &queue,
         &LinePrepareDesc {
@@ -228,6 +237,27 @@ fn test_gpu_mesh_cache_hits_local_invalidation_view_isolation_and_csm_shadows() 
             force_lighting: false,
         },
     );
+    assert!(moved_entry.is_local_space);
+    assert_eq!(cache.stats().static_hits, 1);
+    assert_eq!(cache.stats().static_bytes_uploaded, 0);
+    assert_eq!(cache.static_len(), 1);
+
+    // Non-uniform scale with scale_width_with_transform == false falls back cleanly to world bake.
+    static_local.scale_width_with_transform = false;
+    cache.begin_frame();
+    let non_uniform_entry = cache.prepare_entry(
+        &device,
+        &queue,
+        &LinePrepareDesc {
+            entity_id: 1,
+            view_id: LineViewId::Main,
+            line: &static_local,
+            world_matrix: Mat4::from_scale(Vec3::new(3.0, 1.0, 1.0)),
+            view: &view_main,
+            force_lighting: false,
+        },
+    );
+    assert!(!non_uniform_entry.is_local_space);
     assert_eq!(cache.stats().static_misses, 1);
     assert_eq!(cache.static_len(), 1);
 

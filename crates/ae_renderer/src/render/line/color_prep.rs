@@ -23,10 +23,10 @@ use crate::asset::{AssetHandle, AssetStorage, ShaderAsset};
 use crate::render::resources::PbrFallbackTextures;
 use crate::render::types::TextureAsset;
 use ae_camera::{Camera, ProjectionMode};
-use ae_line::{LineProjection, LineViewParams};
+use ae_line::{LineProjection, LineViewParams, transform_aabb};
 use ae_pbr::PbrMaterialUniform;
 use ae_plugin_api::LineLightingMode;
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -328,15 +328,24 @@ pub fn prepare_line_color_draws(
         if entry.index_count == 0 {
             continue;
         }
+        let (gpu_model, world_aabb) = if entry.is_local_space {
+            (
+                item.world_matrix,
+                transform_aabb(entry.aabb, item.world_matrix),
+            )
+        } else {
+            (Mat4::IDENTITY, entry.aabb)
+        };
         let (linear_distance, sort_key) = resolve_line_draw_sort_key(
-            entry.aabb.center(),
+            world_aabb.center(),
             ctx.view_params.camera_pos,
             item.line.sorting_fudge,
         );
 
         let mat_ref = item.pbr_material.as_ref();
         let line_uniform =
-            LineDrawUniform::from_component(&item.line, ctx.elapsed_time, mat_ref.is_some());
+            LineDrawUniform::from_component(&item.line, ctx.elapsed_time, mat_ref.is_some())
+                .with_transform(gpu_model);
         let line_u_buf = upsert_cached_uniform(
             &mut scratch.line_uniform_buffers,
             ctx.device,

@@ -5,7 +5,6 @@
 // for LineRenderer ribbon pipelines. Keep struct layouts byte-identical to Rust definitions.
 
 const LINE_PI: f32 = 3.14159265359;
-const LINE_SDF_PACK_SCALE: f32 = 2.0;
 const LINE_INV_SQRT2: f32 = 0.70710678;
 
 const LINE_FEATURE_IBL: u32 = 1u;
@@ -90,6 +89,10 @@ struct LineDrawUniform {
     mode_flags: vec4<f32>,
     // x: is_opaque_or_cutout, y: is_cutout, z: has_pbr_material, w: reserved
     pass_flags: vec4<f32>,
+    // Object-to-world transform for GPU-side static LineSpace::Local ribbons.
+    model_matrix: mat4x4<f32>,
+    // Inverse-transpose upper 3x3 padded to mat4x4 for lit normals under uniform/affine transforms.
+    normal_matrix: mat4x4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
@@ -148,6 +151,9 @@ fn line_linearize_view_z(uv: vec2<f32>, depth: f32) -> f32 {
 }
 
 fn line_depth_fade_factor(frag_pos: vec4<f32>) -> f32 {
+    if line_u.pass_flags.x > 0.5 {
+        return 1.0;
+    }
     let fade_dist = line_u.render_params.z;
     if fade_dist <= 1e-5 {
         return 1.0;

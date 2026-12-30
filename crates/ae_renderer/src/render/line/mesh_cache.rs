@@ -12,7 +12,8 @@
 //! CSM shadow cascade never clobber one another.
 
 use ae_line::{
-    LineAabb, LineScratchBuffer, LineViewParams, ribbon_input_from_component, tessellate_ribbon,
+    LineAabb, LineScratchBuffer, LineViewParams, can_use_gpu_local_transform,
+    ribbon_input_from_component, tessellate_ribbon,
 };
 use ae_plugin_api::{LineLightingMode, LineRenderer, LineSpace};
 use glam::Mat4;
@@ -46,16 +47,27 @@ pub struct LineStaticCacheKey {
 }
 
 impl LineStaticCacheKey {
-    /// Builds a canonicalized static cache key, zeroing `-0.0` bits and ignoring entity
-    /// transforms when `line.space == LineSpace::World`.
+    /// Builds a canonicalized static cache key.
+    ///
+    /// `LineSpace::World` ribbons and GPU-transformable `LineSpace::Local` ribbons (rigid,
+    /// rotating, uniformly scaled, or `scale_width_with_transform == true`) zero out
+    /// `world_matrix_bits` so moving entities keep 100% cache hits (`0.00 ms` CPU tessellation).
+    /// Non-uniformly scaled `Local` ribbons with `scale_width_with_transform == false` still
+    /// bake world-space positions keyed on canonicalized `world_matrix_bits`.
     #[must_use]
     pub fn from_line(entity_id: u64, line: &LineRenderer, world_matrix: Mat4) -> Self {
-        let world_matrix_bits = match line.space {
-            LineSpace::World => [0u32; 16],
-            LineSpace::Local => world_matrix.to_cols_array().map(|f| {
+        let world_matrix_bits = if line.space == LineSpace::World
+            || can_use_gpu_local_transform(
+                line.space,
+                world_matrix,
+                line.scale_width_with_transform,
+            ) {
+            [0u32; 16]
+        } else {
+            world_matrix.to_cols_array().map(|f| {
                 let bits = f.to_bits();
                 if (bits & 0x7fff_ffff) == 0 { 0 } else { bits }
-            }),
+            })
         };
         Self {
             entity_id,
@@ -86,8 +98,11 @@ pub struct LineGpuBuffers {
     pub index_count: u32,
     /// Active vertex count stored in `vertex_buffer` (used for accurate draw telemetry).
     pub vertex_count: u32,
-    /// World-space AABB enclosing the tessellated ribbon (used for sorting & culling).
+    /// World-space (or local-space when `is_local_space` is `true`) AABB enclosing the ribbon.
     pub aabb: LineAabb,
+    /// True when vertex positions/normals are stored in entity local space and require
+    /// `LineDrawUniform::model_matrix` on the GPU.
+    pub is_local_space: bool,
     /// Monotonic frame stamp for idle eviction via [`LineMeshCache::prune_stale`].
     pub last_used_frame: u64,
 }
@@ -97,6 +112,7 @@ impl LineGpuBuffers {
         device: &wgpu::Device,
         scratch: &LineScratchBuffer,
         aabb: LineAabb,
+        is_local_space: bool,
         frame: u64,
     ) -> Self {
         let v_bytes: &[u8] = bytemuck::cast_slice(&scratch.vertices);
@@ -143,6 +159,7 @@ impl LineGpuBuffers {
             index_count: scratch.indices.len() as u32,
             vertex_count: scratch.vertices.len() as u32,
             aabb,
+            is_local_space,
             last_used_frame: frame,
         }
     }
@@ -153,6 +170,7 @@ impl LineGpuBuffers {
         queue: &wgpu::Queue,
         scratch: &LineScratchBuffer,
         aabb: LineAabb,
+        is_local_space: bool,
         frame: u64,
     ) -> u64 {
         let mut uploaded = 0u64;
@@ -206,7 +224,9 @@ impl LineGpuBuffers {
             self.lighting_capacity_bytes = 0;
         }
         self.index_count = scratch.indices.len() as u32;
+        self.vertex_count = scratch.vertices.len() as u32;
         self.aabb = aabb;
+        self.is_local_space = is_local_space;
         self.last_used_frame = frame;
         uploaded
     }
@@ -391,10 +411,20 @@ impl LineMeshCache {
                 }
             }
 
+            let use_gpu_local = can_use_gpu_local_transform(
+                desc.line.space,
+                desc.world_matrix,
+                desc.line.scale_width_with_transform,
+            );
+            let tess_matrix = if use_gpu_local {
+                Mat4::IDENTITY
+            } else {
+                desc.world_matrix
+            };
             let stats = tessellate_ribbon(
                 &ribbon_input_from_component(
                     desc.line,
-                    desc.world_matrix,
+                    tess_matrix,
                     wants_lighting.then_some(LineLightingMode::Lit),
                 ),
                 desc.view,
@@ -416,6 +446,7 @@ impl LineMeshCache {
                     queue,
                     &self.scratch,
                     stats.aabb,
+                    use_gpu_local,
                     self.frame_index,
                 );
                 self.static_entries.insert(key, buf);
@@ -425,6 +456,7 @@ impl LineMeshCache {
                     device,
                     &self.scratch,
                     stats.aabb,
+                    use_gpu_local,
                     self.frame_index,
                 );
                 let bytes = (core::mem::size_of_val(self.scratch.vertices.as_slice())
@@ -461,6 +493,7 @@ impl LineMeshCache {
                 queue,
                 &self.scratch,
                 tess_stats.aabb,
+                false,
                 self.frame_index,
             );
         } else {
@@ -468,6 +501,7 @@ impl LineMeshCache {
                 device,
                 &self.scratch,
                 tess_stats.aabb,
+                false,
                 self.frame_index,
             );
             self.dynamic_entries.insert(dyn_key, entry);

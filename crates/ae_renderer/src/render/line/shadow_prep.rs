@@ -5,7 +5,8 @@
 //! for [`ae_plugin_api::LineRenderer`] ribbons.
 
 use super::bindings::{
-    LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group, upsert_cached_uniform,
+    LineShadowCutoutBindGroupDesc, create_line_shadow_cutout_bind_group,
+    create_line_shadow_uniform_bind_group, upsert_cached_uniform,
 };
 use super::mesh_cache::{LineMeshCache, LinePrepareDesc, LineViewId};
 use super::pipeline_cache::LinePipelineCache;
@@ -13,7 +14,7 @@ use super::uniforms::{LineDrawUniform, LinePipelineKey, LineSamplerMode};
 use crate::asset::{AssetHandle, AssetStorage};
 use crate::render::resources::PbrFallbackTextures;
 use crate::render::types::TextureAsset;
-use ae_line::{LineProjection, LineViewParams};
+use ae_line::{LineProjection, LineViewParams, can_use_gpu_local_transform};
 use ae_pbr::ShadowCascadePass;
 use ae_plugin_api::{Hidden, LineRenderer, PbrMaterial};
 use glam::{Mat4, Vec3};
@@ -181,7 +182,8 @@ type CutoutBgKey = (u64, Option<AssetHandle>, u64, LineSamplerMode);
 pub struct LineShadowPrepScratch {
     /// Per-cascade prepared draw lists (`[cascade_0 ..= cascade_3]`).
     pub cascade_draws: [Vec<LineShadowDraw>; 4],
-    cutout_uniform_buffers: HashMap<u64, (wgpu::Buffer, LineDrawUniform, u64)>,
+    shadow_uniform_buffers: HashMap<u64, (wgpu::Buffer, LineDrawUniform, u64)>,
+    opaque_uniform_bgs: HashMap<u64, (wgpu::BindGroup, u64)>,
     cutout_bind_groups: HashMap<CutoutBgKey, (wgpu::BindGroup, u64)>,
     frame_index: u64,
 }
@@ -205,18 +207,20 @@ impl LineShadowPrepScratch {
     /// Evicts cutout shadow uniform buffers and bind groups unused for more than `max_idle_frames`.
     pub fn prune_stale(&mut self, max_idle_frames: u64) {
         let now = self.frame_index;
-        self.cutout_uniform_buffers
+        self.shadow_uniform_buffers
             .retain(|_, (_, _, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
+        self.opaque_uniform_bgs
+            .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
         self.cutout_bind_groups
             .retain(|_, (_, stamp)| now.saturating_sub(*stamp) <= max_idle_frames);
     }
 
-    /// Returns the number of cached cutout uniform buffers and bind groups (test inspection).
+    /// Returns the number of cached shadow uniform buffers and cutout bind groups (test inspection).
     #[cfg(test)]
     #[must_use]
     pub fn cutout_cache_counts(&self) -> (usize, usize) {
         (
-            self.cutout_uniform_buffers.len(),
+            self.shadow_uniform_buffers.len(),
             self.cutout_bind_groups.len(),
         )
     }
@@ -270,21 +274,34 @@ pub fn prepare_line_shadow_draws(
         };
         let is_cutout = item.line.render_mode.cutout_threshold().is_some();
         let sampler_mode = LineSamplerMode::from_component(&item.line);
-        let uniform = LineDrawUniform::from_component(&item.line, ctx.elapsed_time, false);
+        let use_gpu_local = item.line.is_static_cacheable()
+            && can_use_gpu_local_transform(
+                item.line.space,
+                item.world_matrix,
+                item.line.scale_width_with_transform,
+            );
+        let gpu_model = if use_gpu_local {
+            item.world_matrix
+        } else {
+            Mat4::IDENTITY
+        };
+        let uniform = LineDrawUniform::from_component(&item.line, ctx.elapsed_time, false)
+            .with_transform(gpu_model);
         let _ = ctx
             .pipelines
             .get_or_create(ctx.device, pipeline_key, None, ctx.shaders);
 
+        let u_buf = upsert_cached_uniform(
+            &mut scratch.shadow_uniform_buffers,
+            ctx.device,
+            ctx.queue,
+            item.entity_id,
+            uniform,
+            now,
+            "Line Shadow Uniform",
+        );
+
         if is_cutout {
-            let u_buf = upsert_cached_uniform(
-                &mut scratch.cutout_uniform_buffers,
-                ctx.device,
-                ctx.queue,
-                item.entity_id,
-                uniform,
-                now,
-                "Line Shadow Cutout Uniform",
-            );
             let tex_rev = item
                 .line
                 .texture
@@ -309,6 +326,20 @@ pub fn prepare_line_shadow_draws(
                             albedo_view,
                             sampler: ctx.pipelines.samplers.get(sampler_mode),
                         },
+                    );
+                    slot.insert((bg, now));
+                }
+            }
+        } else {
+            match scratch.opaque_uniform_bgs.entry(item.entity_id) {
+                Entry::Occupied(mut occ) => {
+                    occ.get_mut().1 = now;
+                }
+                Entry::Vacant(slot) => {
+                    let bg = create_line_shadow_uniform_bind_group(
+                        ctx.device,
+                        &ctx.pipelines.layouts.shadow_uniform_bgl,
+                        u_buf,
                     );
                     slot.insert((bg, now));
                 }
@@ -388,7 +419,7 @@ pub fn record_line_shadow_draws_for_cascade<'a>(
         let Some(pipeline) = pipelines.get_builtin(draw.pipeline_key) else {
             continue;
         };
-        let cutout_bg = if draw.is_cutout {
+        let group1_bg = if draw.is_cutout {
             let tex_rev = draw
                 .texture
                 .and_then(|h| textures.get(h).map(|t| t.revision))
@@ -398,13 +429,16 @@ pub fn record_line_shadow_draws_for_cascade<'a>(
                 .get(&(draw.entity_id, draw.texture, tex_rev, draw.sampler_mode))
                 .map(|(bg, _)| bg)
         } else {
-            None
+            scratch
+                .opaque_uniform_bgs
+                .get(&draw.entity_id)
+                .map(|(bg, _)| bg)
         };
         cascade_pass.draw_indexed_with_pipeline(
             pipeline,
             entry.vertex_buffer.slice(..),
             entry.index_buffer.slice(..),
-            cutout_bg,
+            group1_bg,
             entry.index_count,
         );
     }

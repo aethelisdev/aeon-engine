@@ -740,7 +740,13 @@ fn test_gpu_lit_shadow_depth_and_msaa4_depth_fade_execute_cleanly() {
             ..Default::default()
         });
         pass.set_bind_group(0, &shadow.shadow_pass_bind_groups[0], &[]);
+        let opaque_shadow_bg = create_line_shadow_uniform_bind_group(
+            &device,
+            &cache.layouts.shadow_uniform_bgl,
+            &line_u_buf,
+        );
         pass.set_pipeline(cache.get_builtin(shadow_key).expect("shadow cached"));
+        pass.set_bind_group(1, &opaque_shadow_bg, &[]);
         pass.set_vertex_buffer(0, vbuf.slice(..));
         pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..6, 0, 0..1);

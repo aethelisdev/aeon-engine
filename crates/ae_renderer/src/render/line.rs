@@ -21,7 +21,8 @@ pub mod uniforms;
 pub use bindings::{
     LineBindGroupLayouts, LineDrawBindGroupDesc, LineMaterialTextures, LineSamplers,
     LineShadowCutoutBindGroupDesc, create_line_draw_bind_group,
-    create_line_shadow_cutout_bind_group, resolve_line_pbr_material_uniform,
+    create_line_shadow_cutout_bind_group, create_line_shadow_uniform_bind_group,
+    resolve_line_pbr_material_uniform,
 };
 pub use color_prep::{
     LineColorDraw, LineColorPrepContext, LineColorPrepScratch, LineDepthTargetKey,
