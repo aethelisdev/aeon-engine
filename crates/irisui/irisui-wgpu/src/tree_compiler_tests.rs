@@ -841,3 +841,65 @@ fn test_patch_dirty_boundaries_steady_state_zero_capacity_churn_over_100_frames(
     assert_eq!(cmd_list.boundary_slices.capacity(), steady_slice_cap);
     assert_eq!(cmd_list.commands.capacity(), steady_cmd_cap);
 }
+
+#[test]
+fn test_layer_command_ranges_partition_content_and_popup_with_isolated_scissors() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root node");
+    if let Some(n) = tree.get_mut(root) {
+        n.computed_rect = Rect::new(0.0, 0.0, 800.0, 600.0);
+    }
+
+    let scroll = tree.create_node();
+    tree.add_child(root, scroll).expect("attach scroll");
+    if let Some(n) = tree.get_mut(scroll) {
+        n.computed_rect = Rect::new(10.0, 10.0, 400.0, 300.0);
+        n.layer = UiLayer::Content;
+        n.style = Style::new().background(Color::BLUE).clip_children(true);
+    }
+
+    let row = tree.create_node();
+    tree.add_child(scroll, row).expect("attach row");
+    if let Some(n) = tree.get_mut(row) {
+        n.computed_rect = Rect::new(20.0, 20.0, 200.0, 30.0);
+        n.layer = UiLayer::Content;
+        n.style = Style::new().background(Color::GREEN);
+    }
+
+    let popup = tree.create_node();
+    tree.add_child(scroll, popup).expect("attach popup");
+    if let Some(n) = tree.get_mut(popup) {
+        n.computed_rect = Rect::new(100.0, 80.0, 260.0, 120.0);
+        n.layer = UiLayer::Popup;
+        n.role = WidgetRole::DropdownPopup;
+        n.style = Style::new().background(Color::BLACK);
+    }
+
+    let mut scratch = TreeCompilerScratch::new();
+    let mut cmd_list = DrawCommandList::new();
+    compile_tree_draw_commands_with_scratch(
+        &tree,
+        root,
+        &mut TreeCompilerOptions::new().with_clip(Some(Rect::new(0.0, 0.0, 400.0, 300.0))),
+        &mut scratch,
+        &mut cmd_list,
+    );
+
+    let content_range = &cmd_list.layer_command_ranges[UiLayer::Content.index()];
+    let popup_range = &cmd_list.layer_command_ranges[UiLayer::Popup.index()];
+    assert!(!content_range.is_empty());
+    assert!(!popup_range.is_empty());
+    assert!(
+        content_range.end <= popup_range.start,
+        "Content commands ({content_range:?}) must finish before Popup commands ({popup_range:?})"
+    );
+    assert!(
+        matches!(
+            cmd_list.commands[content_range.end - 1],
+            crate::DrawCommand::ResetScissor
+        ),
+        "Content layer with scissor must reset scissor within its own command range"
+    );
+    assert_eq!(popup_range.end, cmd_list.commands.len());
+    assert!(cmd_list.layer_command_ranges[UiLayer::Modal.index()].is_empty());
+}

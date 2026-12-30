@@ -404,6 +404,25 @@ impl IrisRenderer {
         screen_size: (u32, u32),
         mode: CommandListRenderMode,
     ) {
+        self.render_command_list_range(
+            render_pass,
+            command_list,
+            screen_size,
+            mode,
+            0..command_list.commands.len(),
+        );
+    }
+
+    /// Executes a sub-range of sequential draw commands (e.g. one [`irisui_core::UiLayer`] slice)
+    /// using the specified [`CommandListRenderMode`].
+    pub fn render_command_list_range<'rp>(
+        &'rp self,
+        render_pass: &mut wgpu::RenderPass<'rp>,
+        command_list: &'rp crate::command::DrawCommandList,
+        screen_size: (u32, u32),
+        mode: CommandListRenderMode,
+        range: std::ops::Range<usize>,
+    ) {
         #[derive(Copy, Clone, PartialEq, Eq)]
         enum ActivePipeline {
             None,
@@ -415,8 +434,9 @@ impl IrisRenderer {
 
         let mut active_pipe = ActivePipeline::None;
         let mut active_scissor: Option<(u32, u32, u32, u32)> = None;
-        let commands = &command_list.commands;
-        let mut idx = 0;
+        let end_idx = range.end.min(command_list.commands.len());
+        let commands = &command_list.commands[..end_idx];
+        let mut idx = range.start.min(end_idx);
 
         while idx < commands.len() {
             match commands[idx] {

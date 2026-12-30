@@ -81,6 +81,8 @@ pub struct DrawCommandList {
     pub icon_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
     /// Slices of external texture quads mapped to invalidation boundaries for in-place patching.
     pub external_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
+    /// Per-[`irisui_core::UiLayer`] command index ranges enabling interleaved quad/text passes.
+    pub layer_command_ranges: [std::ops::Range<usize>; 6],
 }
 
 impl DrawCommandList {
@@ -100,6 +102,7 @@ impl DrawCommandList {
         self.texture_boundary_slices.clear();
         self.icon_boundary_slices.clear();
         self.external_boundary_slices.clear();
+        self.layer_command_ranges = std::array::from_fn(|_| 0..0);
     }
 
     #[inline]

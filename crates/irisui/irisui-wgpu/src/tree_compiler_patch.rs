@@ -68,46 +68,41 @@ pub fn compile_tree_draw_commands_with_scratch(
     populate_layer_commands(tree, root_id, &mut ctx, &mut scratch.layer_lists);
     output.clear();
 
-    let mut had_scissor = false;
-    if let Some(clip) = options.initial_clip {
-        let includes_base_layers = options
-            .layer_range
-            .is_none_or(|(min, _)| min < UiLayer::Modal);
-        if includes_base_layers {
+    for (layer_idx, list) in scratch.layer_lists.iter_mut().enumerate() {
+        if let Some((min_layer, max_layer)) = options.layer_range
+            && (layer_idx < min_layer.index() || layer_idx > max_layer.index())
+        {
+            output.layer_command_ranges[layer_idx] = 0..0;
+            continue;
+        }
+        if list.is_empty() {
+            output.layer_command_ranges[layer_idx] = 0..0;
+            continue;
+        }
+        let range_start = output.commands.len();
+        let mut layer_has_scissor = false;
+        if let Some(clip) = options.initial_clip
+            && layer_idx < UiLayer::Modal.index()
+        {
             let sx = clip.x.max(0.0).floor() as u32;
             let sy = clip.y.max(0.0).floor() as u32;
             let sw = clip.width.max(1.0).ceil() as u32;
             let sh = clip.height.max(1.0).ceil() as u32;
             output.push_scissor(sx, sy, sw, sh);
-            had_scissor = true;
-        }
-    }
-
-    for (layer_idx, list) in scratch.layer_lists.iter_mut().enumerate() {
-        if let Some((min_layer, max_layer)) = options.layer_range
-            && (layer_idx < min_layer.index() || layer_idx > max_layer.index())
-        {
-            continue;
-        }
-        if list.is_empty() {
-            continue;
-        }
-        if layer_idx >= UiLayer::Modal.index() && had_scissor {
-            output.push_reset_scissor();
-            had_scissor = false;
+            layer_has_scissor = true;
         }
         if list
             .commands
             .iter()
             .any(|c| matches!(c, DrawCommand::SetScissor { .. }))
         {
-            had_scissor = true;
+            layer_has_scissor = true;
         }
         output.append_drain(list);
-    }
-
-    if had_scissor {
-        output.push_reset_scissor();
+        if layer_has_scissor {
+            output.push_reset_scissor();
+        }
+        output.layer_command_ranges[layer_idx] = range_start..output.commands.len();
     }
 }
 

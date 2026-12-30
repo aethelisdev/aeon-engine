@@ -601,12 +601,18 @@ impl IrisSurfaceHost {
 
         let static_surface_dirty =
             self.needs_text_prepare || self.needs_full_quad_upload || tree.has_dirty_boundaries();
-        let action = self.surface_cache.state().resolve_frame_action(
-            self.last_frame_mode,
-            static_surface_dirty,
-            params.physical_screen_size,
-            zoom,
-        );
+        let has_overlay_layer = (irisui_core::UiLayer::Popup.index()..6)
+            .any(|idx| !self.command_list.layer_command_ranges[idx].is_empty());
+        let action = if has_overlay_layer {
+            SurfaceCacheFrameAction::DirectRender
+        } else {
+            self.surface_cache.state().resolve_frame_action(
+                self.last_frame_mode,
+                static_surface_dirty,
+                params.physical_screen_size,
+                zoom,
+            )
+        };
 
         match action {
             SurfaceCacheFrameAction::BlitCachedOnly => {
@@ -644,6 +650,7 @@ impl IrisSurfaceHost {
                         },
                         UiPassConfig {
                             logical_screen_size,
+                            physical_screen_size: params.physical_screen_size,
                             target_view: offscreen_view,
                             load_op: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
                             mode: CommandListRenderMode::StaticWithCutout,
@@ -685,6 +692,7 @@ impl IrisSurfaceHost {
                         },
                         UiPassConfig {
                             logical_screen_size,
+                            physical_screen_size: params.physical_screen_size,
                             target_view: params.target_view,
                             load_op: wgpu::LoadOp::Load,
                             mode: CommandListRenderMode::Full,
@@ -739,8 +747,8 @@ impl IrisSurfaceHost {
 
         if prepare_static && prepare_volatile {
             let (static_sec, volatile_sec) =
-                irisui_text::collect_split_text_sections_with_options(tree, &text_options);
-            txt_renderer.prepare_static(
+                irisui_text::collect_split_text_sections_by_layer_with_options(tree, &text_options);
+            txt_renderer.prepare_static_by_layer(
                 params.device,
                 params.queue,
                 text_system,
@@ -748,7 +756,7 @@ impl IrisSurfaceHost {
                 zoom,
                 &static_sec,
             );
-            txt_renderer.prepare_volatile(
+            txt_renderer.prepare_volatile_by_layer(
                 params.device,
                 params.queue,
                 text_system,
@@ -758,8 +766,9 @@ impl IrisSurfaceHost {
             );
         } else if prepare_static {
             text_options.volatility_filter = TextVolatilityFilter::StaticOnly;
-            let static_sec = irisui_text::collect_text_sections_with_options(tree, &text_options);
-            txt_renderer.prepare_static(
+            let static_sec =
+                irisui_text::collect_text_sections_by_layer_with_options(tree, &text_options);
+            txt_renderer.prepare_static_by_layer(
                 params.device,
                 params.queue,
                 text_system,
@@ -769,8 +778,9 @@ impl IrisSurfaceHost {
             );
         } else {
             text_options.volatility_filter = TextVolatilityFilter::VolatileOnly;
-            let volatile_sec = irisui_text::collect_text_sections_with_options(tree, &text_options);
-            txt_renderer.prepare_volatile(
+            let volatile_sec =
+                irisui_text::collect_text_sections_by_layer_with_options(tree, &text_options);
+            txt_renderer.prepare_volatile_by_layer(
                 params.device,
                 params.queue,
                 text_system,
@@ -847,14 +857,8 @@ impl IrisSurfaceHost {
     ) {
         let has_quads =
             !sources.command_list.commands.is_empty() || !sources.command_list.quads.is_empty();
-        let static_text = sources
-            .text_renderer
-            .map(LayeredTextRenderer::static_renderer);
-        let volatile_text = config
-            .include_volatile_text
-            .then_some(sources.text_renderer)
-            .flatten()
-            .map(LayeredTextRenderer::volatile_renderer);
+        let phys_w = config.physical_screen_size.0.max(1);
+        let phys_h = config.physical_screen_size.1.max(1);
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Iris UI Surface Render Pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -872,19 +876,24 @@ impl IrisSurfaceHost {
             multiview_mask: None,
         });
 
-        if has_quads {
-            sources.renderer.render_command_list_with_mode(
-                &mut render_pass,
-                sources.command_list,
-                config.logical_screen_size,
-                config.mode,
-            );
-        }
-        if let Some(txt) = static_text {
-            txt.render(&mut render_pass);
-        }
-        if let Some(volatile_txt) = volatile_text {
-            volatile_txt.render(&mut render_pass);
+        for layer_idx in 0..6 {
+            let range = sources.command_list.layer_command_ranges[layer_idx].clone();
+            if has_quads && !range.is_empty() {
+                sources.renderer.render_command_list_range(
+                    &mut render_pass,
+                    sources.command_list,
+                    config.logical_screen_size,
+                    config.mode,
+                    range,
+                );
+                render_pass.set_scissor_rect(0, 0, phys_w, phys_h);
+            }
+            if let Some(txt) = sources.text_renderer {
+                txt.render_static_layer(layer_idx, &mut render_pass);
+                if config.include_volatile_text {
+                    txt.render_volatile_layer(layer_idx, &mut render_pass);
+                }
+            }
         }
     }
 
@@ -929,12 +938,8 @@ impl IrisSurfaceHost {
 
         self.surface_cache.draw_blit_in_pass(&mut render_pass);
 
-        if let Some(volatile_txt) = self
-            .text_renderer
-            .as_ref()
-            .map(LayeredTextRenderer::volatile_renderer)
-        {
-            volatile_txt.render(&mut render_pass);
+        if let Some(txt) = self.text_renderer.as_ref() {
+            txt.render_all_volatile(&mut render_pass);
         }
     }
 }
@@ -947,6 +952,7 @@ struct SurfaceRenderSources<'a> {
 
 struct UiPassConfig<'a> {
     logical_screen_size: (u32, u32),
+    physical_screen_size: (u32, u32),
     target_view: &'a wgpu::TextureView,
     load_op: wgpu::LoadOp<wgpu::Color>,
     mode: CommandListRenderMode,
