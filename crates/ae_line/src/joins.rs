@@ -9,7 +9,7 @@
 
 use crate::half::{pack_hdr_rgba_f16, pack_sdf_edge};
 use crate::types::{LineAabb, LineScratchBuffer};
-use crate::vertex::{LineLightingVertex, LineVertex};
+use crate::vertex::{LineLightingVertex, LineUv1Vertex, LineVertex};
 use ae_plugin_api::{LineCapStyle, LineCornerStyle};
 use core::f32::consts::{FRAC_PI_2, PI};
 use glam::Vec3;
@@ -44,6 +44,9 @@ pub(crate) fn push_vertex(
         color_hdr_f16: pack_hdr_rgba_f16(color),
         uv,
         sdf_edge: pack_sdf_edge(sdf_edge),
+    });
+    scratch.uv1_vertices.push(LineUv1Vertex {
+        uv1: [scratch.current_u1, uv[1]],
     });
     if let Some((normal, tangent)) = lighting {
         scratch.lighting_vertices.push(LineLightingVertex {

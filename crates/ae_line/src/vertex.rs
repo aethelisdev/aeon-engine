@@ -36,5 +36,16 @@ pub struct LineLightingVertex {
     pub tangent_f16: [u16; 4],
 }
 
+/// Optional secondary UV vertex stream (`8` bytes) carrying independent `uv1` coordinates.
+///
+/// Kept in stream `2` so `LineVertex` remains `32` bytes and `LineLightingVertex` remains `16` bytes.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct LineUv1Vertex {
+    /// Secondary longitudinal and transverse texture coordinates (`8` B, un-scrolled).
+    pub uv1: [f32; 2],
+}
+
 const _: () = assert!(core::mem::size_of::<LineVertex>() == 32);
 const _: () = assert!(core::mem::size_of::<LineLightingVertex>() == 16);
+const _: () = assert!(core::mem::size_of::<LineUv1Vertex>() == 8);

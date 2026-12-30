@@ -4,10 +4,11 @@
 //! Input descriptors, projection metadata, world-space AABB, and reusable scratch buffers
 //! for allocation-free steady-state ribbon tessellation.
 
-use crate::vertex::{LineLightingVertex, LineVertex};
+use crate::vertex::{LineLightingVertex, LineUv1Vertex, LineVertex};
 use ae_plugin_api::{
-    LineAlignment, LineCapStyle, LineColorGradient, LineCornerStyle, LineLightingMode, LineSpace,
-    LineSubdivision, LineTextureMode, LineWidthCurve, LineWidthMode,
+    LineAlignment, LineCapStyle, LineColorGradient, LineCornerStyle, LineCrossSection,
+    LineLightingMode, LinePointAttributes, LineSpace, LineSubdivision, LineTextureMode,
+    LineTwistCurve, LineWidthCurve, LineWidthMode,
 };
 use glam::{Mat4, Vec3};
 
@@ -187,8 +188,16 @@ pub struct LineRibbonInput<'a> {
     pub cap_style: LineCapStyle,
     /// Longitudinal UV mapping strategy.
     pub texture_mode: LineTextureMode,
+    /// Secondary longitudinal UV1 mapping strategy.
+    pub uv1_mode: LineTextureMode,
     /// Curve subdivision strategy.
     pub subdivision: LineSubdivision,
+    /// Cross-section geometry swept along the spine.
+    pub cross_section: &'a LineCrossSection,
+    /// Optional per-control-point overrides parallel to `points`.
+    pub point_attributes: &'a [LinePointAttributes],
+    /// Global signed twist angle curve (radians) evaluated along `t ∈ [0.0, 1.0]`.
+    pub twist_curve: &'a LineTwistCurve,
 }
 
 /// Capacity-retaining scratch buffers reused across frames for zero steady-state heap allocation.
@@ -196,17 +205,25 @@ pub struct LineRibbonInput<'a> {
 pub struct LineScratchBuffer {
     pub(crate) sanitized_pts: Vec<Vec3>,
     pub(crate) spine_pts: Vec<Vec3>,
+    pub(crate) spine_src_t: Vec<f32>,
     pub(crate) arc_lengths: Vec<f32>,
     pub(crate) tangents: Vec<Vec3>,
     pub(crate) normals: Vec<Vec3>,
     pub(crate) sides: Vec<Vec3>,
+    pub(crate) twist_rads: Vec<f32>,
     pub(crate) half_widths: Vec<f32>,
     pub(crate) colors: Vec<[f32; 4]>,
     pub(crate) u_coords: Vec<f32>,
+    pub(crate) uv1_coords: Vec<f32>,
+    pub(crate) adaptive_stack: Vec<(f32, f32, u8)>,
+    pub(crate) profile_scratch: Vec<[f32; 2]>,
+    pub(crate) current_u1: f32,
     /// Output base ribbon vertices (`32` B each).
     pub vertices: Vec<LineVertex>,
     /// Output optional lighting stream (`16` B each; empty for `Unlit` lines).
     pub lighting_vertices: Vec<LineLightingVertex>,
+    /// Output secondary UV1 vertex stream (`8` B each; aligned with `vertices`).
+    pub uv1_vertices: Vec<LineUv1Vertex>,
     /// Output triangle list indices (`u32`).
     pub indices: Vec<u32>,
 }
@@ -223,15 +240,22 @@ impl LineScratchBuffer {
     pub fn clear(&mut self) {
         self.sanitized_pts.clear();
         self.spine_pts.clear();
+        self.spine_src_t.clear();
         self.arc_lengths.clear();
         self.tangents.clear();
         self.normals.clear();
         self.sides.clear();
+        self.twist_rads.clear();
         self.half_widths.clear();
         self.colors.clear();
         self.u_coords.clear();
+        self.uv1_coords.clear();
+        self.adaptive_stack.clear();
+        self.profile_scratch.clear();
+        self.current_u1 = 0.0;
         self.vertices.clear();
         self.lighting_vertices.clear();
+        self.uv1_vertices.clear();
         self.indices.clear();
     }
 
@@ -240,15 +264,21 @@ impl LineScratchBuffer {
     pub fn total_capacity_elements(&self) -> usize {
         self.sanitized_pts.capacity()
             + self.spine_pts.capacity()
+            + self.spine_src_t.capacity()
             + self.arc_lengths.capacity()
             + self.tangents.capacity()
             + self.normals.capacity()
             + self.sides.capacity()
+            + self.twist_rads.capacity()
             + self.half_widths.capacity()
             + self.colors.capacity()
             + self.u_coords.capacity()
+            + self.uv1_coords.capacity()
+            + self.adaptive_stack.capacity()
+            + self.profile_scratch.capacity()
             + self.vertices.capacity()
             + self.lighting_vertices.capacity()
+            + self.uv1_vertices.capacity()
             + self.indices.capacity()
     }
 }

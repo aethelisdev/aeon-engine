@@ -69,7 +69,7 @@ pub fn catmull_rom_subdivide(
 }
 
 /// Evaluates one point along a parameterized Catmull-Rom span `[p1, p2]` using Barry-Goldman.
-fn eval_catmull_rom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, u: f32, alpha: f32) -> Vec3 {
+pub(crate) fn eval_catmull_rom(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, u: f32, alpha: f32) -> Vec3 {
     let t0 = 0.0_f32;
     let t1 = t0 + knot_delta(p0, p1, alpha);
     let t2 = t1 + knot_delta(p1, p2, alpha);

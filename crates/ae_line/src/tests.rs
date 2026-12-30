@@ -802,3 +802,150 @@ fn test_simplify_polyline_removed_indices_closed_loop_nan_and_deep_iterative() {
         vec![0]
     );
 }
+
+#[test]
+fn test_cross_sections_multi_plane_tube_custom_profile_and_clamping() {
+    use ae_plugin_api::LineCrossSection;
+
+    let mut line = LineRenderer::default();
+    line.set_points(vec![[0.0, 0.0, 0.0], [0.0, 0.0, 4.0]]);
+    line.set_alignment(LineAlignment::FixedNormal([0.0, 1.0, 0.0]));
+    line.lighting_mode = LineLightingMode::Lit;
+    line.width_multiplier = 2.0;
+
+    let mut scratch = LineScratchBuffer::new();
+    let view = LineViewParams::default();
+
+    // MultiPlane with clamped planes=1 -> 2 planes, 2 spine pts -> 8 verts, 12 indices.
+    line.set_cross_section(LineCrossSection::MultiPlane { planes: 1 });
+    let mp_stats = tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+    assert_eq!(mp_stats.vertex_count, 8);
+    assert_eq!(mp_stats.index_count, 12);
+    assert_eq!(scratch.uv1_vertices.len(), mp_stats.vertex_count);
+
+    // Tube with 6 sides -> body (7 * 2 = 14) + 2 end caps (2 * (1 + 6) = 14) = 28 verts.
+    line.set_cross_section(LineCrossSection::Tube { sides: 6 });
+    let tube_stats = tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+    assert_eq!(tube_stats.vertex_count, 28);
+    assert_eq!(scratch.lighting_vertices.len(), 28);
+    assert_eq!(scratch.uv1_vertices.len(), 28);
+    // Outward radial normals on body ring 0 must point away from spine axis (x, y).
+    for k in 0..6 {
+        let p = Vec3::from_array(scratch.vertices[k].position);
+        let n = Vec3::new(
+            f16_to_f32(scratch.lighting_vertices[k].normal_f16[0]),
+            f16_to_f32(scratch.lighting_vertices[k].normal_f16[1]),
+            f16_to_f32(scratch.lighting_vertices[k].normal_f16[2]),
+        );
+        let radial = Vec3::new(p.x, p.y, 0.0).normalize();
+        assert!(n.dot(radial) > 0.99);
+    }
+
+    // Closed CustomProfile square + empty/NaN fallback to Planar.
+    line.set_cross_section(LineCrossSection::CustomProfile(vec![
+        [-0.5, -0.5],
+        [0.5, -0.5],
+        [0.5, 0.5],
+        [-0.5, 0.5],
+    ]));
+    let prof_stats = tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+    assert!(prof_stats.vertex_count > 10);
+    assert_eq!(scratch.uv1_vertices.len(), prof_stats.vertex_count);
+
+    line.set_cross_section(LineCrossSection::CustomProfile(vec![[f32::NAN, 0.0]]));
+    let fallback_stats = tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+    assert_eq!(fallback_stats.vertex_count, 4);
+}
+
+#[test]
+fn test_point_attributes_signed_twist_dual_uv_and_adaptive_subdivision() {
+    use ae_plugin_api::{LineCrossSection, LinePointAttributes, LineTwistCurve, WidthKey};
+
+    let mut line = LineRenderer::default();
+    line.set_points(vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]]);
+    line.set_alignment(LineAlignment::ParallelTransport {
+        initial_normal: [0.0, 1.0, 0.0],
+    });
+    line.lighting_mode = LineLightingMode::Lit;
+    line.width_multiplier = 2.0;
+    line.set_texture_mode(LineTextureMode::Stretch);
+    line.uv1.texture_mode = LineTextureMode::Tile {
+        units_per_repeat: 1.0,
+    };
+    line.set_point_attributes(vec![
+        LinePointAttributes {
+            width_scale: 1.0,
+            color: [1.0, 0.0, 0.0, 1.0],
+            twist_rad: 0.0,
+        },
+        LinePointAttributes {
+            width_scale: 2.0,
+            color: [0.0, 1.0, 0.0, 0.5],
+            twist_rad: core::f32::consts::FRAC_PI_2,
+        },
+    ]);
+    line.set_twist_curve(LineTwistCurve {
+        keys: vec![
+            WidthKey::new(0.0, -core::f32::consts::FRAC_PI_2),
+            WidthKey::new(1.0, 0.0),
+        ],
+    });
+
+    let mut scratch = LineScratchBuffer::new();
+    let view = LineViewParams::default();
+    tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+
+    // UV0 Stretch ends at 1.0 while independent UV1 Tile (1 unit) ends at 5.0!
+    assert!((scratch.vertices[2].uv[0] - 1.0).abs() < 1e-4);
+    assert!((scratch.uv1_vertices[2].uv1[0] - 5.0).abs() < 1e-4);
+    assert_eq!(core::mem::size_of::<crate::LineUv1Vertex>(), 8);
+
+    // Signed twist rotates start normal (-PI/2) and end normal (+PI/2) opposite directions.
+    let n_start = Vec3::new(
+        f16_to_f32(scratch.lighting_vertices[0].normal_f16[0]),
+        f16_to_f32(scratch.lighting_vertices[0].normal_f16[1]),
+        f16_to_f32(scratch.lighting_vertices[0].normal_f16[2]),
+    );
+    let n_end = Vec3::new(
+        f16_to_f32(scratch.lighting_vertices[2].normal_f16[0]),
+        f16_to_f32(scratch.lighting_vertices[2].normal_f16[1]),
+        f16_to_f32(scratch.lighting_vertices[2].normal_f16[2]),
+    );
+    assert!(n_start.dot(n_end) < -0.9);
+    // Point attribute width_scale doubles end width relative to start.
+    assert!((scratch.half_widths[1] - scratch.half_widths[0] * 2.0).abs() < 1e-4);
+
+    // Adaptive subdivision: straight line stays sparse; sharp bend refines densely.
+    let mut straight = LineRenderer::default();
+    straight.set_alignment(LineAlignment::TransformZ);
+    straight.set_points(vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+    straight.set_subdivision(LineSubdivision::Adaptive {
+        max_angle_deg: 8.0,
+        max_screen_error_px: 0.0,
+        max_depth: 5,
+    });
+    assert!(straight.is_static_cacheable());
+    let s_stats = tessellate_line_renderer(&straight, Mat4::IDENTITY, &view, &mut scratch);
+
+    let mut bent = LineRenderer::default();
+    bent.set_points(vec![
+        [0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 4.0, 0.0],
+        [6.0, 4.0, 0.0],
+    ]);
+    bent.set_subdivision(LineSubdivision::Adaptive {
+        max_angle_deg: 8.0,
+        max_screen_error_px: 1.0,
+        max_depth: 5,
+    });
+    assert!(!bent.is_static_cacheable());
+    bent.set_cross_section(LineCrossSection::Tube { sides: 6 });
+    let b_stats = tessellate_line_renderer(&bent, Mat4::IDENTITY, &view, &mut scratch);
+    assert!(b_stats.vertex_count > s_stats.vertex_count * 4);
+
+    // Zero steady-state heap allocation on repeated adaptive Tube tessellation.
+    let cap_before = scratch.total_capacity_elements();
+    let _ = tessellate_line_renderer(&bent, Mat4::IDENTITY, &view, &mut scratch);
+    assert_eq!(scratch.total_capacity_elements(), cap_before);
+}

@@ -4,7 +4,9 @@
 //! GPU-independent 2D/3D ribbon tessellation, parallel transport framing, spline subdivision,
 //! polyline simplification, and mesh/collider baking for Aeon Engine.
 
+pub mod adaptive;
 pub mod bake;
+pub mod cross_section;
 pub mod frame;
 pub mod half;
 pub mod joins;
@@ -17,8 +19,12 @@ pub mod vertex;
 #[cfg(test)]
 mod tests;
 
+pub use adaptive::{AdaptiveSubdivideConfig, adaptive_subdivide};
 pub use bake::{
     BakedLineMesh, bake_to_model_data, bake_to_model_data_in_space, bake_to_polyline_collider_2d,
+};
+pub use cross_section::{
+    apply_frame_twist, emit_custom_profile_geometry, emit_multi_plane_geometry, emit_tube_geometry,
 };
 pub use frame::{
     RibbonFrameInput, RibbonFrameOutputs, build_ribbon_frames, redistribute_closed_loop_twist,
@@ -31,4 +37,4 @@ pub use types::{
     LineAabb, LineProjection, LineRibbonInput, LineScratchBuffer, LineTessellationStats,
     LineViewParams,
 };
-pub use vertex::{LineLightingVertex, LineVertex};
+pub use vertex::{LineLightingVertex, LineUv1Vertex, LineVertex};
