@@ -18,7 +18,7 @@ use ae_world::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// Summary returned by [`spawn_scene_records_scoped`].
+/// Summary returned by [`spawn_scene_records_scoped`] and [`spawn_scene_records_scoped_with_binder`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneSpawnReport {
     /// Target scene handle assigned to non-persistent spawned entities.
@@ -30,6 +30,17 @@ pub struct SceneSpawnReport {
     /// Number of incoming records skipped due to [`PersistPolicy::UniqueBySourceGuid`]
     /// (including descendants of skipped singleton roots).
     pub skipped_persistent_duplicates: usize,
+}
+
+impl SceneSpawnReport {
+    fn empty(scene: SceneHandle) -> Self {
+        Self {
+            scene,
+            spawned_entities: Vec::new(),
+            remapped_guids: 0,
+            skipped_persistent_duplicates: 0,
+        }
+    }
 }
 
 /// Decodes a single [`EntityRecord`]'s registered components onto `entity`, applying
@@ -82,22 +93,28 @@ pub(crate) fn decode_and_bind_entity_record<F>(
     }
 }
 
-fn decode_persist_marker(
+/// Decodes a [`PersistAcrossScenes`] marker from `rec` using a reusable scratch world/entity.
+///
+/// Shared by `scene_scope::spawn` and `streaming.rs` so duplicate singleton detection never drifts.
+pub(crate) fn decode_persist_marker_reused(
     registry: &ComponentRegistry,
     persist_hash: u64,
     rec: &EntityRecord,
+    scratch: &mut World,
+    scratch_entity: Entity,
 ) -> Option<PersistAcrossScenes> {
     let comp = rec
         .components
         .iter()
         .find(|c| c.type_hash == persist_hash)?;
     let handler = registry.get_by_type_hash(persist_hash)?;
-    let mut scratch = World::new();
-    let temp = scratch.spawn(());
+    let _ = scratch.remove_one::<PersistAcrossScenes>(scratch_entity);
     handler
-        .apply_versioned(&mut scratch, temp, comp.schema_ver, &comp.payload)
+        .apply_versioned(scratch, scratch_entity, comp.schema_ver, &comp.payload)
         .ok()?;
-    scratch.get_copied::<PersistAcrossScenes>(temp).ok()
+    scratch
+        .get_copied::<PersistAcrossScenes>(scratch_entity)
+        .ok()
 }
 
 fn compute_skipped_duplicate_indices(
@@ -108,11 +125,16 @@ fn compute_skipped_duplicate_indices(
 ) -> Vec<bool> {
     let mut skipped = vec![false; records.len()];
     let mut skipped_guids: HashSet<EntityGuid> = HashSet::new();
+    let mut accepted_unique_sources: HashSet<EntityGuid> = existing_persistent_sources.clone();
+    let mut scratch = World::new();
+    let scratch_ent = scratch.spawn(());
+
     for (idx, rec) in records.iter().enumerate() {
-        if let Some(marker) = decode_persist_marker(registry, persist_hash, rec)
+        if let Some(marker) =
+            decode_persist_marker_reused(registry, persist_hash, rec, &mut scratch, scratch_ent)
             && marker.policy == PersistPolicy::UniqueBySourceGuid
             && !rec.guid.is_nil()
-            && existing_persistent_sources.contains(&rec.guid)
+            && !accepted_unique_sources.insert(rec.guid)
         {
             skipped[idx] = true;
             skipped_guids.insert(rec.guid);
@@ -157,12 +179,15 @@ fn allocate_unique_guid(
 /// Spawns `records` into `world` scoped to `scene` using an injectable asset-binding callback
 /// (enabling headless deterministic testing without a GPU device).
 ///
-/// 1. [`PersistPolicy::UniqueBySourceGuid`] skips duplicate singleton roots and their subtrees.
-/// 2. Colliding records (including [`PersistPolicy::AllowDuplicateRemap`]) receive fresh
-///    deterministic [`EntityGuid`]s.
-/// 3. Internal GUID references are rewritten via [`remap_scene_entity_guids`].
-/// 4. Every spawned entity receives runtime [`SceneMembership`] (`SceneHandle::PERSISTENT` for
-///    persistent roots and their descendants).
+/// 1. Rejects invalid `scene` handles ([`SceneHandle::INVALID`]) safely with an empty report.
+/// 2. [`PersistPolicy::UniqueBySourceGuid`] skips duplicate singleton roots (both cross-world and
+///    intra-batch) and their descendant subtrees.
+/// 3. Colliding records against pre-existing world entities receive fresh deterministic
+///    [`EntityGuid`]s recorded in `remap`; intra-batch duplicate GUIDs receive isolated fresh
+///    GUIDs without hijacking the first record's children or internal references.
+/// 4. Non-persistent parent -> persistent child edges are NOT linked so persistent roots remain
+///    independent of unloadable scene parents.
+/// 5. Internal GUID references are rewritten via [`remap_scene_entity_guids`].
 pub fn spawn_scene_records_scoped_with_binder<F>(
     scene: SceneHandle,
     records: Vec<EntityRecord>,
@@ -173,17 +198,20 @@ pub fn spawn_scene_records_scoped_with_binder<F>(
 where
     F: FnMut(&mut World, &mut AssetManager, Entity, &SceneAssetBinding),
 {
+    if !scene.is_valid() || records.is_empty() {
+        return SceneSpawnReport::empty(scene);
+    }
     let registry = crate::scene_component_registry();
     let binding_hash = component_type_hash(SCENE_ASSET_BINDING_TYPE);
     let persist_hash = component_type_hash("PersistAcrossScenes");
 
-    let mut occupied_guids: HashSet<EntityGuid> = HashSet::new();
+    let mut preexisting_guids: HashSet<EntityGuid> = HashSet::new();
     let mut existing_persistent_sources: HashSet<EntityGuid> = HashSet::new();
     for er in world.iter() {
         if let Some(guid) = er.get_copied::<EntityGuid>()
             && !guid.is_nil()
         {
-            occupied_guids.insert(guid);
+            preexisting_guids.insert(guid);
             if let Some(marker) = er.get_copied::<PersistAcrossScenes>() {
                 existing_persistent_sources.insert(marker.effective_source_guid(guid));
             }
@@ -197,6 +225,8 @@ where
         &existing_persistent_sources,
     );
 
+    let mut occupied_guids = preexisting_guids.clone();
+    let mut intra_batch_seen: HashSet<EntityGuid> = HashSet::with_capacity(records.len());
     let mut guid_gen = GuidGenerator::from_seed(0xAE05_5C4E_0000_0001 ^ scene.0);
     let mut remap: HashMap<EntityGuid, EntityGuid> = HashMap::new();
     let mut guid_to_entity: HashMap<EntityGuid, Entity> = HashMap::with_capacity(records.len());
@@ -204,9 +234,8 @@ where
     let mut spawned_entities: Vec<Entity> = Vec::with_capacity(records.len());
     let mut remapped_guids = 0usize;
     let mut skipped_persistent_duplicates = 0usize;
-
-    // First pass: spawn entities, resolve GUID collisions, decode components, and tag ownership.
     let mut spawned_persistent_roots: HashSet<Entity> = HashSet::new();
+
     for (idx, rec) in records.iter().enumerate() {
         if skipped[idx] {
             skipped_persistent_duplicates += 1;
@@ -215,13 +244,18 @@ where
         let ent = world.spawn(());
         let final_guid = if rec.guid.is_nil() {
             allocate_unique_guid(&mut guid_gen, &mut occupied_guids)
-        } else if occupied_guids.insert(rec.guid) {
-            rec.guid
-        } else {
+        } else if !intra_batch_seen.insert(rec.guid) {
+            // Intra-batch duplicate: isolate with a fresh GUID without poisoning `remap`.
+            remapped_guids += 1;
+            allocate_unique_guid(&mut guid_gen, &mut occupied_guids)
+        } else if preexisting_guids.contains(&rec.guid) {
             let fresh = allocate_unique_guid(&mut guid_gen, &mut occupied_guids);
             remap.insert(rec.guid, fresh);
             remapped_guids += 1;
             fresh
+        } else {
+            occupied_guids.insert(rec.guid);
+            rec.guid
         };
         let _ = world.insert_one(ent, final_guid);
         guid_to_entity.insert(final_guid, ent);
@@ -237,7 +271,6 @@ where
         );
 
         let effective_membership = if let Ok(marker) = world.get_mut::<PersistAcrossScenes>(ent) {
-            // Preserve the original authoring GUID for future UniqueBySourceGuid checks.
             let origin = if rec.guid.is_nil() {
                 final_guid
             } else {
@@ -257,18 +290,22 @@ where
         spawned_entities.push(ent);
     }
 
-    // Second pass: rebuild Parent/Children links using remapped GUIDs where applicable.
+    // Rebuild Parent/Children links while avoiding non-persistent parent -> persistent child links.
     for (child, raw_parent_guid) in pending_parents {
         let resolved_parent_guid = remap
             .get(&raw_parent_guid)
             .copied()
             .unwrap_or(raw_parent_guid);
         if let Some(&parent) = guid_to_entity.get(&resolved_parent_guid) {
+            let child_is_persistent = spawned_persistent_roots.contains(&child);
+            let parent_is_persistent = spawned_persistent_roots.contains(&parent);
+            if child_is_persistent && !parent_is_persistent {
+                continue;
+            }
             link_parent_child(world, child, parent);
         }
     }
 
-    // Promote descendants of persistent roots to SceneHandle::PERSISTENT membership.
     if !spawned_persistent_roots.is_empty() {
         let persistent_tree = super::teardown::collect_persistent_subtree_entities(world);
         for &ent in &spawned_entities {

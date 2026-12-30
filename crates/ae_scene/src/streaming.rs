@@ -126,7 +126,18 @@ impl RuntimeStreamingManager {
         world: &World,
     ) {
         self.loaded_cells = initially_loaded_cells;
+        let persistent = crate::scene_scope::collect_persistent_subtree_entities(world);
         for entity_ref in world.iter() {
+            let ent = entity_ref.entity();
+            if persistent.contains(&ent) {
+                continue;
+            }
+            if let Some(expected_scene) = self.scene_handle
+                && let Some(member) = entity_ref.get_copied::<ae_plugin_api::SceneMembership>()
+                && member.scene != expected_scene
+            {
+                continue;
+            }
             let Some(guid) = entity_ref.get_copied::<EntityGuid>() else {
                 continue;
             };
@@ -141,8 +152,8 @@ impl RuntimeStreamingManager {
             if !self.loaded_cells.contains(&cell) {
                 continue;
             }
-            self.guid_to_entity.insert(guid, entity_ref.entity());
-            self.entity_to_guid.insert(entity_ref.entity(), guid);
+            self.guid_to_entity.insert(guid, ent);
+            self.entity_to_guid.insert(ent, guid);
             self.guid_resolver.on_entity_spawned(cell, guid);
         }
     }
@@ -261,6 +272,7 @@ impl RuntimeStreamingManager {
         if cells.is_empty() {
             return;
         }
+        let persistent = crate::scene_scope::collect_persistent_subtree_entities(world);
         let mut cmd = EntityCommandBuffer::new();
         for &cell in cells {
             if !self.loaded_cells.remove(&cell) {
@@ -271,6 +283,16 @@ impl RuntimeStreamingManager {
                 self.pending_parent_links.remove(&guid);
                 if let Some(entity) = self.guid_to_entity.remove(&guid) {
                     self.entity_to_guid.remove(&entity);
+                    if persistent.contains(&entity) {
+                        continue;
+                    }
+                    if let Some(expected_scene) = self.scene_handle
+                        && let Ok(member) =
+                            world.get_copied::<ae_plugin_api::SceneMembership>(entity)
+                        && member.scene != expected_scene
+                    {
+                        continue;
+                    }
                     release_entity_assets(world, asset_manager, entity);
                     cmd.despawn(entity);
                     report.despawned_entities += 1;
@@ -325,11 +347,35 @@ impl RuntimeStreamingManager {
     {
         let registry = crate::scene_component_registry();
         let binding_hash = component_type_hash(SCENE_ASSET_BINDING_TYPE);
+        let persist_hash = component_type_hash("PersistAcrossScenes");
         let mut guid_gen = GuidGenerator::new();
         let mut spawned_guids = Vec::with_capacity(records.len());
+        let mut existing_persistent_sources: HashSet<EntityGuid> = HashSet::new();
+        for er in world.iter() {
+            if let Some(marker) = er.get_copied::<ae_plugin_api::PersistAcrossScenes>()
+                && let Some(guid) = er.get_copied::<EntityGuid>()
+                && !guid.is_nil()
+            {
+                existing_persistent_sources.insert(marker.effective_source_guid(guid));
+            }
+        }
+        let mut scratch = World::new();
+        let scratch_ent = scratch.spawn(());
 
         for rec in records {
             if !rec.guid.is_nil() && self.guid_to_entity.contains_key(&rec.guid) {
+                continue;
+            }
+            if let Some(marker) = crate::scene_scope::decode_persist_marker_reused(
+                registry,
+                persist_hash,
+                &rec,
+                &mut scratch,
+                scratch_ent,
+            ) && marker.policy == ae_plugin_api::PersistPolicy::UniqueBySourceGuid
+                && !rec.guid.is_nil()
+                && !existing_persistent_sources.insert(rec.guid)
+            {
                 continue;
             }
             let entity_guid = if rec.guid.is_nil() {
@@ -338,9 +384,6 @@ impl RuntimeStreamingManager {
                 rec.guid
             };
             let entity = world.spawn((entity_guid,));
-            if let Some(scene) = self.scene_handle {
-                let _ = world.insert_one(entity, ae_plugin_api::SceneMembership::new(scene));
-            }
             self.guid_to_entity.insert(entity_guid, entity);
             self.entity_to_guid.insert(entity, entity_guid);
             spawned_guids.push(entity_guid);
@@ -354,6 +397,15 @@ impl RuntimeStreamingManager {
                 entity,
                 on_asset_binding,
             );
+            if let Ok(marker) = world.get_mut::<ae_plugin_api::PersistAcrossScenes>(entity) {
+                marker.ensure_source_guid(entity_guid);
+                let _ = world.insert_one(
+                    entity,
+                    ae_plugin_api::SceneMembership::new(ae_plugin_api::SceneHandle::PERSISTENT),
+                );
+            } else if let Some(scene) = self.scene_handle {
+                let _ = world.insert_one(entity, ae_plugin_api::SceneMembership::new(scene));
+            }
             if let Some(parent_guid) = rec.parent_guid {
                 self.attach_or_defer_parent(world, entity, parent_guid);
             }
@@ -411,6 +463,15 @@ pub(crate) fn link_parent_child(world: &mut World, child: Entity, parent: Entity
 pub fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, entity: Entity) {
     if let Ok(model_id) = world.get_copied::<ModelId>(entity) {
         asset_manager.release_model(model_id.0);
+    }
+    if let Ok(lg) = world.get_copied::<LodGroup>(entity) {
+        asset_manager.release_model(lg.lod_0);
+        if let Some(l1) = lg.lod_1 {
+            asset_manager.release_model(l1);
+        }
+        if let Some(l2) = lg.lod_2 {
+            asset_manager.release_model(l2);
+        }
     }
     if let Ok(sprite_id) = world.get_copied::<SpriteId>(entity) {
         asset_manager.release_texture(sprite_id.0);

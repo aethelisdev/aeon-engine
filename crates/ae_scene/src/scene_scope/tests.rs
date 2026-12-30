@@ -400,3 +400,324 @@ fn test_despawn_preserves_persistent_child_clears_cross_scene_joint_and_handles_
         s2
     );
 }
+
+#[test]
+fn test_intra_batch_duplicate_guid_and_unique_persist_are_isolated() {
+    let g_dup = EntityGuid::from_raw(1200);
+    let g_child = EntityGuid::from_raw(1201);
+    let g_singleton = EntityGuid::from_raw(1300);
+
+    let records = vec![
+        make_record(
+            g_dup,
+            None,
+            vec![encode("Name", &Name("First".to_string()))],
+        ),
+        make_record(
+            g_child,
+            Some(g_dup),
+            vec![encode("Name", &Name("FirstChild".to_string()))],
+        ),
+        make_record(
+            g_dup,
+            None,
+            vec![encode("Name", &Name("Second".to_string()))],
+        ),
+        make_record(
+            g_singleton,
+            None,
+            vec![encode(
+                "PersistAcrossScenes",
+                &PersistAcrossScenes::unique(),
+            )],
+        ),
+        make_record(
+            g_singleton,
+            None,
+            vec![encode(
+                "PersistAcrossScenes",
+                &PersistAcrossScenes::unique(),
+            )],
+        ),
+    ];
+
+    let mut world = World::new();
+    let mut am = AssetManager::new();
+    let report = spawn_scene_records_scoped_with_binder(
+        SceneHandle(2),
+        records,
+        &mut am,
+        &mut world,
+        |_, _, _, _| {},
+    );
+
+    assert_eq!(report.spawned_entities.len(), 4);
+    assert_eq!(report.remapped_guids, 1);
+    assert_eq!(report.skipped_persistent_duplicates, 1);
+
+    let first = report.spawned_entities[0];
+    let child = report.spawned_entities[1];
+    let second = report.spawned_entities[2];
+    assert_eq!(world.get_copied::<EntityGuid>(first).expect("first"), g_dup);
+    assert_ne!(
+        world.get_copied::<EntityGuid>(second).expect("second"),
+        g_dup
+    );
+    assert_eq!(
+        world.get_copied::<Parent>(child).expect("child parent").0,
+        first
+    );
+}
+
+#[test]
+fn test_invalid_scene_handle_and_non_persistent_parent_of_persistent_child() {
+    let g_parent = EntityGuid::from_raw(2001);
+    let g_persist = EntityGuid::from_raw(2002);
+    let records = vec![
+        make_record(g_parent, None, vec![]),
+        make_record(
+            g_persist,
+            Some(g_parent),
+            vec![encode(
+                "PersistAcrossScenes",
+                &PersistAcrossScenes::unique(),
+            )],
+        ),
+    ];
+
+    let mut world = World::new();
+    let mut am = AssetManager::new();
+
+    let invalid_report = spawn_scene_records_scoped_with_binder(
+        SceneHandle::INVALID,
+        records.clone(),
+        &mut am,
+        &mut world,
+        |_, _, _, _| {},
+    );
+    assert!(invalid_report.spawned_entities.is_empty());
+    assert_eq!(invalid_report.remapped_guids, 0);
+    assert_eq!(invalid_report.skipped_persistent_duplicates, 0);
+
+    let report = spawn_scene_records_scoped_with_binder(
+        SceneHandle(2),
+        records,
+        &mut am,
+        &mut world,
+        |_, _, _, _| {},
+    );
+    assert_eq!(report.spawned_entities.len(), 2);
+    let parent = report.spawned_entities[0];
+    let persist = report.spawned_entities[1];
+    assert!(!world.has::<Parent>(persist));
+    assert_eq!(
+        world
+            .get_copied::<SceneMembership>(parent)
+            .expect("p")
+            .scene,
+        SceneHandle(2)
+    );
+    assert_eq!(
+        world
+            .get_copied::<SceneMembership>(persist)
+            .expect("c")
+            .scene,
+        SceneHandle::PERSISTENT
+    );
+}
+
+#[test]
+fn test_set_persist_false_atomic_fallback_guard_and_clears_nested_marker() {
+    let mut world = World::new();
+    let s2 = SceneHandle(2);
+    let root = world.spawn((
+        EntityGuid::from_raw(3001),
+        PersistAcrossScenes::unique(),
+        SceneMembership::new(SceneHandle::PERSISTENT),
+    ));
+    let nested = world.spawn((
+        EntityGuid::from_raw(3002),
+        PersistAcrossScenes::unique(),
+        SceneMembership::new(SceneHandle::PERSISTENT),
+    ));
+    test_link_parent_child(&mut world, nested, root);
+
+    // Invalid fallback scene must leave both markers and memberships untouched.
+    assert_eq!(
+        set_persist_across_scenes_subtree(
+            &mut world,
+            root,
+            false,
+            PersistPolicy::UniqueBySourceGuid,
+            SceneHandle::INVALID,
+        ),
+        0
+    );
+    assert!(world.has::<PersistAcrossScenes>(root));
+    assert!(world.has::<PersistAcrossScenes>(nested));
+    assert_eq!(
+        world.get_copied::<SceneMembership>(root).expect("r").scene,
+        SceneHandle::PERSISTENT
+    );
+
+    // Valid fallback scene clears PersistAcrossScenes from the entire subtree.
+    assert_eq!(
+        set_persist_across_scenes_subtree(
+            &mut world,
+            root,
+            false,
+            PersistPolicy::UniqueBySourceGuid,
+            s2,
+        ),
+        2
+    );
+    assert!(!world.has::<PersistAcrossScenes>(root));
+    assert!(!world.has::<PersistAcrossScenes>(nested));
+    assert_eq!(
+        world.get_copied::<SceneMembership>(root).expect("r").scene,
+        s2
+    );
+    assert_eq!(
+        world
+            .get_copied::<SceneMembership>(nested)
+            .expect("n")
+            .scene,
+        s2
+    );
+}
+
+#[test]
+fn test_despawn_marks_joint_broken_and_clears_all_dangling_component_guids() {
+    let mut world = World::new();
+    let mut am = AssetManager::new();
+    let s2 = SceneHandle(2);
+    let s3 = SceneHandle(3);
+
+    let g_dead = EntityGuid::from_raw(4001);
+    let g_live = EntityGuid::from_raw(4002);
+    let _dead = world.spawn((g_dead, SceneMembership::new(s2)));
+    let _live = world.spawn((g_live, SceneMembership::new(s3)));
+
+    let mut link = UiPrefabInstanceLink::new(AssetGuid::from_raw(9));
+    link.slot_bindings.push(("dead_slot".to_string(), g_dead));
+    link.slot_bindings.push(("live_slot".to_string(), g_live));
+
+    let survivor = world.spawn((
+        EntityGuid::from_raw(4003),
+        SceneMembership::new(s3),
+        Joint2D {
+            connected_entity: Some(g_dead),
+            broken: false,
+            ..Default::default()
+        },
+        LineRenderer {
+            material_source: Some(g_dead),
+            reflection_probe_mode: LineReflectionProbeMode::Single(g_dead),
+            ..Default::default()
+        },
+        UiCanvas {
+            render_mode: UiCanvasRenderMode::ScreenSpaceCamera {
+                camera_entity: Some(g_dead),
+                plane_distance: 3.0,
+            },
+            ..Default::default()
+        },
+        UiWorldAnchor {
+            target_entity: Some(g_dead),
+            ..Default::default()
+        },
+        UiToggleGroup {
+            active_option: Some(g_dead),
+            ..Default::default()
+        },
+        UiRadioOption {
+            group_guid: Some(g_dead),
+            ..Default::default()
+        },
+        link,
+    ));
+
+    let despawned = despawn_scene_entities(&mut world, &mut am, SceneDespawnTarget::Scene(s2));
+    assert_eq!(despawned.len(), 1);
+
+    let j = world.get_cloned::<Joint2D>(survivor).expect("joint");
+    assert_eq!(j.connected_entity, None);
+    assert!(j.broken);
+
+    let line = world.get_cloned::<LineRenderer>(survivor).expect("line");
+    assert_eq!(line.material_source, None);
+    assert_eq!(
+        line.reflection_probe_mode,
+        LineReflectionProbeMode::BlendProbes
+    );
+
+    let canvas = world.get_cloned::<UiCanvas>(survivor).expect("canvas");
+    assert_eq!(
+        canvas.render_mode,
+        UiCanvasRenderMode::ScreenSpaceCamera {
+            camera_entity: None,
+            plane_distance: 3.0,
+        }
+    );
+    assert_eq!(
+        world
+            .get_copied::<UiWorldAnchor>(survivor)
+            .expect("anchor")
+            .target_entity,
+        None
+    );
+    assert_eq!(
+        world
+            .get_cloned::<UiToggleGroup>(survivor)
+            .expect("toggle")
+            .active_option,
+        None
+    );
+    assert_eq!(
+        world
+            .get_cloned::<UiRadioOption>(survivor)
+            .expect("radio")
+            .group_guid,
+        None
+    );
+    let link_after = world
+        .get_cloned::<UiPrefabInstanceLink>(survivor)
+        .expect("link");
+    assert_eq!(
+        link_after.slot_bindings,
+        vec![("live_slot".to_string(), g_live)]
+    );
+}
+
+#[test]
+fn test_hierarchy_depth_limit_stops_safely_without_panic() {
+    let mut world = World::new();
+    let s2 = SceneHandle(2);
+    let s3 = SceneHandle(3);
+
+    let root = world.spawn((EntityGuid::from_raw(5000), SceneMembership::new(s2)));
+    let mut prev = root;
+    for i in 1..=66u128 {
+        let node = world.spawn((EntityGuid::from_raw(5000 + i), SceneMembership::new(s2)));
+        test_link_parent_child(&mut world, node, prev);
+        prev = node;
+    }
+
+    let moved = move_entity_subtree_to_scene(&mut world, root, s3);
+    assert_eq!(moved, MAX_SCENE_HIERARCHY_DEPTH + 1);
+    assert_eq!(
+        world
+            .get_copied::<SceneMembership>(root)
+            .expect("root")
+            .scene,
+        s3
+    );
+    // Deepest leaf (depth 66 > MAX_SCENE_HIERARCHY_DEPTH) remains untouched at s2.
+    assert_eq!(
+        world
+            .get_copied::<SceneMembership>(prev)
+            .expect("leaf")
+            .scene,
+        s2
+    );
+}
