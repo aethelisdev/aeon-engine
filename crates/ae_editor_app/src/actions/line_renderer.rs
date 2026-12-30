@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Host-side handlers for [`LineUiAction`] persistent mesh and 2D polyline collider baking.
+//! Host-side handlers for [`LineUiAction`] persistent mesh and 2D polyline collider baking
+//! with full Undo/Redo recording and multi-source project root resolution.
 //!
 //! Writes baked `ModelId` meshes to `Assets/BakedLines/<guid>.aemesh` via
 //! [`ae_scene::bake_line_to_model_persistent`] so `.aeworld` save/load round-trips remain
@@ -10,6 +11,7 @@
 use std::path::PathBuf;
 
 use ae_app::simulation_host::line::{cgmath_to_glam, default_bake_view};
+use ae_editor::undo_redo::{Command, Property};
 use ae_editor_ui::ui::{LineUiAction, PanelId};
 use ae_plugin_api::{EntityGuid, LineRenderer};
 use ae_scene::{
@@ -24,10 +26,15 @@ use crate::session::EditorSession;
 fn resolve_project_root(engine: &mut EditorSession) -> PathBuf {
     let modal_root = &engine.ui.export_modal_mut().project_root;
     if !modal_root.as_os_str().is_empty() && modal_root.exists() {
-        modal_root.clone()
-    } else {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        return modal_root.clone();
     }
+    if let Some(world_dir) = engine.host_io.saved_world_dir.as_deref()
+        && let Some(discovered) = super::scene_io::discover_project_root_for_world(world_dir)
+    {
+        return discovered;
+    }
+    log::warn!("No active project root found for Bake to Model; falling back to working directory");
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// Returns the entity's persistent [`EntityGuid`], assigning a deterministic GUID when missing.
@@ -40,6 +47,38 @@ fn ensure_entity_guid(engine: &mut EditorSession, entity: ae_ecs::Entity) -> Ent
     let guid = EntityGuid(seed.max(1));
     let _ = engine.core.world.insert_one(entity, guid);
     guid
+}
+
+fn capture_component_bytes(
+    engine: &EditorSession,
+    entity: ae_ecs::Entity,
+    type_name: &str,
+) -> Option<Vec<u8>> {
+    engine
+        .editor
+        .component_registry
+        .get_by_name(type_name)
+        .and_then(|h| h.capture(&engine.core.world, entity))
+}
+
+fn record_component_presence_undo(
+    engine: &mut EditorSession,
+    entity: ae_ecs::Entity,
+    type_name: &str,
+    old_data: Option<Vec<u8>>,
+) {
+    let new_data = capture_component_bytes(engine, entity, type_name);
+    if old_data != new_data {
+        engine.editor.undo_stack.push(Command::Modify(
+            entity,
+            Property::ComponentPresence {
+                type_name: type_name.to_owned(),
+                old_data,
+                new_data,
+            },
+        ));
+        engine.editor.redo_stack.clear();
+    }
 }
 
 /// Executes a [`LineUiAction`] emitted by the `LineRenderer` Inspector card and returns
@@ -61,6 +100,7 @@ fn bake_to_model(engine: &mut EditorSession, entity: ae_ecs::Entity) -> (bool, b
         );
         return (false, false);
     };
+    let old_model = capture_component_bytes(engine, entity, "ModelId");
     let project_root = resolve_project_root(engine);
     let world_matrix = cgmath_to_glam(get_world_matrix(&engine.core.world, entity));
     let viewport_h = engine.render.render_state.config.height.max(1);
@@ -82,6 +122,7 @@ fn bake_to_model(engine: &mut EditorSession, entity: ae_ecs::Entity) -> (bool, b
         req,
     ) {
         Ok((_handle, rel_path)) => {
+            record_component_presence_undo(engine, entity, "ModelId", old_model);
             engine
                 .ui
                 .set_status_message(format!("Baked LineRenderer to {rel_path}"), Color::GREEN);
@@ -110,6 +151,7 @@ fn bake_to_collider_2d(
         );
         return (false, false);
     };
+    let old_col = capture_component_bytes(engine, entity, "Collider2D");
     let world_matrix = cgmath_to_glam(get_world_matrix(&engine.core.world, entity));
     let Some(collider) = bake_line_to_collider_2d_component(&line, world_matrix, tolerance) else {
         engine.ui.set_status_message(
@@ -119,6 +161,7 @@ fn bake_to_collider_2d(
         return (false, false);
     };
     let _ = engine.core.world.insert_one(entity, collider);
+    record_component_presence_undo(engine, entity, "Collider2D", old_col);
     engine.ui.set_status_message(
         "Baked LineRenderer spine into Polyline Collider2D.".to_owned(),
         Color::GREEN,
