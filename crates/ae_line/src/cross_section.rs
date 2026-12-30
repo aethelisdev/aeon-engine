@@ -163,20 +163,8 @@ fn emit_swept_profile(
     let ring_verts = if closed_profile { m + 1 } else { m };
     let n = scratch.spine_pts.len();
 
-    // Compute perimeter cumulative arc length for distortion-free V coordinates (zero-alloc reuse).
-    scratch.profile_v_coords.clear();
-    let mut perim = 0.0_f32;
-    scratch.profile_v_coords.push(0.0);
-    for k in 1..ring_verts {
-        let a = scratch.profile_scratch[(k - 1) % m];
-        let b = scratch.profile_scratch[k % m];
-        perim += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        scratch.profile_v_coords.push(perim);
-    }
-    let inv_perim = if perim > 1e-6 { 1.0 / perim } else { 1.0 };
-
-    // Normalize closed custom profiles to CCW winding via shoelace signed area so outward
-    // normals and triangle windings stay front-facing even for CW input coordinates.
+    // Normalize closed custom profiles to CCW winding via shoelace signed area before computing
+    // cumulative perimeter V coordinates so reversed asymmetric profiles stay UV-aligned.
     if closed_profile && !is_unit_circle {
         let mut area2 = 0.0_f32;
         for k in 0..m {
@@ -189,9 +177,24 @@ fn emit_swept_profile(
         }
     }
 
+    // Compute perimeter cumulative arc length for distortion-free V coordinates (zero-alloc reuse).
+    scratch.profile_v_coords.clear();
+    let mut perim = 0.0_f32;
+    scratch.profile_v_coords.push(0.0);
+    for k in 1..ring_verts {
+        let a = scratch.profile_scratch[(k - 1) % m];
+        let b = scratch.profile_scratch[k % m];
+        perim += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        scratch.profile_v_coords.push(perim);
+    }
+    let inv_perim = if perim > 1e-6 { 1.0 / perim } else { 1.0 };
+
     let base_vertex = scratch.vertices.len() as u32;
     scratch.vertices.reserve(n * ring_verts);
     scratch.uv1_vertices.reserve(n * ring_verts);
+    scratch
+        .indices
+        .reserve(n.saturating_sub(1) * ring_verts.saturating_sub(1) * 6);
     if emit_lighting {
         scratch.lighting_vertices.reserve(n * ring_verts);
     }

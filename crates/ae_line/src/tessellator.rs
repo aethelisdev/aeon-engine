@@ -333,11 +333,30 @@ fn miter_dir_sign(miter_offset: glam::Vec3, inner_side: glam::Vec3) -> f32 {
     }
 }
 
+#[inline]
+fn cross_unit_fast(tangent: glam::Vec3, normal: glam::Vec3, fallback: glam::Vec3) -> glam::Vec3 {
+    let c = tangent.cross(normal);
+    let len_sq = c.length_squared();
+    if len_sq > 0.999 && len_sq < 1.001 {
+        c
+    } else if len_sq > 1e-8 {
+        c * (1.0 / len_sq.sqrt())
+    } else {
+        fallback
+    }
+}
+
+struct PrevSegmentCache {
+    tangent: glam::Vec3,
+    len: f32,
+}
+
 fn evaluate_corner_at(
     input: &LineRibbonInput<'_>,
     scratch: &LineScratchBuffer,
     i: usize,
     closed_seam: bool,
+    prev_seg: &mut Option<PrevSegmentCache>,
 ) -> CornerEval {
     let n = scratch.spine_pts.len();
     let pos = scratch.spine_pts[i];
@@ -362,6 +381,7 @@ fn evaluate_corner_at(
             scratch.arc_lengths[1] - scratch.arc_lengths[0],
         )
     } else {
+        *prev_seg = None;
         return CornerEval {
             left_pos: pos - side * half_w,
             right_pos: pos + side * half_w,
@@ -369,7 +389,12 @@ fn evaluate_corner_at(
         };
     };
 
-    let t_prev = if prev_len > 1e-6 {
+    let t_prev = if let Some(cached) = prev_seg.as_ref()
+        && is_interior
+    {
+        let _ = (p_prev, cached.len);
+        cached.tangent
+    } else if prev_len > 1e-6 {
         (pos - p_prev) * (1.0 / prev_len)
     } else {
         tangent
@@ -379,8 +404,12 @@ fn evaluate_corner_at(
     } else {
         tangent
     };
-    let s_prev = t_prev.cross(normal).normalize_or(side);
-    let s_next = t_next.cross(normal).normalize_or(side);
+    *prev_seg = Some(PrevSegmentCache {
+        tangent: t_next,
+        len: next_len,
+    });
+    let s_prev = cross_unit_fast(t_prev, normal, side);
+    let s_next = cross_unit_fast(t_next, normal, side);
     let outer_sign = if s_prev.dot(t_next) > 0.0 { -1.0 } else { 1.0 };
     let miter_limit = match input.corner_style {
         LineCornerStyle::Miter { limit } => limit,
@@ -452,6 +481,7 @@ fn emit_ribbon_geometry(
     let mut right_indices_start = 1u32;
     let mut prev_l = 0u32;
     let mut prev_r = 0u32;
+    let mut prev_seg: Option<PrevSegmentCache> = None;
 
     for i in 0..n {
         let pos = scratch.spine_pts[i];
@@ -465,7 +495,7 @@ fn emit_ribbon_geometry(
         let tangent = scratch.tangents[i];
         let lighting = emit_lighting.then_some((normal, tangent));
 
-        let corner = evaluate_corner_at(input, scratch, i, closed_seam);
+        let corner = evaluate_corner_at(input, scratch, i, closed_seam, &mut prev_seg);
 
         let left_idx = scratch.vertices.len() as u32;
         push_vertex_packed(

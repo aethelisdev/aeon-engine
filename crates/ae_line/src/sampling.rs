@@ -164,6 +164,8 @@ pub(crate) fn populate_widths_colors_and_twist(
         if keys.len() <= 1 {
             Some(input.width_curve.sample(0.0) * width_mul * transform_scale)
         } else if keys.len() == 2
+            && keys[0].value.is_finite()
+            && keys[1].value.is_finite()
             && keys[0].value == keys[1].value
             && keys[0].out_tangent == 0.0
             && keys[1].in_tangent == 0.0
@@ -177,7 +179,10 @@ pub(crate) fn populate_widths_colors_and_twist(
         let stops = &input.color_gradient.stops;
         if stops.len() <= 1 {
             Some(input.color_gradient.sample(0.0))
-        } else if stops.len() == 2 && stops[0].color == stops[1].color {
+        } else if stops.len() == 2
+            && stops[0].color == stops[1].color
+            && stops[0].color.iter().all(|c| c.is_finite() && *c >= 0.0)
+        {
             Some(stops[0].color)
         } else {
             None

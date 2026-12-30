@@ -271,3 +271,59 @@ fn test_simplify_polyline_removed_indices_closed_loop_nan_and_deep_iterative() {
         vec![0]
     );
 }
+
+#[test]
+fn test_asymmetric_cw_profile_uv_order_and_non_finite_constant_curve_sanitization() {
+    use ae_plugin_api::{ColorStop, LineColorGradient, LineWidthCurve};
+
+    // Asymmetric CW rectangle (edges: 1.0, 4.0, 1.0, 4.0 -> perimeter 10.0).
+    // After reversing to CCW, edge lengths between consecutive ring vertices must match V deltas.
+    let mut line = LineRenderer::default();
+    line.set_points(vec![[0.0, 0.0, 0.0], [0.0, 0.0, 2.0]]);
+    line.set_alignment(LineAlignment::FixedNormal([0.0, 1.0, 0.0]));
+    line.width_multiplier = 2.0; // half_w = 1.0 so profile coords map 1:1 to world units.
+    line.set_cross_section(LineCrossSection::CustomProfile(vec![
+        [0.0, 0.0],
+        [0.0, 1.0],
+        [4.0, 1.0],
+        [4.0, 0.0],
+    ]));
+    let mut scratch = LineScratchBuffer::new();
+    let view = LineViewParams::default();
+    tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+
+    for k in 0..4 {
+        let p0 = Vec3::from_array(scratch.vertices[k].position);
+        let p1 = Vec3::from_array(scratch.vertices[k + 1].position);
+        let seg_len = p0.distance(p1);
+        let dv = scratch.vertices[k + 1].uv[1] - scratch.vertices[k].uv[1];
+        assert!(
+            (dv - seg_len / 10.0).abs() < 1e-4,
+            "reversed CW profile edge {k} length {seg_len} must match dv {dv}"
+        );
+    }
+
+    // Equal 2-key INFINITY width and negative/INFINITY RGB gradient must sanitize cleanly.
+    let mut bad = LineRenderer::default();
+    bad.set_points(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]]);
+    bad.width_curve = LineWidthCurve {
+        keys: vec![
+            WidthKey::new(0.0, f32::INFINITY),
+            WidthKey::new(1.0, f32::INFINITY),
+        ],
+    };
+    bad.color_gradient = LineColorGradient {
+        stops: vec![
+            ColorStop::new(0.0, [-2.0, f32::INFINITY, 0.5, 1.0]),
+            ColorStop::new(1.0, [-2.0, f32::INFINITY, 0.5, 1.0]),
+        ],
+    };
+    tessellate_line_renderer(&bad, Mat4::IDENTITY, &view, &mut scratch);
+    assert!(scratch.half_widths.iter().all(|w| w.is_finite()));
+    assert!(
+        scratch
+            .colors
+            .iter()
+            .all(|c| c.iter().all(|ch| ch.is_finite() && *ch >= 0.0))
+    );
+}
