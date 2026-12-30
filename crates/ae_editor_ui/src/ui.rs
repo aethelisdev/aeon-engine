@@ -10,6 +10,7 @@ pub mod editor_ui;
 mod editor_ui_inspect;
 pub mod icons;
 pub mod iris_bridge;
+pub mod line_renderer_types;
 pub mod panel_layout;
 pub mod panel_registry;
 pub mod physics_2d_types;
@@ -20,6 +21,7 @@ pub mod types;
 // Re-exports for engine consumption
 pub use editor_ui::EngineUi;
 pub use iris_bridge::hierarchy::HierarchyRow;
+pub use line_renderer_types::{LineRendererEditorState, LineUiAction};
 pub use panel_layout::PanelId;
 pub use physics_2d_types::{EditorPhysics2DContext, Physics2DUiAction};
 pub use scripting_types::{

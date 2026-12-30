@@ -27,6 +27,8 @@ pub struct InspectorPanelState {
     pub aedata_new_field_kind_idx: usize,
     /// Shared widget reflection registry synchronized from the host runtime (includes app widgets).
     pub ui_widget_registry: Option<std::sync::Arc<ae_ui::core::reflection::UiWidgetRegistry>>,
+    /// Persistent curve and gradient editor selection/drag state for the `LineRenderer` card.
+    pub line_editor: crate::ui::line_renderer_types::LineRendererEditorState,
 }
 
 impl InspectorPanelState {

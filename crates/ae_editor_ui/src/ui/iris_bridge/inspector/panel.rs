@@ -51,12 +51,13 @@ impl InspectorPanelState {
                     ctx.data.world,
                     ctx.data.editor_state.primary_selected(),
                     &mut self.inspected_entity_name,
-                    Some(&InspectorScriptCtx {
+                    Some(&mut InspectorScriptCtx {
                         is_editing: ctx.data.is_editing,
                         is_play_paused: ctx.data.scripting.status.is_play_paused,
                         is_2d_mode: ctx.data.is_2d_mode,
                         snapshots: ctx.data.scripting.entity_scripts,
                         ui_widget_registry: self.ui_widget_registry.as_deref(),
+                        line_editor: Some(&mut self.line_editor),
                     }),
                     ctx.data.physics_2d.settings,
                     ctx.action_bus,
@@ -79,6 +80,7 @@ struct InspectorScriptCtx<'a> {
     is_2d_mode: bool,
     snapshots: &'a [ae_scripting::EntityScriptAttachmentSnapshot],
     ui_widget_registry: Option<&'a ae_ui::core::reflection::UiWidgetRegistry>,
+    line_editor: Option<&'a mut crate::ui::line_renderer_types::LineRendererEditorState>,
 }
 
 /// Builds the complete Scene Inspector layout and emits all [`EngineUiAction`] commands onto `action_bus`.
@@ -105,7 +107,7 @@ fn build_inspector_panel_with_context(
     world: &ae_ecs::World,
     selected_entity: Option<ae_ecs::Entity>,
     inspected_name: &mut String,
-    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    script_ctx: Option<&mut InspectorScriptCtx<'_>>,
     physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -138,7 +140,7 @@ fn render_inspected_entity(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     inspected_name: &mut String,
-    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    mut script_ctx: Option<&mut InspectorScriptCtx<'_>>,
     physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -168,7 +170,7 @@ fn render_inspected_entity(
                         list,
                         entity,
                         world,
-                        script_ctx,
+                        script_ctx.as_deref_mut(),
                         physics_2d_settings,
                         action_bus,
                     );
@@ -186,7 +188,7 @@ fn render_inspected_entity(
             scope,
             world,
             Some(entity),
-            script_ctx.is_some_and(|c| c.is_2d_mode),
+            script_ctx.as_deref().is_some_and(|c| c.is_2d_mode),
         ),
     );
     color_picker_popup::build_color_picker_popup(scope, world, Some(entity), action_bus);
@@ -197,7 +199,7 @@ fn render_inspector_cards(
     scope: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
     world: &ae_ecs::World,
-    script_ctx: Option<&InspectorScriptCtx<'_>>,
+    mut script_ctx: Option<&mut InspectorScriptCtx<'_>>,
     physics_2d_settings: Option<&ae_plugin_api::Physics2DSettings>,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
@@ -205,10 +207,10 @@ fn render_inspector_cards(
         scope,
         world,
         entity,
-        script_ctx.is_some_and(|c| c.is_2d_mode),
+        script_ctx.as_deref().is_some_and(|c| c.is_2d_mode),
         action_bus,
     );
-    render_script_stack_slot(scope, world, entity, script_ctx, action_bus);
+    render_script_stack_slot(scope, world, entity, script_ctx.as_deref(), action_bus);
     scope.with_id("Collider2D", |card_scope| {
         super::components::draw_collider_2d_card_with_settings(
             card_scope,
@@ -222,11 +224,28 @@ fn render_inspector_cards(
         action_bus,
         header::component_delete_action(scope, entity, "Collider2D"),
     );
+    scope.with_id("LineRenderer", |card_scope| {
+        match script_ctx
+            .as_deref_mut()
+            .and_then(|c| c.line_editor.as_deref_mut())
+        {
+            Some(line_state) => super::components::draw_line_renderer_card_with_state(
+                card_scope, world, entity, line_state, action_bus,
+            ),
+            None => {
+                super::components::draw_line_renderer_card(card_scope, world, entity, action_bus)
+            }
+        }
+    });
+    emit_action_opt(
+        action_bus,
+        header::component_delete_action(scope, entity, "LineRenderer"),
+    );
     render_registry_cards_for_mode(
         scope,
         world,
         entity,
-        script_ctx.is_some_and(|c| c.is_2d_mode),
+        script_ctx.as_deref().is_some_and(|c| c.is_2d_mode),
         action_bus,
     );
     scope.when_some(
@@ -481,12 +500,13 @@ mod tests {
         let root = tree.create_root().expect("Root must be created");
         let mut bus = ActionBus::new();
 
-        let script_ctx = InspectorScriptCtx {
+        let mut script_ctx = InspectorScriptCtx {
             is_editing: true,
             is_play_paused: false,
             is_2d_mode: true,
             snapshots: &[],
             ui_widget_registry: None,
+            line_editor: None,
         };
         {
             let mut scope = UiScope::new(&mut tree, root);
@@ -494,7 +514,7 @@ mod tests {
                 &mut scope,
                 entity,
                 &world,
-                Some(&script_ctx),
+                Some(&mut script_ctx),
                 None,
                 &mut bus,
             );
@@ -537,12 +557,13 @@ mod tests {
             ae_plugin_api::Scale::one(),
             ae_plugin_api::SpriteRenderer::default(),
         ));
-        let script_ctx = InspectorScriptCtx {
+        let mut script_ctx = InspectorScriptCtx {
             is_editing: true,
             is_play_paused: false,
             is_2d_mode: true,
             snapshots: &[],
             ui_widget_registry: None,
+            line_editor: None,
         };
 
         // Negative case: entity without SpriteRenderer yields no SpriteRendererCard.
@@ -555,7 +576,7 @@ mod tests {
                 &mut scope,
                 plain_2d,
                 &world,
-                Some(&script_ctx),
+                Some(&mut script_ctx),
                 None,
                 &mut bus_empty,
             );
@@ -574,7 +595,7 @@ mod tests {
                 &mut scope,
                 sprite_ent,
                 &world,
-                Some(&script_ctx),
+                Some(&mut script_ctx),
                 None,
                 &mut bus,
             );

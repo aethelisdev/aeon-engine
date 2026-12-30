@@ -10,6 +10,7 @@ pub mod audio;
 pub mod character;
 pub mod gameplay;
 pub mod hierarchy;
+pub mod line_renderer;
 pub mod lod;
 pub mod pbr;
 pub mod physics;
@@ -29,6 +30,7 @@ pub use gameplay::{
     draw_rotator_card, draw_trigger_zone_card, draw_velocity_card,
 };
 pub use hierarchy::{draw_parent_card, draw_parent_card_if_present};
+pub use line_renderer::{draw_line_renderer_card, draw_line_renderer_card_with_state};
 pub use lod::draw_lod_group_card;
 pub use pbr::{draw_pbr_material_card, draw_reflection_probe_card};
 pub use physics::{draw_collider_card, draw_physics_material_card, draw_rigidbody_card};

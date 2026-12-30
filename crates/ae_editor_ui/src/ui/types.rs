@@ -226,6 +226,8 @@ pub enum EngineUiAction {
     Physics2D(crate::ui::physics_2d_types::Physics2DUiAction),
     /// Dispatches a UI Designer disk I/O, state-machine compile, or undoable world preview action.
     UiDesigner(crate::ui::iris_bridge::ui_designer::types::UiDesignerHostAction),
+    /// Dispatches a `LineRenderer` persistent mesh or 2D polyline collider bake action.
+    Line(crate::ui::line_renderer_types::LineUiAction),
 }
 
 pub use crate::ui::iris_bridge::animator::AnimatorUiAction;
@@ -233,6 +235,7 @@ pub use crate::ui::iris_bridge::export_modal::ExportDialogState;
 pub use crate::ui::iris_bridge::ui_designer::types::{
     UiAssetImportKind, UiDesignerAssetKind, UiDesignerHostAction,
 };
+pub use crate::ui::line_renderer_types::{LineRendererEditorState, LineUiAction};
 pub use crate::ui::scripting_types::{
     CreateScriptLanguage, EditorScriptingContext, EditorScriptingStatus, ScriptDataInspectorEntry,
     ScriptInspectorAction,
