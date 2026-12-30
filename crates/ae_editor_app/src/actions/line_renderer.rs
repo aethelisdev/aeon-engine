@@ -69,14 +69,17 @@ fn record_component_presence_undo(
 ) {
     let new_data = capture_component_bytes(engine, entity, type_name);
     if old_data != new_data {
-        engine.editor.undo_stack.push(Command::Modify(
-            entity,
-            Property::ComponentPresence {
-                type_name: type_name.to_owned(),
-                old_data,
-                new_data,
-            },
-        ));
+        ae_editor::history::push_undo(
+            &mut engine.editor,
+            Command::Modify(
+                entity,
+                Property::ComponentPresence {
+                    type_name: type_name.to_owned(),
+                    old_data,
+                    new_data,
+                },
+            ),
+        );
         engine.editor.redo_stack.clear();
     }
 }

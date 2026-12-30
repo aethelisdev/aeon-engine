@@ -50,9 +50,20 @@ impl EditorSession {
     pub(crate) fn populate_line_edit_overlay(&mut self, is_edit_mode: bool) {
         self.gizmos.line_overlay_scratch.clear();
         let vp_matrix = self.render.camera.build_view_projection_matrix();
+        let prev_entity = self.gizmos.line_edit.active_entity_bits;
+        let prev_mode = self.gizmos.line_edit.mode;
+        let prev_preview = self.gizmos.line_edit.simplify_preview_tolerance.is_some();
         if !is_edit_mode {
             self.gizmos.line_edit.sync_entity(None);
             self.editor.line_edit_active = false;
+            if prev_entity.is_some() || prev_mode != LineEditMode::Off || prev_preview {
+                self.ui.sync_line_edit_state(
+                    LineEditMode::Off,
+                    self.gizmos.line_edit.snap_to_grid,
+                    self.gizmos.line_edit.snap_to_surface,
+                    false,
+                );
+            }
             self.gizmos.line_overlay.upload_lines_only(
                 &self.render.render_state.device,
                 &self.render.render_state.queue,
@@ -66,15 +77,18 @@ impl EditorSession {
         let primary_line_bits = primary
             .filter(|&e| self.core.world.has::<LineRenderer>(e))
             .map(|e| e.to_bits().get());
-        let prev_mode = self.gizmos.line_edit.mode;
         self.gizmos.line_edit.sync_entity(primary_line_bits);
+        let cur_preview = self.gizmos.line_edit.simplify_preview_tolerance.is_some();
         self.editor.line_edit_active = self.gizmos.line_edit.mode != LineEditMode::Off;
-        if prev_mode != self.gizmos.line_edit.mode {
+        if prev_entity != self.gizmos.line_edit.active_entity_bits
+            || prev_mode != self.gizmos.line_edit.mode
+            || prev_preview != cur_preview
+        {
             self.ui.sync_line_edit_state(
                 self.gizmos.line_edit.mode,
                 self.gizmos.line_edit.snap_to_grid,
                 self.gizmos.line_edit.snap_to_surface,
-                self.gizmos.line_edit.simplify_preview_tolerance.is_some(),
+                cur_preview,
             );
         }
 
@@ -207,7 +221,7 @@ impl EditorSession {
             self.gizmos.line_edit.box_select_start,
             self.gizmos.line_edit.box_select_end,
         ) {
-            let ndc_z = if is_2d { 0.5 } else { 0.05 };
+            let ndc_z = 0.5;
             let screen_corners = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
             if let (Some(c0), Some(c1), Some(c2), Some(c3)) = (
                 unproject_screen_to_world(screen_corners[0], ndc_z, &vp_matrix, (vp_w_px, vp_h_px)),

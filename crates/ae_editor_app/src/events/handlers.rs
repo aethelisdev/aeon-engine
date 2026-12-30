@@ -337,6 +337,7 @@ impl EditorSession {
     pub fn handle_focus_change(&mut self, focused: bool) {
         if !focused {
             self.set_cursor_grab(false);
+            self.revert_line_edit_on_focus_loss();
             let (gizmo_3d, gizmo_2d, physics_2d_handles) = self.gizmos.interaction_targets_mut();
             ae_editor::interactions::handle_focus_lost(
                 &mut self.editor,

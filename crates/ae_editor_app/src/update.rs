@@ -316,8 +316,6 @@ impl EditorSession {
             return;
         }
         self.editor.line_edit_active = self.gizmos.line_edit.mode != ae_gizmos::LineEditMode::Off;
-        self.editor.line_edit_active =
-            self.gizmos.line_edit.mode != ae_gizmos::LineEditMode::Off;
         let shortcut_res = ae_editor::shortcuts::process_shortcuts(
             &self.core.input,
             &mut self.core.world,

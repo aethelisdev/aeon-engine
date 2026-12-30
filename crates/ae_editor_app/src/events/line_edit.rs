@@ -9,10 +9,11 @@ use ae_core::modules::EngineMode;
 use ae_editor::interactions::{create_ray, map_window_to_viewport};
 use ae_editor::line_tools::{
     append_point_with_undo, commit_drag_points_with_undo, delete_selected_points_with_undo,
-    pick_line_point, raycast_surface_point, select_points_in_screen_box, snap_point_grid,
-    world_points_for_line,
+    pick_line_point, raycast_surface_point, resolve_fresh_world_matrix,
+    select_points_in_screen_box, snap_point_grid, world_points_for_line,
 };
 use ae_editor::picking::Ray;
+use ae_editor_ui::ui::PanelId;
 use ae_gizmos::{GizmoMode, LineEditMode};
 use ae_input::{ElementState, KeyCode};
 use ae_plugin_api::{LineRenderer, LineSpace};
@@ -86,6 +87,33 @@ impl EditorSession {
             self.gizmos.line_edit.snap_to_surface,
             self.gizmos.line_edit.simplify_preview_tolerance.is_some(),
         );
+        self.ui.tag_panel_redraw(PanelId::Inspector);
+        self.ui.tag_panel_redraw(PanelId::Viewport);
+    }
+
+    fn revert_active_line_drag(&mut self, ent: ae_ecs::Entity) {
+        if let Some(orig_pts) = self.gizmos.line_edit.end_drag()
+            && let Ok(mut line) = self.core.world.get_cloned::<LineRenderer>(ent)
+            && line.points != orig_pts
+        {
+            line.points = orig_pts;
+            line.bump_revision();
+            let _ = self.core.world.insert_one(ent, line);
+            self.ui.tag_panel_redraw(PanelId::Viewport);
+        }
+    }
+
+    /// Reverts any in-flight handle drag and clears marquee selection when window focus is lost.
+    pub(crate) fn revert_line_edit_on_focus_loss(&mut self) {
+        if let Some(ent) = self.editor.primary_selected()
+            && self.gizmos.line_edit.is_active_for(ent.to_bits().get())
+        {
+            self.revert_active_line_drag(ent);
+        } else {
+            let _ = self.gizmos.line_edit.end_drag();
+        }
+        self.gizmos.line_edit.box_select_start = None;
+        self.gizmos.line_edit.box_select_end = None;
     }
 
     fn safe_viewport_scale(&self) -> f32 {
@@ -192,24 +220,7 @@ impl EditorSession {
         let model = if line.space == LineSpace::World {
             None
         } else {
-            Some(ae_transform::resolve_world_matrix(
-                None,
-                self.core
-                    .world
-                    .get_copied::<ae_plugin_api::Position>(ent)
-                    .ok()
-                    .as_ref(),
-                self.core
-                    .world
-                    .get_copied::<ae_plugin_api::Rotation>(ent)
-                    .ok()
-                    .as_ref(),
-                self.core
-                    .world
-                    .get_copied::<ae_plugin_api::Scale>(ent)
-                    .ok()
-                    .as_ref(),
-            ))
+            Some(resolve_fresh_world_matrix(&self.core.world, ent))
         };
         let inv = model.and_then(|m| cgmath::SquareMatrix::invert(&m));
         for &idx in &self.gizmos.line_edit.selected_points {
@@ -237,11 +248,15 @@ impl EditorSession {
         button: MouseButton,
         state: ElementState,
     ) -> bool {
+        let finishing_gesture = button == MouseButton::Left
+            && state == ElementState::Released
+            && (self.gizmos.line_edit.dragging || self.gizmos.line_edit.box_select_start.is_some());
         if self.window.mode != EngineMode::Edit
             || self.gizmos.line_edit.mode == LineEditMode::Off
-            || self.editor.gizmo_mode == GizmoMode::Pan
-            || self.editor.viewport_camera_look_active
-            || self.editor.viewport_camera_pan_active
+            || (!finishing_gesture
+                && (self.editor.gizmo_mode == GizmoMode::Pan
+                    || self.editor.viewport_camera_look_active
+                    || self.editor.viewport_camera_pan_active))
         {
             return false;
         }
@@ -267,6 +282,10 @@ impl EditorSession {
         };
 
         if button == MouseButton::Right && state == ElementState::Pressed {
+            if self.gizmos.line_edit.dragging {
+                self.revert_active_line_drag(ent);
+                return true;
+            }
             let changed = self.gizmos.line_edit.cancel_or_exit_mode();
             if changed {
                 self.sync_line_ui_mirror();
@@ -354,6 +373,13 @@ impl EditorSession {
                 if self.ui.wants_keyboard_input() {
                     return false;
                 }
+                if self.gizmos.line_edit.dragging
+                    && let Some(ent) = self.editor.primary_selected()
+                    && self.gizmos.line_edit.is_active_for(ent.to_bits().get())
+                {
+                    self.revert_active_line_drag(ent);
+                    return true;
+                }
                 let changed = self.gizmos.line_edit.cancel_or_exit_mode();
                 if changed {
                     self.sync_line_ui_mirror();
@@ -374,6 +400,8 @@ impl EditorSession {
                     );
                     if removed > 0 {
                         self.gizmos.line_edit.clear_selection();
+                        self.ui.tag_panel_redraw(PanelId::Inspector);
+                        self.ui.tag_panel_redraw(PanelId::Viewport);
                     }
                 }
                 // Consume Delete/Backspace while in line edit mode so entity Delete never fires.
