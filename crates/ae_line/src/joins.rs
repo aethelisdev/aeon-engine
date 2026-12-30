@@ -277,6 +277,9 @@ pub(crate) fn emit_end_cap(
 
 /// Emits an outer corner join (`Bevel` or `Round`) across the gap between incoming and outgoing
 /// segment edges when miter extension is unavailable or explicitly disabled.
+///
+/// Returns the pivot vertex index (`params.center`) when a join was emitted so the caller can
+/// stitch the adjacent inner/outer quad edges to `center` without leaving triangular corner holes.
 pub(crate) fn emit_corner_join(
     scratch: &mut LineScratchBuffer,
     aabb: &mut LineAabb,
@@ -285,16 +288,16 @@ pub(crate) fn emit_corner_join(
     side_prev: Vec3,
     side_next: Vec3,
     outer_sign: f32,
-) {
+) -> Option<u32> {
     if params.half_width <= 0.0 {
-        return;
+        return None;
     }
     let dir0 = side_prev * outer_sign;
     let dir1 = side_next * outer_sign;
     let dot = dir0.dot(dir1).clamp(-1.0, 1.0);
     let arc_angle = dot.acos();
     if arc_angle < 1e-3 {
-        return;
+        return None;
     }
     let lighting = params
         .emit_lighting
@@ -372,4 +375,5 @@ pub(crate) fn emit_corner_join(
             }
         }
     }
+    Some(center_idx)
 }

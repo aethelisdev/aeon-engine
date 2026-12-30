@@ -480,6 +480,8 @@ fn emit_ribbon_geometry(
     }
     let mut left_indices_start = 0u32;
     let mut right_indices_start = 1u32;
+    let mut start_inner_out_idx: Option<u32> = None;
+    let mut start_outer_out_idx: Option<u32> = None;
     let mut prev_l = 0u32;
     let mut prev_r = 0u32;
     let mut prev_seg: Option<PrevSegmentCache> = None;
@@ -529,28 +531,12 @@ fn emit_ribbon_geometry(
         }
 
         if let Some(join) = corner.join {
-            // Emit outer join fan once per corner (skip i=0 when closed because i=n-1 emits it).
-            if i > 0 || !closed_seam {
-                emit_corner_join(
-                    scratch,
-                    aabb,
-                    input.corner_style,
-                    CapVertexParams {
-                        center: pos,
-                        tangent: join.incoming_tangent,
-                        side,
-                        normal,
-                        half_width: half_w,
-                        color,
-                        u,
-                        emit_lighting,
-                    },
-                    join.side_prev,
-                    join.side_next,
-                    join.outer_sign,
-                );
-            }
-            if i + 1 < n {
+            let (inner_in_idx, outer_in_idx) = if join.outer_sign > 0.0 {
+                (left_idx, right_idx)
+            } else {
+                (right_idx, left_idx)
+            };
+            let out_pair = if i + 1 < n {
                 let next_outer_idx = scratch.vertices.len() as u32;
                 let outer_v = if join.outer_sign < 0.0 { 0.0 } else { 1.0 };
                 let outer_sdf = if join.outer_sign < 0.0 {
@@ -582,6 +568,10 @@ fn emit_ribbon_geometry(
                     inner_sdf,
                     lighting,
                 );
+                if i == 0 && closed_seam {
+                    start_inner_out_idx = Some(next_inner_idx);
+                    start_outer_out_idx = Some(next_outer_idx);
+                }
                 prev_l = if join.outer_sign < 0.0 {
                     next_outer_idx
                 } else {
@@ -592,9 +582,60 @@ fn emit_ribbon_geometry(
                 } else {
                     next_inner_idx
                 };
+                Some((next_inner_idx, next_outer_idx))
             } else {
                 prev_l = left_idx;
                 prev_r = right_idx;
+                start_inner_out_idx.zip(start_outer_out_idx)
+            };
+
+            // Emit outer join fan once per corner (skip i=0 when closed because i=n-1 emits it),
+            // and stitch incoming/outgoing end edges to `center_idx` so Bevel/Round/clipped-Miter
+            // corners never leave a triangular notch between `inner_in`, `outer_in`, and `pos`.
+            if (i > 0 || !closed_seam)
+                && let Some(center_idx) = emit_corner_join(
+                    scratch,
+                    aabb,
+                    input.corner_style,
+                    CapVertexParams {
+                        center: pos,
+                        tangent: join.incoming_tangent,
+                        side,
+                        normal,
+                        half_width: half_w,
+                        color,
+                        u,
+                        emit_lighting,
+                    },
+                    join.side_prev,
+                    join.side_next,
+                    join.outer_sign,
+                )
+            {
+                if join.outer_sign > 0.0 {
+                    scratch
+                        .indices
+                        .extend_from_slice(&[center_idx, inner_in_idx, outer_in_idx]);
+                } else {
+                    scratch
+                        .indices
+                        .extend_from_slice(&[center_idx, outer_in_idx, inner_in_idx]);
+                }
+                if let Some((inner_out_idx, outer_out_idx)) = out_pair {
+                    if join.outer_sign > 0.0 {
+                        scratch.indices.extend_from_slice(&[
+                            center_idx,
+                            outer_out_idx,
+                            inner_out_idx,
+                        ]);
+                    } else {
+                        scratch.indices.extend_from_slice(&[
+                            center_idx,
+                            inner_out_idx,
+                            outer_out_idx,
+                        ]);
+                    }
+                }
             }
         } else {
             prev_l = left_idx;

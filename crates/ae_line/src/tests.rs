@@ -787,3 +787,69 @@ fn test_hairpin_bevel_round_width_bake_dedup_and_texture_modes() {
         }
     }
 }
+
+fn point_in_any_tri_2d(p: glam::Vec2, scratch: &LineScratchBuffer) -> bool {
+    for tri in scratch.indices.as_chunks::<3>().0 {
+        let a = glam::Vec2::from_slice(&scratch.vertices[tri[0] as usize].position[..2]);
+        let b = glam::Vec2::from_slice(&scratch.vertices[tri[1] as usize].position[..2]);
+        let c = glam::Vec2::from_slice(&scratch.vertices[tri[2] as usize].position[..2]);
+        let d1 = (b - a).perp_dot(p - a);
+        let d2 = (c - b).perp_dot(p - b);
+        let d3 = (a - c).perp_dot(p - c);
+        let has_neg = d1 < -1e-5 || d2 < -1e-5 || d3 < -1e-5;
+        let has_pos = d1 > 1e-5 || d2 > 1e-5 || d3 > 1e-5;
+        if !(has_neg && has_pos) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn test_closed_loop_bevel_and_round_corners_have_no_interior_notch_holes() {
+    let pts = vec![
+        [-0.9, -0.6, 0.0],
+        [0.9, -0.6, 0.0],
+        [1.2, 0.5, 0.0],
+        [0.0, 1.1, 0.0],
+        [-1.2, 0.5, 0.0],
+    ];
+    let view = LineViewParams {
+        camera_pos: Vec3::new(0.0, 0.0, 10.0),
+        camera_forward: Vec3::NEG_Z,
+        camera_up: Vec3::Y,
+        viewport_height_px: 1080.0,
+        projection: LineProjection::Orthographic { ortho_height: 10.0 },
+        directional_billboard: false,
+    };
+    let mut scratch = LineScratchBuffer::new();
+    for corner_style in [
+        LineCornerStyle::Bevel,
+        LineCornerStyle::Round { segments: 6 },
+    ] {
+        let mut line = LineRenderer {
+            alignment: LineAlignment::View,
+            closed_loop: true,
+            corner_style,
+            width_multiplier: 0.22,
+            ..Default::default()
+        };
+        line.set_points(pts.clone());
+        let stats = tessellate_line_renderer(&line, Mat4::IDENTITY, &view, &mut scratch);
+        assert!(stats.index_count > 0);
+        // Sample inside each corner's former uncovered notch triangle (slightly toward outer_in
+        // from the corner center, right behind the incoming segment end edge).
+        let n = pts.len();
+        for i in 0..n {
+            let p_prev = glam::Vec2::from_slice(&pts[(i + n - 1) % n][..2]);
+            let p_curr = glam::Vec2::from_slice(&pts[i][..2]);
+            let dir_in = (p_curr - p_prev).normalize();
+            let out_n = glam::Vec2::new(dir_in.y, -dir_in.x);
+            let probe = p_curr - dir_in * 0.02 + out_n * 0.05;
+            assert!(
+                point_in_any_tri_2d(probe, &scratch),
+                "corner {i} ({corner_style:?}) missing triangle coverage at {probe:?}"
+            );
+        }
+    }
+}
