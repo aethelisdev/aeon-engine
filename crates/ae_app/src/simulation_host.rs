@@ -24,11 +24,11 @@ pub use host::SimulationHost;
 pub use line::{LineScriptBridge, PendingLineBake};
 pub use platform::sync_world_transforms_and_physics;
 pub use scene::{
-    InFlightSceneOp, InitialActiveWorldDesc, LoadedSceneInfo, MAX_SESSION_BYTES, MAX_SESSION_KEYS,
-    POST_TRANSITION_MAX_DT, SceneCommand, SceneErrorCode, SceneFlushContext, SceneFlushReport,
-    SceneLifecycleEvent, SceneOpRecord, SceneOpState, SceneReadSnapshot, SceneRuntimeManager,
-    SceneSummarySnapshot, SessionStore, SessionValue, flush_scene_transitions,
-    flush_scene_transitions_headless,
+    InFlightSceneOp, InitialActiveWorldDesc, LoadedSceneInfo, MAX_SESSION_KEY_LEN,
+    MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES, POST_TRANSITION_MAX_DT,
+    SceneCommand, SceneErrorCode, SceneFlushContext, SceneFlushReport, SceneLifecycleEvent,
+    SceneOpRecord, SceneOpState, SceneReadSnapshot, SceneRuntimeManager, SceneSummarySnapshot,
+    SessionStore, SessionValue, flush_scene_transitions, flush_scene_transitions_headless,
 };
 pub use sprite::SpriteScriptBridge;
 pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};

@@ -20,7 +20,10 @@ pub use executor::{
     flush_scene_transitions_headless,
 };
 pub use manager::{InFlightSceneOp, InitialActiveWorldDesc, SceneRuntimeManager};
-pub use session_store::{MAX_SESSION_BYTES, MAX_SESSION_KEYS, SessionStore, SessionValue};
+pub use session_store::{
+    MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES,
+    SessionStore, SessionValue,
+};
 pub use types::{
     LoadedSceneInfo, SceneCommand, SceneErrorCode, SceneLifecycleEvent, SceneOpRecord,
     SceneOpState, SceneReadSnapshot, SceneSummarySnapshot,

@@ -98,6 +98,7 @@ pub struct SceneRuntimeManager {
     pub post_transition_dt_clamp: bool,
     pub(super) buffer_texture_budget_ms: f32,
     pub(super) max_pipelines_per_frame: usize,
+    pub(super) snapshot_revision: u64,
     pub(super) last_snapshot: SceneReadSnapshot,
 }
 
@@ -150,6 +151,7 @@ impl SceneRuntimeManager {
             post_transition_dt_clamp: false,
             buffer_texture_budget_ms: ae_scene::DEFAULT_BUFFER_TEXTURE_BUDGET_MS,
             max_pipelines_per_frame: ae_scene::DEFAULT_MAX_PIPELINES_PER_FRAME,
+            snapshot_revision: 0,
             last_snapshot: SceneReadSnapshot::default(),
         }
     }
@@ -372,8 +374,39 @@ impl SceneRuntimeManager {
         );
     }
 
-    /// Recomputes [`Self::last_snapshot`] from authoritative manager and session state.
+    fn prune_finished_ops(&mut self) {
+        let inactive_count = self.ops.values().filter(|r| !r.state.is_active()).count();
+        if inactive_count <= ae_scripting::MAX_TRACKED_SCENE_OPS {
+            return;
+        }
+        let mut to_drop = inactive_count - ae_scripting::MAX_TRACKED_SCENE_OPS;
+        let stale_ids: Vec<SceneOpId> = self
+            .ops
+            .iter()
+            .filter_map(|(&id, rec)| {
+                if to_drop > 0 && !rec.state.is_active() {
+                    to_drop -= 1;
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for id in stale_ids {
+            self.ops.remove(&id);
+        }
+    }
+
+    /// Advances the host operation ID allocator floor to match any IDs already allocated by
+    /// scripts through [`ae_scripting::SceneReadCache`].
+    pub fn absorb_script_op_id_floor(&mut self, cache: &ae_scripting::SceneReadCache) {
+        self.allocator.raise_op_id_floor(cache.next_op_id_value());
+    }
+
+    /// Recomputes [`Self::last_snapshot`] from authoritative manager and session state, bounding
+    /// inactive operation history to [`ae_scripting::MAX_TRACKED_SCENE_OPS`].
     pub fn refresh_snapshot(&mut self) {
+        self.prune_finished_ops();
         let active_info = self.loaded_scenes.get(&self.active_scene);
         let loaded_scenes = self
             .loaded_scenes
@@ -396,11 +429,18 @@ impl SceneRuntimeManager {
             session_entries: self.session.entries().clone(),
             active_travel_params: self.session.active_travel_params().clone(),
         };
+        self.snapshot_revision = self.snapshot_revision.wrapping_add(1).max(1);
     }
 
-    /// Mirrors the latest [`Self::last_snapshot`] into the scripting [`ae_scripting::SceneReadCache`]
-    /// while preserving its lock-free monotonic operation ID counter floor.
-    pub fn sync_to_read_cache(&self, cache: &mut ae_scripting::SceneReadCache) {
+    /// Synchronizes [`ae_scripting::SceneReadCache`] with [`Self::last_snapshot`] using
+    /// bidirectional monotonic `op_id` floor alignment, skipping map/vec cloning when
+    /// `snapshot_revision` already matches.
+    pub fn sync_to_read_cache(&mut self, cache: &mut ae_scripting::SceneReadCache) {
+        self.allocator.raise_op_id_floor(cache.next_op_id_value());
+        cache.raise_op_id_floor(self.allocator.next_op_id());
+        if cache.synced_revision() == self.snapshot_revision && self.snapshot_revision != 0 {
+            return;
+        }
         let snap = &self.last_snapshot;
         cache.set_active_scene(
             snap.active_scene,
@@ -421,6 +461,7 @@ impl SceneRuntimeManager {
             snap.session_entries.clone(),
             snap.active_travel_params.clone(),
         );
+        cache.set_synced_revision(self.snapshot_revision);
     }
 
     /// Clears all runtime scene state and releases any in-flight preload guards/pins on mode reset.

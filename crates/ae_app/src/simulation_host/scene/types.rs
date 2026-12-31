@@ -137,7 +137,7 @@ pub enum SceneCommand {
     SessionSet {
         /// Key string bounded by `MAX_SESSION_KEY_LEN`.
         key: String,
-        /// Typed value bounded by `MAX_SESSION_BYTES`.
+        /// Typed value bounded by `MAX_SESSION_VALUE_BYTES`.
         value: SessionValue,
     },
     /// Deletes a persistent session key (flushed immediately at Gate 1 after `on_destroy`).
@@ -172,11 +172,13 @@ impl SceneCommand {
     }
 
     /// Converts a script-originated [`ae_scripting::SceneScriptCommand`] into a host
-    /// [`SceneCommand`], rejecting invalid entity bit patterns (`0` or malformed).
+    /// [`SceneCommand`], enforcing [`ae_scripting::SceneScriptCommand::validate_and_normalize`]
+    /// and rejecting invalid entity bit patterns (`0` or malformed).
     #[must_use]
     pub fn from_script_command(cmd: ae_scripting::SceneScriptCommand) -> Option<Self> {
         use ae_scripting::SceneScriptCommand as Src;
-        Some(match cmd {
+        let clean = cmd.validate_and_normalize().ok()?;
+        Some(match clean {
             Src::Load {
                 op_id,
                 target,

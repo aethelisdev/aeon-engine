@@ -7,7 +7,7 @@
 //! - `TransitionScene` error recovery when final target `B` is corrupt
 //! - `AllowDuplicateRemap` + editor `Ctrl+D` (`source_guid: None`) isolation
 //! - `MoveEntityToScene` cross-scene parent detach + full subtree update
-//! - `SessionStore` `MAX_SESSION_BYTES` quota for both entries and `travel_params` + deserialize recompute
+//! - `SessionStore` `MAX_SESSION_STORE_BYTES` quota for both entries and `travel_params` + deserialize recompute
 //! - `sync_camera_from_world` `CameraRig` binding and `NaN` fallback
 //! - Selective `UiLayerStack` / `UiDragDropController` / `HoldToConfirmTracker` / `UiDirtyTracker` pruning
 //! - `Physics2DRuntimeState::set_gravity` persistence into `Resources<Physics2DSettings>`
@@ -16,7 +16,7 @@
 use super::executor::{flush_scene_transitions_headless, sync_camera_from_world};
 use super::manager::{InitialActiveWorldDesc, SceneRuntimeManager};
 use super::session_store::{
-    MAX_SESSION_BYTES, MAX_SESSION_VALUE_BYTES, SessionStore, SessionValue,
+    MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES, SessionStore, SessionValue,
 };
 use super::tests::{
     RecordingHooks, build_world_bytes, make_persistent_record, make_test_vfs, wait_until_done,
@@ -285,7 +285,7 @@ fn test_allow_duplicate_remap_and_move_entity_subtree_detach() {
 fn test_session_byte_quotas_travel_param_quota_and_deserialized_recompute() {
     let mut store = SessionStore::new();
     let chunk = vec![0u8; MAX_SESSION_VALUE_BYTES];
-    let limit_entries = MAX_SESSION_BYTES / (4 + MAX_SESSION_VALUE_BYTES);
+    let limit_entries = MAX_SESSION_STORE_BYTES / (4 + MAX_SESSION_VALUE_BYTES);
     for i in 0..limit_entries {
         store
             .set(format!("b{i:02}"), SessionValue::Bytes(chunk.clone()))
@@ -310,6 +310,44 @@ fn test_session_byte_quotas_travel_param_quota_and_deserialized_recompute() {
     assert_eq!(
         restored.pending_travel_bytes(),
         store.pending_travel_bytes()
+    );
+}
+
+#[test]
+fn test_bidirectional_op_id_sync_and_command_validation_prevent_collisions() {
+    let mut mgr = SceneRuntimeManager::new();
+    let mut cache = ae_scripting::SceneReadCache::new();
+
+    // Script allocates IDs 1..=3 ahead of host.
+    assert_eq!(cache.allocate_op_id(), Some(ae_plugin_api::SceneOpId(1)));
+    assert_eq!(cache.allocate_op_id(), Some(ae_plugin_api::SceneOpId(2)));
+    assert_eq!(cache.allocate_op_id(), Some(ae_plugin_api::SceneOpId(3)));
+
+    // Bidirectional sync raises host allocator floor past 3.
+    mgr.sync_to_read_cache(&mut cache);
+    let host_id = mgr.allocator.allocate_op_id().expect("host op id");
+    assert_eq!(host_id, ae_plugin_api::SceneOpId(4));
+
+    // Fresh cache after `extensions.clear()` learns host floor >= 5.
+    let mut rebuilt = ae_scripting::SceneReadCache::new();
+    mgr.refresh_snapshot();
+    mgr.sync_to_read_cache(&mut rebuilt);
+    assert_eq!(rebuilt.allocate_op_id(), Some(ae_plugin_api::SceneOpId(5)));
+
+    // Direct struct-literal invalid commands are rejected by `from_script_command`.
+    assert!(
+        SceneCommand::from_script_command(ae_scripting::SceneScriptCommand::SessionSet {
+            key: "   ".to_owned(),
+            value: SessionValue::Bool(true),
+        })
+        .is_none()
+    );
+    assert!(
+        SceneCommand::from_script_command(ae_scripting::SceneScriptCommand::Unload {
+            op_id: ae_plugin_api::SceneOpId(u64::MAX),
+            scene_handle: ae_plugin_api::SceneHandle(2),
+        })
+        .is_none()
     );
 }
 

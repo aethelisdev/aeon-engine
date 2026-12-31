@@ -5,6 +5,6 @@
 //! definitions owned by `ae_scripting::host_bridge::scene`.
 
 pub use ae_scripting::{
-    MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES as MAX_SESSION_BYTES,
-    MAX_SESSION_VALUE_BYTES, SessionStore, SessionValue,
+    MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES,
+    SessionStore, SessionValue,
 };
