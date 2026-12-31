@@ -343,6 +343,13 @@ impl RenderHost {
         changed
     }
 
+    /// Returns the spatial grid cell size configured for the active world.
+    #[inline]
+    #[must_use]
+    pub const fn spatial_grid_cell_size(&self) -> f32 {
+        self.spatial_grid_cell_size
+    }
+
     /// Synchronizes sanitized active-scene atmosphere, lighting, fog, and post-processing settings
     /// onto [`RenderHost::active_environment`] and [`RenderState::graphics_settings`].
     ///

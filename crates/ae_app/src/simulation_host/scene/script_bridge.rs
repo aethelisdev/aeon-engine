@@ -133,6 +133,11 @@ impl SimulationHost {
                             world: &mut ae_ecs::World,
                             ext: &mut ae_scripting::ExtensionReadRegistry,
                             event: SceneLifecycleEvent| {
+            // Prune despawned script instances immediately after teardown (before `on_scene_unloaded`
+            // hooks execute) so stale timers, signals, and property caches never leak.
+            if matches!(event, SceneLifecycleEvent::Unloaded { .. }) {
+                let _ = script_manager.prune_despawned_entities(world);
+            }
             // Keep `SceneReadCache` synchronized before each hook phase so Gate 2 updates are
             // immediately visible inside `on_awake`, `on_scene_loaded`, and `on_start`.
             let cache = ext.get_or_default_mut::<SceneReadCache>();
@@ -231,24 +236,37 @@ impl SimulationHost {
             std::mem::swap(script_manager.extensions_mut(), ext);
         };
 
-        let mut ctx = SceneFlushContext {
-            world: &mut core.world,
-            render,
-            resources: Some(&mut core.resources),
-            physics_world: self.physics_world.as_mut(),
-            #[cfg(feature = "2d")]
-            physics_2d: Some(&mut self.physics_2d),
-            audio_manager: &mut self.audio_manager,
-            audio_bridge: &mut self.audio_bridge,
-            line_bridge: &mut self.line_bridge,
-            #[cfg(feature = "ui")]
-            ui_runtime: &mut self.ui_runtime,
-        };
-        let report =
-            flush_scene_transitions(&mut scene_manager, &mut ctx, &mut extensions, &mut on_event);
+        let mut physics_world = self.physics_world.take();
+        #[cfg(feature = "2d")]
+        let mut physics_2d = std::mem::take(&mut self.physics_2d);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut ctx = SceneFlushContext {
+                world: &mut core.world,
+                render,
+                resources: Some(&mut core.resources),
+                physics_world: physics_world.as_mut(),
+                #[cfg(feature = "2d")]
+                physics_2d: Some(&mut physics_2d),
+                audio_manager: &mut self.audio_manager,
+                audio_bridge: &mut self.audio_bridge,
+                line_bridge: &mut self.line_bridge,
+                #[cfg(feature = "ui")]
+                ui_runtime: &mut self.ui_runtime,
+            };
+            flush_scene_transitions(&mut scene_manager, &mut ctx, &mut extensions, &mut on_event)
+        }));
+        self.physics_world = physics_world;
+        #[cfg(feature = "2d")]
+        {
+            self.physics_2d = physics_2d;
+        }
         *script_manager.extensions_mut() = extensions;
         self.scene_manager = scene_manager;
         self.script_manager = script_manager;
+        let report = match outcome {
+            Ok(rep) => rep,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
         self.sync_scene_read_cache();
         self.script_manager.clear_frame_shadows();
         if report.scenes_activated > 0 || report.scenes_unloaded > 0 {
@@ -264,6 +282,13 @@ impl SimulationHost {
                 .scene_info(self.scene_manager.active_scene())
             {
                 core.active_world_guid = info.world_guid;
+                // Ensure `2D -> 3D` transitions materialize `PhysicsWorld` with the target
+                // scene's `gravity_3d` immediately rather than falling back to default gravity.
+                if !info.is_2d && self.physics_world.is_none() {
+                    let mut pw = ae_physics::PhysicsWorld::new();
+                    pw.gravity = ae_physics::glam::Vec3::from_array(info.environment.gravity_3d);
+                    self.physics_world = Some(pw);
+                }
             }
         }
         report
