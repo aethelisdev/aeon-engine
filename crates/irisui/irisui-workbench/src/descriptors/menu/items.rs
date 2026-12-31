@@ -243,6 +243,23 @@ impl<A> MenuItemDescriptor<A> {
         }
     }
 
+    /// Creates a nested cascading submenu item with an optional leading [`UiIcon`].
+    #[inline]
+    #[must_use]
+    pub fn submenu_with_icon(
+        icon: Option<UiIcon>,
+        label: impl Into<String>,
+        tag: impl Into<UiTag>,
+        items: Vec<MenuItemDescriptor<A>>,
+    ) -> Self {
+        Self::Submenu {
+            icon,
+            label: label.into(),
+            tag: tag.into(),
+            items,
+        }
+    }
+
     /// Creates a horizontal separator divider.
     #[inline]
     #[must_use]

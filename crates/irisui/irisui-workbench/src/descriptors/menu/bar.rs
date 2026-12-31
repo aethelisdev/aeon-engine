@@ -350,7 +350,15 @@ fn emit_menu_item<A: Clone>(
         MenuItemDescriptor::Separator => {
             menu_scope.separator();
         }
-        MenuItemDescriptor::Submenu { .. } => {}
+        MenuItemDescriptor::Submenu {
+            icon, label, items, ..
+        } => {
+            menu_scope.submenu_ui_icon(item_tag, *icon, label, |sub_scope| {
+                for child in items {
+                    emit_menu_item(sub_scope, child, item_tag);
+                }
+            });
+        }
     }
 }
 
