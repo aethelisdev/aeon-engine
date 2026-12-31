@@ -184,6 +184,21 @@ impl SceneIdAllocator {
     pub fn allocate_op_id(&mut self) -> Option<SceneOpId> {
         next_checked_i64_id(&mut self.next_op_id).map(SceneOpId)
     }
+
+    /// Returns the next candidate raw operation ID (`1..=MAX_SAFE_I64_SCENE_ID + 1`).
+    #[must_use]
+    pub const fn next_op_id(&self) -> u64 {
+        self.next_op_id
+    }
+
+    /// Monotonically advances the internal operation ID floor to at least `min_next`
+    /// (clamped at `MAX_SAFE_I64_SCENE_ID + 1`) so host- and script-allocated IDs never collide.
+    pub fn raise_op_id_floor(&mut self, min_next: u64) {
+        let clamped = min_next.min(MAX_SAFE_I64_SCENE_ID + 1);
+        if self.next_op_id < clamped {
+            self.next_op_id = clamped;
+        }
+    }
 }
 
 /// Mode controlling whether loading a scene replaces existing non-persistent scenes or stacks them.
