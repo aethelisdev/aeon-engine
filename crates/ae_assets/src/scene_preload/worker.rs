@@ -9,7 +9,7 @@ use super::types::{
     ScenePreloadHandle, VfsScenePreloadRequest,
 };
 use crate::scene_assets::collect_scene_asset_path_set;
-use crate::vfs_world::decode_world_document_from_vfs;
+use crate::vfs_world::decode_world_document_from_vfs_cancellable;
 use ae_mesh::parse_gltf_bytes;
 use ae_plugin_api::SceneEnvironmentSettings;
 use ae_texture::{ColorSpace, parse_texture_bytes};
@@ -27,16 +27,28 @@ fn is_cancelled(flag: &AtomicBool) -> bool {
     flag.load(Ordering::Acquire)
 }
 
-fn normalize_loaded_keys(keys: &HashSet<String>) -> HashSet<String> {
+pub(crate) fn normalize_loaded_keys(keys: &HashSet<String>) -> HashSet<String> {
     let mut out = HashSet::with_capacity(keys.len());
     for raw in keys {
+        // Ignore unsafe/invalid entries so malformed paths can never spoof reuse deduplication.
         if let Ok(clean) = sanitize_virtual_path(raw) {
             out.insert(clean.to_string_lossy().replace('\\', "/"));
-        } else {
-            out.insert(raw.replace('\\', "/"));
         }
     }
     out
+}
+
+fn read_vfs_asset(
+    vfs: &dyn VfsProvider,
+    virtual_path: &str,
+    kind: &str,
+) -> Result<(std::path::PathBuf, Vec<u8>), (String, String)> {
+    let clean_key = sanitize_virtual_path(virtual_path)
+        .map_err(|e| (virtual_path.to_string(), format!("Unsafe {kind} path: {e}")))?;
+    let bytes = vfs
+        .read_bytes(virtual_path)
+        .map_err(|e| (virtual_path.to_string(), format!("VFS read failed: {e}")))?;
+    Ok((clean_key, bytes))
 }
 
 fn partition_reused_and_pending(
@@ -62,11 +74,7 @@ fn decode_single_model(
     vfs: &dyn VfsProvider,
     virtual_path: String,
 ) -> Result<DecodedVfsModel, (String, String)> {
-    let clean_key = sanitize_virtual_path(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("Unsafe model path: {e}")))?;
-    let bytes = vfs
-        .read_bytes(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("VFS read failed: {e}")))?;
+    let (clean_key, bytes) = read_vfs_asset(vfs, &virtual_path, "model")?;
     if bytes.starts_with(&COOKED_MESH_MAGIC) {
         let cooked = CookedMesh::decode(&bytes).map_err(|e| {
             (
@@ -93,11 +101,7 @@ fn decode_single_texture(
     vfs: &dyn VfsProvider,
     virtual_path: String,
 ) -> Result<DecodedVfsTexture, (String, String)> {
-    let clean_key = sanitize_virtual_path(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("Unsafe texture path: {e}")))?;
-    let bytes = vfs
-        .read_bytes(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("VFS read failed: {e}")))?;
+    let (clean_key, bytes) = read_vfs_asset(vfs, &virtual_path, "texture")?;
     if bytes.starts_with(&COOKED_TEXTURE_MAGIC) {
         let cooked = CookedTexture::decode(&bytes).map_err(|e| {
             (
@@ -124,11 +128,7 @@ fn decode_single_shader(
     vfs: &dyn VfsProvider,
     virtual_path: String,
 ) -> Result<DecodedVfsShader, (String, String)> {
-    let clean_key = sanitize_virtual_path(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("Unsafe shader path: {e}")))?;
-    let bytes = vfs
-        .read_bytes(&virtual_path)
-        .map_err(|e| (virtual_path.clone(), format!("VFS read failed: {e}")))?;
+    let (clean_key, bytes) = read_vfs_asset(vfs, &virtual_path, "shader")?;
     if bytes.len() > MAX_PRELOAD_SHADER_BYTES {
         return Err((
             virtual_path,
@@ -219,19 +219,24 @@ fn run_preload_worker(
         }
     };
 
-    let (doc, is_partitioned) = match decode_world_document_from_vfs(
+    let (doc, is_partitioned) = match decode_world_document_from_vfs_cancellable(
         req.vfs.as_ref(),
         &clean_world_path,
         req.known_component_hashes.as_ref(),
+        Some(&req.cancel_flag),
     ) {
         Ok(pair) => pair,
         Err(e) => {
-            fail(
-                &progress,
-                &tx,
-                PreloadPhase::Failed,
-                format!("Failed to decode world '{clean_world_path}': {e}"),
-            );
+            if is_cancelled(&req.cancel_flag) {
+                fail(&progress, &tx, PreloadPhase::Cancelled, "Cancelled".into());
+            } else {
+                fail(
+                    &progress,
+                    &tx,
+                    PreloadPhase::Failed,
+                    format!("Failed to decode world '{clean_world_path}': {e}"),
+                );
+            }
             return;
         }
     };

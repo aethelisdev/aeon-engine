@@ -68,4 +68,7 @@ pub use ui_assets::{
     save_ui_locale_table, save_ui_style_sheet, save_ui_template, save_ui_theme, save_ui_tree,
     scan_ui_asset_usage_graph, stable_design_id, write_imported_design_bundle,
 };
-pub use vfs_world::{MAX_SCENE_ENTITIES, MAX_SCENE_FILE_SIZE, decode_world_document_from_vfs};
+pub use vfs_world::{
+    MAX_SCENE_ENTITIES, MAX_SCENE_FILE_SIZE, decode_world_document_from_vfs,
+    decode_world_document_from_vfs_cancellable,
+};

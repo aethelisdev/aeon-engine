@@ -4,10 +4,13 @@
 //! VFS-native binary `.aeworld` archive decoding and size/entity guardrails shared across
 //! synchronous loaders, background preload workers, and standalone/mobile runtimes.
 
-use ae_world::{PartitionCell, VfsProvider, WorldDocument, WorldIoError, WorldResult};
+use ae_world::{
+    PartitionCell, VfsProvider, WorldDocument, WorldIoError, WorldResult, sanitize_virtual_path,
+};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Maximum binary world archive manifest size accepted when opening a scene (256 MiB).
 pub const MAX_SCENE_FILE_SIZE: u64 = 256 * 1024 * 1024;
@@ -15,22 +18,25 @@ pub const MAX_SCENE_FILE_SIZE: u64 = 256 * 1024 * 1024;
 /// Maximum total entity count permitted inside a single decoded `.aeworld` scene.
 pub const MAX_SCENE_ENTITIES: usize = 500_000;
 
-/// Decodes a [`WorldDocument`] and all referenced spatial cells directly from `vfs` without OS
-/// filesystem directory assumptions.
+/// Decodes a [`WorldDocument`] and all referenced spatial cells directly from `vfs` while
+/// polling an optional cooperative `cancel_flag` before reading each partition cell.
 ///
-/// Handles both monolithic `.aeworld` archives and partitioned directories whose chunks live under
-/// `<world_parent>/cells/<x>_<y>_<z>.aechunk`. Enforces [`MAX_SCENE_FILE_SIZE`] and
-/// [`MAX_SCENE_ENTITIES`] before returning the document.
+/// Enforces [`sanitize_virtual_path`], [`MAX_SCENE_FILE_SIZE`], and [`MAX_SCENE_ENTITIES`].
 ///
 /// # Errors
-/// Returns [`WorldIoError`] on missing entries, oversized manifests/scenes, corrupted headers, or
-/// CRC32 mismatches.
-pub fn decode_world_document_from_vfs(
+/// Returns [`WorldIoError`] on unsafe paths, cancellation, missing entries, oversized
+/// manifests/scenes, corrupted headers, or CRC32 mismatches.
+pub fn decode_world_document_from_vfs_cancellable(
     vfs: &dyn VfsProvider,
     world_virtual_path: &str,
     known_hashes: Option<&HashSet<u64>>,
+    cancel_flag: Option<&AtomicBool>,
 ) -> WorldResult<(WorldDocument, bool)> {
-    let normalized = world_virtual_path.replace('\\', "/");
+    if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return Err(WorldIoError::InvalidLayout("Cancelled".to_string()));
+    }
+    let clean = sanitize_virtual_path(world_virtual_path)?;
+    let normalized = clean.to_string_lossy().replace('\\', "/");
     let manifest_bytes = vfs.read_bytes(&normalized)?;
     if manifest_bytes.len() as u64 > MAX_SCENE_FILE_SIZE {
         return Err(WorldIoError::InvalidLayout(format!(
@@ -53,6 +59,9 @@ pub fn decode_world_document_from_vfs(
 
         let mut cells = BTreeMap::new();
         for part in &index.partitions {
+            if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+                return Err(WorldIoError::InvalidLayout("Cancelled".to_string()));
+            }
             let rel = part.coord.relative_chunk_path();
             let full_rel = if world_parent.is_empty() {
                 rel
@@ -75,4 +84,18 @@ pub fn decode_world_document_from_vfs(
     }
 
     Ok((doc, partitioned))
+}
+
+/// Decodes a [`WorldDocument`] and all referenced spatial cells directly from `vfs` without OS
+/// filesystem directory assumptions.
+///
+/// # Errors
+/// Returns [`WorldIoError`] on unsafe paths, missing entries, oversized manifests/scenes,
+/// corrupted headers, or CRC32 mismatches.
+pub fn decode_world_document_from_vfs(
+    vfs: &dyn VfsProvider,
+    world_virtual_path: &str,
+    known_hashes: Option<&HashSet<u64>>,
+) -> WorldResult<(WorldDocument, bool)> {
+    decode_world_document_from_vfs_cancellable(vfs, world_virtual_path, known_hashes, None)
 }

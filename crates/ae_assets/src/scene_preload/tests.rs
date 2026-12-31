@@ -219,7 +219,7 @@ fn test_vfs_preload_cancellation_traversal_and_corrupt_archive_errors() {
 
     // Corrupt archive returns Err cleanly with Failed phase.
     let corrupt = spawn_vfs_scene_preload(VfsScenePreloadRequest {
-        vfs,
+        vfs: Arc::clone(&vfs),
         world_virtual_path: "Worlds/Corrupt.aeworld".to_string(),
         known_component_hashes: None,
         already_loaded_models: HashSet::new(),
@@ -229,4 +229,101 @@ fn test_vfs_preload_cancellation_traversal_and_corrupt_archive_errors() {
     });
     assert!(wait_for_result(&corrupt).is_err());
     assert_eq!(corrupt.progress().phase, PreloadPhase::Failed);
+
+    // Missing archive returns Err cleanly with Failed phase.
+    let missing = spawn_vfs_scene_preload(VfsScenePreloadRequest {
+        vfs: Arc::clone(&vfs),
+        world_virtual_path: "Worlds/DoesNotExist.aeworld".to_string(),
+        known_component_hashes: None,
+        already_loaded_models: HashSet::new(),
+        already_loaded_textures: HashSet::new(),
+        already_loaded_shaders: HashSet::new(),
+        cancel_flag: Arc::new(AtomicBool::new(false)),
+    });
+    assert!(wait_for_result(&missing).is_err());
+    assert_eq!(missing.progress().phase, PreloadPhase::Failed);
+
+    // Dropping a ScenePreloadHandle sets cancel_flag automatically.
+    let drop_flag = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<DecodedScenePayload, String>>();
+    let disconnected = ScenePreloadHandle::new(
+        Arc::new(super::types::AtomicPreloadProgress::new()),
+        rx,
+        Arc::clone(&drop_flag),
+    );
+    drop(_tx);
+    assert!(
+        disconnected.try_take_result().is_some_and(|r| r.is_err()),
+        "disconnected worker channel must report Err instead of hanging"
+    );
+    drop(disconnected);
+    assert!(drop_flag.load(std::sync::atomic::Ordering::Acquire));
+
+    // Malformed already_loaded keys must never spoof reuse deduplication.
+    let raw_loaded: HashSet<String> = ["../evil.png".to_string(), "./assets/ok.png".to_string()]
+        .into_iter()
+        .collect();
+    let normalized = super::worker::normalize_loaded_keys(&raw_loaded);
+    assert!(!normalized.contains("../evil.png"));
+    assert!(normalized.contains("assets/ok.png"));
+
+    // Missing archive returns Err cleanly with Failed phase.
+    let missing = spawn_vfs_scene_preload(VfsScenePreloadRequest {
+        vfs: Arc::clone(&vfs),
+        world_virtual_path: "Worlds/DoesNotExist.aeworld".to_string(),
+        known_component_hashes: None,
+        already_loaded_models: HashSet::new(),
+        already_loaded_textures: HashSet::new(),
+        already_loaded_shaders: HashSet::new(),
+        cancel_flag: Arc::new(AtomicBool::new(false)),
+    });
+    assert!(wait_for_result(&missing).is_err());
+    assert_eq!(missing.progress().phase, PreloadPhase::Failed);
+
+    // Dropping a ScenePreloadHandle sets cancel_flag automatically.
+    let drop_flag = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = std::sync::mpsc::channel::<Result<DecodedScenePayload, String>>();
+    let disconnected = ScenePreloadHandle::new(
+        Arc::new(super::types::AtomicPreloadProgress::new()),
+        rx,
+        Arc::clone(&drop_flag),
+    );
+    drop(_tx);
+    assert!(
+        disconnected
+            .try_take_result()
+            .is_some_and(|r| r.is_err()),
+        "disconnected worker channel must report Err instead of hanging"
+    );
+    drop(disconnected);
+    assert!(drop_flag.load(std::sync::atomic::Ordering::Acquire));
+
+    // Malformed already_loaded keys must never spoof reuse deduplication.
+    let raw_loaded: HashSet<String> = ["../evil.png".to_string(), "./assets/ok.png".to_string()]
+        .into_iter()
+        .collect();
+    let normalized = super::worker::normalize_loaded_keys(&raw_loaded);
+    assert!(!normalized.contains("../evil.png"));
+    assert!(normalized.contains("assets/ok.png"));
+}
+
+#[test]
+fn test_vfs_decode_cancellable_stops_before_reading_cells() {
+    let mut builder = PakBuilder::new();
+    builder.add_asset(
+        "Worlds/Any.aeworld",
+        AssetKind::Unknown,
+        PakCodec::Raw,
+        b"ignored".to_vec(),
+    );
+    let vfs = PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("pak")).expect("vfs");
+    let flag = AtomicBool::new(true);
+    let err = crate::vfs_world::decode_world_document_from_vfs_cancellable(
+        &vfs,
+        "Worlds/Any.aeworld",
+        None,
+        Some(&flag),
+    )
+    .expect_err("cancelled decode must return Err");
+    assert!(err.to_string().contains("Cancelled"));
 }

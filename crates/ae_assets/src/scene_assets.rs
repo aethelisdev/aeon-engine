@@ -68,11 +68,26 @@ pub struct SceneAssetPathSet {
     pub shaders: Vec<String>,
 }
 
+fn validate_and_insert_path(
+    target: &mut HashSet<String>,
+    path: String,
+    kind: &str,
+) -> std::io::Result<()> {
+    if !is_safe_path(&path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("Security Error: Unsafe {kind} path detected: {path}"),
+        ));
+    }
+    target.insert(path);
+    Ok(())
+}
+
 /// Collects and validates unique model, texture, and custom shader paths referenced by `entities`.
 ///
 /// # Errors
 /// Returns `InvalidData` on corrupted `SceneAssetBinding` records or `PermissionDenied` when any
-/// referenced path fails [`is_safe_path`].
+/// referenced path (including `LodGroup` tiers) fails [`is_safe_path`].
 pub fn collect_scene_asset_path_set(
     entities: &[EntityRecord],
 ) -> std::io::Result<SceneAssetPathSet> {
@@ -90,57 +105,27 @@ pub fn collect_scene_asset_path_set(
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
 
             if let Some(mp) = binding.model_path {
-                if !is_safe_path(&mp) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("Security Error: Unsafe model path detected: {mp}"),
-                    ));
-                }
-                unique_models.insert(mp);
+                validate_and_insert_path(&mut unique_models, mp, "model")?;
             }
             if let Some(sp) = binding.sprite_path {
-                if !is_safe_path(&sp) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("Security Error: Unsafe sprite path detected: {sp}"),
-                    ));
-                }
-                unique_textures.insert(sp);
+                validate_and_insert_path(&mut unique_textures, sp, "sprite")?;
             }
             for line_tex in [binding.line_texture_path, binding.line_uv1_texture_path]
                 .into_iter()
                 .flatten()
             {
-                if !is_safe_path(&line_tex) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("Security Error: Unsafe line texture path detected: {line_tex}"),
-                    ));
-                }
-                unique_textures.insert(line_tex);
+                validate_and_insert_path(&mut unique_textures, line_tex, "line texture")?;
             }
             if let Some(lsp) = binding.line_shader_path {
-                if !is_safe_path(&lsp) {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        format!("Security Error: Unsafe line shader path detected: {lsp}"),
-                    ));
-                }
-                unique_shaders.insert(lsp);
+                validate_and_insert_path(&mut unique_shaders, lsp, "line shader")?;
             }
             if let Some(lg) = binding.lod_group {
-                if is_safe_path(&lg.lod_0_path) {
-                    unique_models.insert(lg.lod_0_path);
+                validate_and_insert_path(&mut unique_models, lg.lod_0_path, "LOD0 model")?;
+                if let Some(p1) = lg.lod_1_path {
+                    validate_and_insert_path(&mut unique_models, p1, "LOD1 model")?;
                 }
-                if let Some(p1) = lg.lod_1_path
-                    && is_safe_path(&p1)
-                {
-                    unique_models.insert(p1);
-                }
-                if let Some(p2) = lg.lod_2_path
-                    && is_safe_path(&p2)
-                {
-                    unique_models.insert(p2);
+                if let Some(p2) = lg.lod_2_path {
+                    validate_and_insert_path(&mut unique_models, p2, "LOD2 model")?;
                 }
             }
         }
@@ -271,7 +256,39 @@ mod tests {
                     .expect("encode unsafe binding"),
             ],
         };
-        let err = collect_scene_asset_paths(&[bad_rec]).expect_err("reject unsafe traversal path");
+        let err =
+            collect_scene_asset_path_set(&[bad_rec]).expect_err("reject unsafe traversal path");
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        // LodGroup traversal path and backslash traversal must also fail closed with PermissionDenied.
+        let unsafe_lod = SceneAssetBinding {
+            model_path: None,
+            sprite_path: None,
+            line_texture_path: None,
+            line_uv1_texture_path: None,
+            line_shader_path: None,
+            lod_group: Some(SavedLodPaths {
+                lod_0_path: "assets/models/ok.glb".to_string(),
+                lod_1_path: Some("..\\secret.glb".to_string()),
+                lod_2_path: None,
+                threshold_1: 10.0,
+                threshold_2: 30.0,
+            }),
+        };
+        let bad_lod_rec = EntityRecord {
+            guid: ids.next_entity_guid(),
+            parent_guid: None,
+            components: vec![
+                ComponentRecord::from_value(
+                    SCENE_ASSET_BINDING_TYPE,
+                    ae_world::SCENE_ASSET_BINDING_SCHEMA_VERSION,
+                    &unsafe_lod,
+                )
+                .expect("encode unsafe lod binding"),
+            ],
+        };
+        let lod_err =
+            collect_scene_asset_path_set(&[bad_lod_rec]).expect_err("reject unsafe LOD traversal");
+        assert_eq!(lod_err.kind(), std::io::ErrorKind::PermissionDenied);
     }
 }

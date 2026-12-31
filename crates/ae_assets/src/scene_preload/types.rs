@@ -103,7 +103,20 @@ impl AtomicPreloadProgress {
         let total = self.total_assets.load(Ordering::Acquire).max(1);
         let ratio = (done as f32 / total as f32).clamp(0.0, 1.0);
         let frac = 0.15 + 0.70 * ratio;
-        self.fraction_bits.store(frac.to_bits(), Ordering::Release);
+        let new_bits = frac.to_bits();
+        // Monotonic CAS ensures parallel rayon completions can never regress reported progress.
+        let mut current = self.fraction_bits.load(Ordering::Acquire);
+        while new_bits > current {
+            match self.fraction_bits.compare_exchange_weak(
+                current,
+                new_bits,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(observed) => current = observed,
+            }
+        }
     }
 
     pub(crate) fn snapshot(&self) -> PreloadProgress {
@@ -255,7 +268,27 @@ impl ScenePreloadHandle {
     }
 
     /// Polls for completion without blocking the main frame loop.
+    ///
+    /// Returns `Some(Err(...))` if the background worker disconnects/panics without sending a
+    /// payload so callers never spin indefinitely or leak an `AssetManager` preload guard.
     pub fn try_take_result(&self) -> Option<Result<DecodedScenePayload, String>> {
-        self.result_rx.try_recv().ok()
+        match self.result_rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if self.is_cancelled() {
+                    Some(Err("Preload cancelled".to_string()))
+                } else {
+                    Some(Err("Preload worker disconnected unexpectedly".to_string()))
+                }
+            }
+        }
+    }
+}
+
+impl Drop for ScenePreloadHandle {
+    fn drop(&mut self) {
+        // Signal early cancellation so abandoned workers stop before decoding remaining assets.
+        self.cancel_flag.store(true, Ordering::Release);
     }
 }
