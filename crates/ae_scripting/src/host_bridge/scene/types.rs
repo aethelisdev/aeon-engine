@@ -271,6 +271,22 @@ pub fn sanitize_scene_target(target: SceneTargetRef) -> Option<SceneTargetRef> {
     }
 }
 
+/// Parses a script-supplied scene target string into [`SceneTarget::ByPath`] when ending in
+/// `.aeworld` (ASCII case-insensitive) or [`SceneTarget::ByName`] otherwise, returning `None`
+/// if validation fails.
+#[must_use]
+pub fn parse_scene_target_str(raw: &str) -> Option<SceneTargetRef> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.to_ascii_lowercase().ends_with(".aeworld") {
+        sanitize_scene_path(trimmed).map(SceneTarget::ByPath)
+    } else {
+        sanitize_scene_alias(trimmed).map(SceneTarget::ByName)
+    }
+}
+
 /// Validates a session or travel-parameter key against emptiness, whitespace-only input, control
 /// characters, and [`MAX_SESSION_KEY_LEN`], trimming leading and trailing whitespace consistently
 /// with [`sanitize_scene_alias`].

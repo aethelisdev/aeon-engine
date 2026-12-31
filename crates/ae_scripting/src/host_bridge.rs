@@ -50,8 +50,8 @@ pub use scene::{
     MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES, MAX_TRACKED_SCENE_OPS,
     SceneErrorCode, SceneLoadRequest, SceneOpSnapshot, SceneOpState, SceneReadCache,
     SceneScriptCommand, SceneScriptEvent, SceneSummary, SceneTargetRef, SessionStore, SessionValue,
-    SessionValueRef, sanitize_scene_alias, sanitize_scene_load_request, sanitize_scene_path,
-    sanitize_scene_target, sanitize_session_key, sanitize_session_value,
+    SessionValueRef, parse_scene_target_str, sanitize_scene_alias, sanitize_scene_load_request,
+    sanitize_scene_path, sanitize_scene_target, sanitize_session_key, sanitize_session_value,
 };
 pub use sprite::{
     ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON, SpriteEntityShadow,
