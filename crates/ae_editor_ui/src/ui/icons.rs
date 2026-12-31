@@ -14,6 +14,8 @@ pub fn register_editor_svg_icons(
     queue: &wgpu::Queue,
     dpi_scale: f32,
 ) {
+    // Reserve `0..FIRST_THUMBNAIL_LAYER` so dynamic thumbnail indices stay at or above
+    // `static_icon_layer_limit` and are never routed through the SVG icon shelf pipeline.
     surface.init_texture_atlas(
         device,
         EDITOR_ATLAS_TILE_SIZE,

@@ -12,7 +12,9 @@
 pub const EDITOR_ATLAS_TILE_SIZE: u32 = 64;
 
 /// Total static + dynamic array capacity reserved on the editor thumbnail GPU texture array.
-pub const EDITOR_ATLAS_LAYERS: u32 = 256;
+/// Provides `EDITOR_ATLAS_LAYERS - FIRST_THUMBNAIL_LAYER` (352) dynamic thumbnail slots above
+/// the static SVG icon index threshold (`0..160`).
+pub const EDITOR_ATLAS_LAYERS: u32 = 512;
 
 /// Legacy static icon count constant; runtime SVG slots span `0..FIRST_THUMBNAIL_LAYER` (`0..160`).
 pub const EDITOR_ATLAS_STATIC_ICON_COUNT: u32 = 64;

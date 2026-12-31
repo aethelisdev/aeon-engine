@@ -38,17 +38,38 @@ struct AssetsViewMut<'a> {
     preview_modal: Option<&'a AssetPreviewModalState>,
 }
 
+const MAX_THUMBNAILS_PER_FRAME: usize = 8;
+
 impl AssetsPanelState {
-    /// Generates and uploads missing 64x64 asset preview thumbnails into the GPU texture atlas.
+    /// Generates and uploads missing 64x64 asset preview thumbnails into the GPU texture atlas,
+    /// capped to [`MAX_THUMBNAILS_PER_FRAME`] per call and stopping permanently on failed decodes
+    /// or a full atlas. Returns `true` when at least one new layer was uploaded.
     pub(crate) fn ensure_thumbnails(
         &mut self,
         surface: &mut irisui::IrisSurfaceHost,
         queue: &wgpu::Queue,
         items: &[AssetItem],
-    ) {
-        items
-            .iter()
-            .for_each(|item| self.ensure_item_thumbnail(surface, queue, item));
+    ) -> bool {
+        if self.thumbnail_atlas_full {
+            return false;
+        }
+        let mut uploaded = false;
+        let mut processed = 0usize;
+        for item in items {
+            if self.thumbnail_atlas_full || processed >= MAX_THUMBNAILS_PER_FRAME {
+                break;
+            }
+            if self.thumbnail_layers.contains_key(&item.path)
+                || self.failed_thumbnails.contains(&item.path)
+            {
+                continue;
+            }
+            processed += 1;
+            if self.ensure_item_thumbnail(surface, queue, item) {
+                uploaded = true;
+            }
+        }
+        uploaded
     }
 
     fn ensure_item_thumbnail(
@@ -56,16 +77,20 @@ impl AssetsPanelState {
         surface: &mut irisui::IrisSurfaceHost,
         queue: &wgpu::Queue,
         item: &AssetItem,
-    ) {
-        if self.thumbnail_layers.contains_key(&item.path) {
-            return;
+    ) -> bool {
+        let Some(rgba) =
+            ae_assets::thumbnails::generate_thumbnail_rgba_64(&item.path, item.category)
+        else {
+            self.failed_thumbnails.insert(item.path.clone());
+            return false;
+        };
+        if let Some(layer) = surface.alloc_atlas_rgba_layer(queue, &rgba) {
+            self.thumbnail_layers.insert(item.path.clone(), layer);
+            true
+        } else {
+            self.thumbnail_atlas_full = true;
+            false
         }
-        ae_assets::thumbnails::generate_thumbnail_rgba_64(&item.path, item.category)
-            .and_then(|rgba| surface.alloc_atlas_rgba_layer(queue, &rgba))
-            .into_iter()
-            .for_each(|layer| {
-                self.thumbnail_layers.insert(item.path.clone(), layer);
-            });
     }
 
     /// Entrypoint invoked directly by [`irisui::workbench::ScopedPanelRegistry`].

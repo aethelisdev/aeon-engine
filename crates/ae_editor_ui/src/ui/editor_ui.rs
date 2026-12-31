@@ -77,6 +77,12 @@ impl EngineUi {
             .unwrap_or_default();
     }
 
+    /// Returns whether the given docked panel is currently visible.
+    #[must_use]
+    pub fn is_panel_visible(&self, panel: PanelId) -> bool {
+        self.host.is_panel_visible(&panel)
+    }
+
     /// Registers or replaces an external GPU texture view on the editor Iris UI surface.
     pub fn set_external_texture(
         &mut self,
@@ -137,19 +143,24 @@ impl EngineUi {
     }
 
     fn ensure_asset_thumbnails(&mut self, queue: &wgpu::Queue) {
-        self.sync_asset_thumbnails_opt(queue).unwrap_or_default();
+        if self.host.is_panel_visible(&PanelId::Assets)
+            && self.sync_asset_thumbnails_opt(queue).unwrap_or(false)
+        {
+            self.host.tag_redraw(PanelId::Assets);
+        }
     }
 
-    fn sync_asset_thumbnails_opt(&mut self, queue: &wgpu::Queue) -> Option<()> {
-        self.host
-            .registry
-            .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)?
-            .ensure_thumbnails(
-                &mut self.host.surface,
-                queue,
-                &self.asset_browser.cached_items,
-            );
-        Some(())
+    fn sync_asset_thumbnails_opt(&mut self, queue: &wgpu::Queue) -> Option<bool> {
+        Some(
+            self.host
+                .registry
+                .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)?
+                .ensure_thumbnails(
+                    &mut self.host.surface,
+                    queue,
+                    &self.asset_browser.cached_items,
+                ),
+        )
     }
 
     fn primary_selection_id(editor_state: &ae_editor::editor_state::EditorState) -> Option<u64> {

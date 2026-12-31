@@ -9,7 +9,7 @@
 use ae_assets::types::{AssetBrowserState, AssetCategory, AssetItem, AssetSource, AssetViewMode};
 use irisui::core::{MemoCache, UiTag};
 use irisui::prelude::Point;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -337,6 +337,10 @@ pub struct AssetsPanelState {
     pub preview_modal: Option<AssetPreviewModalState>,
     /// Dynamic thumbnail layer cache mapping asset paths to managed 2D Texture Array layers.
     pub thumbnail_layers: HashMap<PathBuf, u32>,
+    /// Asset paths whose thumbnail decoding failed so they are not re-decoded every frame.
+    pub failed_thumbnails: HashSet<PathBuf>,
+    /// Set once the dynamic thumbnail atlas rejects an allocation so decoding halts cleanly.
+    pub thumbnail_atlas_full: bool,
     /// Library-managed memoized cache storing filtered assets and key snapshot.
     pub(crate) filtered_cache: MemoCache<AssetsFilterKey, Vec<AssetItem>>,
     /// Reusable action scratch buffer avoiding per-frame allocations during panel builds.
