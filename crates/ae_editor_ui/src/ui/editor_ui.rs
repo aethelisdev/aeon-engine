@@ -144,23 +144,20 @@ impl EngineUi {
 
     fn ensure_asset_thumbnails(&mut self, queue: &wgpu::Queue) {
         if self.host.is_panel_visible(&PanelId::Assets)
-            && self.sync_asset_thumbnails_opt(queue).unwrap_or(false)
+            && self
+                .host
+                .registry
+                .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)
+                .is_some_and(|assets| {
+                    assets.ensure_thumbnails(
+                        &mut self.host.surface,
+                        queue,
+                        &self.asset_browser.cached_items,
+                    )
+                })
         {
             self.host.tag_redraw(PanelId::Assets);
         }
-    }
-
-    fn sync_asset_thumbnails_opt(&mut self, queue: &wgpu::Queue) -> Option<bool> {
-        Some(
-            self.host
-                .registry
-                .panel_state_mut::<AssetsPanelState>(&PanelId::Assets)?
-                .ensure_thumbnails(
-                    &mut self.host.surface,
-                    queue,
-                    &self.asset_browser.cached_items,
-                ),
-        )
     }
 
     fn primary_selection_id(editor_state: &ae_editor::editor_state::EditorState) -> Option<u64> {

@@ -53,23 +53,23 @@ impl AssetsPanelState {
         if self.thumbnail_atlas_full {
             return false;
         }
-        let mut uploaded = false;
-        let mut processed = 0usize;
-        for item in items {
-            if self.thumbnail_atlas_full || processed >= MAX_THUMBNAILS_PER_FRAME {
-                break;
-            }
-            if self.thumbnail_layers.contains_key(&item.path)
-                || self.failed_thumbnails.contains(&item.path)
-            {
-                continue;
-            }
-            processed += 1;
-            if self.ensure_item_thumbnail(surface, queue, item) {
-                uploaded = true;
-            }
-        }
-        uploaded
+        items
+            .iter()
+            .try_fold((0usize, false), |(processed, uploaded), item| {
+                if self.thumbnail_atlas_full || processed >= MAX_THUMBNAILS_PER_FRAME {
+                    Err(uploaded)
+                } else if self.thumbnail_layers.contains_key(&item.path)
+                    || self.failed_thumbnails.contains(&item.path)
+                {
+                    Ok((processed, uploaded))
+                } else {
+                    Ok((
+                        processed + 1,
+                        self.ensure_item_thumbnail(surface, queue, item) || uploaded,
+                    ))
+                }
+            })
+            .map_or_else(|uploaded| uploaded, |(_, uploaded)| uploaded)
     }
 
     fn ensure_item_thumbnail(
@@ -78,18 +78,21 @@ impl AssetsPanelState {
         queue: &wgpu::Queue,
         item: &AssetItem,
     ) -> bool {
-        let Some(rgba) =
-            ae_assets::thumbnails::generate_thumbnail_rgba_64(&item.path, item.category)
-        else {
-            self.failed_thumbnails.insert(item.path.clone());
-            return false;
-        };
-        if let Some(layer) = surface.alloc_atlas_rgba_layer(queue, &rgba) {
-            self.thumbnail_layers.insert(item.path.clone(), layer);
-            true
-        } else {
-            self.thumbnail_atlas_full = true;
-            false
+        match ae_assets::thumbnails::generate_thumbnail_rgba_64(&item.path, item.category) {
+            None => {
+                self.failed_thumbnails.insert(item.path.clone());
+                false
+            }
+            Some(rgba) => match surface.alloc_atlas_rgba_layer(queue, &rgba) {
+                Some(layer) => {
+                    self.thumbnail_layers.insert(item.path.clone(), layer);
+                    true
+                }
+                None => {
+                    self.thumbnail_atlas_full = true;
+                    false
+                }
+            },
         }
     }
 

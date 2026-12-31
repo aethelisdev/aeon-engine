@@ -685,6 +685,27 @@ fn unlocked_selected_elements(
         .collect()
 }
 
+fn emit_single_element_handles(
+    pz: &mut PanZoomScope<'_, '_>,
+    ent: ae_ecs::Entity,
+    elem: UiElement,
+    parent_rect: UiRect,
+    ctx: &mut TransformHandleCtx<'_>,
+) {
+    emit_handles_for_element(
+        pz,
+        ent,
+        elem,
+        ae_ui::UiLayoutResolver::resolve_parent_rect(
+            ctx.world,
+            ent,
+            parent_rect.width(),
+            parent_rect.height(),
+        ),
+        ctx,
+    );
+}
+
 fn dispatch_selection_handles(
     pz: &mut PanZoomScope<'_, '_>,
     items: &[(ae_ecs::Entity, UiElement)],
@@ -692,20 +713,11 @@ fn dispatch_selection_handles(
     ctx: &mut TransformHandleCtx<'_>,
 ) {
     if items.len() == 1 {
-        items.first().copied().into_iter().for_each(|(ent, elem)| {
-            emit_handles_for_element(
-                pz,
-                ent,
-                elem,
-                ae_ui::UiLayoutResolver::resolve_parent_rect(
-                    ctx.world,
-                    ent,
-                    parent_rect.width(),
-                    parent_rect.height(),
-                ),
-                ctx,
-            )
-        });
+        items
+            .first()
+            .copied()
+            .into_iter()
+            .for_each(|(ent, elem)| emit_single_element_handles(pz, ent, elem, parent_rect, ctx));
         return;
     }
     compute_group_bounds(items, parent_rect)

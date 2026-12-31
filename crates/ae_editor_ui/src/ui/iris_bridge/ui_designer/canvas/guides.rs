@@ -272,6 +272,23 @@ fn emit_heatmap_grid(
     }
 }
 
+fn resolve_visible_element_rects(world: &ae_ecs::World, virtual_size: Size) -> Vec<UiRect> {
+    world
+        .query::<(ae_ecs::Entity, &UiElement)>()
+        .iter()
+        .filter(|(_, el)| el.visible)
+        .map(|(ent, el)| {
+            ae_ui::UiLayoutResolver::resolve_element_rect(
+                world,
+                ent,
+                el,
+                virtual_size.width,
+                virtual_size.height,
+            )
+        })
+        .collect()
+}
+
 /// Renders a coarse CPU overdraw depth heatmap over visible [`UiElement`] rectangles.
 pub fn draw_overdraw_heatmap_overlay(
     pz: &mut PanZoomScope<'_, '_>,
@@ -286,20 +303,7 @@ pub fn draw_overdraw_heatmap_overlay(
         [virtual_size.width, virtual_size.height],
         24,
         14,
-        &world
-            .query::<(ae_ecs::Entity, &UiElement)>()
-            .iter()
-            .filter(|(_, el)| el.visible)
-            .map(|(ent, el)| {
-                ae_ui::UiLayoutResolver::resolve_element_rect(
-                    world,
-                    ent,
-                    el,
-                    virtual_size.width,
-                    virtual_size.height,
-                )
-            })
-            .collect::<Vec<_>>(),
+        &resolve_visible_element_rects(world, virtual_size),
     )
     .into_iter()
     .for_each(|map| emit_heatmap_grid(pz, virtual_size, &map));

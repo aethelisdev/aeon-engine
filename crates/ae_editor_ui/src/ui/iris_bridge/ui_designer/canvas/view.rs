@@ -339,6 +339,19 @@ fn build_element_box_spec(
     )
 }
 
+fn anchor_origin_point(elem: &UiElement, parent_rect: UiRect) -> Point {
+    Point::new(
+        parent_rect.min_x
+            + elem
+                .anchor_preset()
+                .compute_origin(parent_rect.width(), parent_rect.height())[0],
+        parent_rect.min_y
+            + elem
+                .anchor_preset()
+                .compute_origin(parent_rect.width(), parent_rect.height())[1],
+    )
+}
+
 fn build_element_box_spec_for_rect(
     elem: &UiElement,
     ent: ae_ecs::Entity,
@@ -355,16 +368,7 @@ fn build_element_box_spec_for_rect(
     )
     .with_anchor_guide(
         is_selected && show_anchor_guides,
-        Point::new(
-            parent_rect.min_x
-                + elem
-                    .anchor_preset()
-                    .compute_origin(parent_rect.width(), parent_rect.height())[0],
-            parent_rect.min_y
-                + elem
-                    .anchor_preset()
-                    .compute_origin(parent_rect.width(), parent_rect.height())[1],
-        ),
+        anchor_origin_point(elem, parent_rect),
         anchor_label(elem.anchor_preset()),
     )
 }
