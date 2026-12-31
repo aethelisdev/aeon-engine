@@ -290,9 +290,7 @@ fn test_vfs_preload_cancellation_traversal_and_corrupt_archive_errors() {
     );
     drop(_tx);
     assert!(
-        disconnected
-            .try_take_result()
-            .is_some_and(|r| r.is_err()),
+        disconnected.try_take_result().is_some_and(|r| r.is_err()),
         "disconnected worker channel must report Err instead of hanging"
     );
     drop(disconnected);
