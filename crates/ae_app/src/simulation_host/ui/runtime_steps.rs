@@ -114,6 +114,9 @@ impl UiRuntimeState {
         let before_roots = self.screen_roots.len();
         self.screen_roots.retain(|_, &mut ent| world.contains(ent));
         pruned += before_roots - self.screen_roots.len();
+        if before_roots > 0 && self.screen_roots.is_empty() {
+            self.screen_flow = None;
+        }
 
         pruned += self.layers.prune_despawned_entities(world);
         pruned += self.focus.prune_despawned_entities(world);

@@ -7,8 +7,7 @@
 
 use super::manager::SceneRuntimeManager;
 use super::ops::{
-    flush_intermediate_session_gate, handle_set_active_scene, handle_unload_command,
-    record_failure, try_apply_session_command,
+    handle_set_active_scene, handle_unload_command, record_failure, try_apply_session_command,
 };
 use super::preload_dispatch::{
     LoadDispatchArgs, PendingActivation, handle_load_command, poll_in_flight_jobs,
@@ -26,8 +25,8 @@ use ae_plugin_api::{
 use ae_renderer::asset::AssetManager;
 use ae_scene::{
     RuntimeStreamingManager, SceneDespawnTarget, StagedGpuUploadQueue,
-    collect_persistent_subtree_entities, despawn_scene_entities, move_entity_subtree_to_scene,
-    set_persist_across_scenes_subtree, spawn_scene_records_scoped_with_binder,
+    move_entity_subtree_to_scene, set_persist_across_scenes_subtree,
+    spawn_scene_records_scoped_with_binder,
 };
 use ae_transform::update_hierarchy_transforms;
 use ae_world::{SceneAssetBinding, SceneTarget, VfsProvider};
@@ -601,55 +600,22 @@ pub(super) fn activate_payload<H: SceneFlushHooks>(
     let prev_active = manager.active_scene;
     manager.in_transition_hooks = true;
 
-    // (a) `on_scene_unloading` + (b) `on_destroy` + Intermediate Gate 1 (session flush).
-    let mut unload_list: Vec<(SceneHandle, String)> = Vec::new();
+    // (a)–(d) Shared canonical teardown (`Unloading` -> `Destroy` -> Gate 1 -> prune -> `Unloaded`).
     if mode == SceneLoadMode::Single {
-        for info in manager.loaded_scenes.values() {
-            unload_list.push((info.handle, info.name.clone()));
-        }
-        for (h, name) in &unload_list {
-            hooks.on_event(
-                manager,
-                world,
-                SceneLifecycleEvent::Unloading {
-                    handle: *h,
-                    name: name.clone(),
-                },
-            );
-        }
-        let persistent = collect_persistent_subtree_entities(world);
-        let to_destroy: Vec<Entity> = world
-            .iter()
-            .map(|er| er.entity())
-            .filter(|e| !persistent.contains(e))
+        let unload_list: Vec<(SceneHandle, String)> = manager
+            .loaded_scenes
+            .values()
+            .map(|info| (info.handle, info.name.clone()))
             .collect();
-        if !to_destroy.is_empty() {
-            hooks.on_event(
-                manager,
-                world,
-                SceneLifecycleEvent::Destroy {
-                    entities: to_destroy,
-                },
-            );
-        }
-        // Intermediate Gate 1: flush ONLY session/travel writes emitted by `on_destroy`.
-        flush_intermediate_session_gate(manager);
-
-        // (c) Selective teardown & subsystem pruning.
-        let despawned = despawn_scene_entities(world, assets, SceneDespawnTarget::AllNonPersistent);
-        report.entities_despawned += despawned.len();
-        hooks.prune_subsystems(world, &despawned);
-        manager.streaming_managers.clear();
-        manager.loaded_scenes.clear();
-
-        // (d) `on_scene_unloaded`.
-        for (h, name) in unload_list {
-            hooks.on_event(
-                manager,
-                world,
-                SceneLifecycleEvent::Unloaded { handle: h, name },
-            );
-        }
+        super::ops::execute_scene_teardown(
+            manager,
+            world,
+            assets,
+            hooks,
+            unload_list,
+            SceneDespawnTarget::AllNonPersistent,
+            report,
+        );
     }
 
     // (e) Dimension, environment, gravity & double-buffered `travel_params` sync.
@@ -676,9 +642,22 @@ pub(super) fn activate_payload<H: SceneFlushHooks>(
     if payload.is_partitioned
         && let Some(vfs) = manager.vfs.clone()
     {
-        let mut mgr =
-            RuntimeStreamingManager::new(vfs, payload.cell_size, 2, 3, payload.available_cells);
+        let world_dir = target_path
+            .rsplit_once('/')
+            .map(|(dir, _)| dir)
+            .unwrap_or("");
+        let scoped_vfs: std::sync::Arc<dyn ae_world::VfsProvider> =
+            std::sync::Arc::new(ae_world::SubdirVfsProvider::new(vfs, world_dir));
+        let initial_cells = payload.available_cells.clone();
+        let mut mgr = RuntimeStreamingManager::new(
+            scoped_vfs,
+            payload.cell_size,
+            2,
+            3,
+            payload.available_cells,
+        );
         mgr.set_scene_handle(new_handle);
+        mgr.seed_loaded_world(initial_cells, world);
         manager.streaming_managers.insert(new_handle, mgr);
     }
 

@@ -53,6 +53,76 @@ pub(super) fn flush_intermediate_session_gate(manager: &mut SceneRuntimeManager)
     }
 }
 
+/// Shared canonical teardown sequence (`Unloading` -> `Destroy` -> Intermediate Gate 1 ->
+/// selective `despawn_scene_entities` + subsystem prune -> `Unloaded`) used by both `Single`
+/// activations and additive `Unload` commands.
+pub(super) fn execute_scene_teardown<H: SceneFlushHooks>(
+    manager: &mut SceneRuntimeManager,
+    world: &mut World,
+    assets: &mut AssetManager,
+    hooks: &mut H,
+    unload_list: Vec<(SceneHandle, String)>,
+    target: SceneDespawnTarget,
+    report: &mut SceneFlushReport,
+) {
+    for (h, name) in &unload_list {
+        hooks.on_event(
+            manager,
+            world,
+            SceneLifecycleEvent::Unloading {
+                handle: *h,
+                name: name.clone(),
+            },
+        );
+    }
+    let persistent = collect_persistent_subtree_entities(world);
+    let to_destroy: Vec<Entity> = world
+        .iter()
+        .filter(|er| {
+            !persistent.contains(&er.entity())
+                && match target {
+                    SceneDespawnTarget::AllNonPersistent | SceneDespawnTarget::All => true,
+                    SceneDespawnTarget::Scene(h) => er
+                        .get_copied::<SceneMembership>()
+                        .is_some_and(|m| m.scene == h),
+                }
+        })
+        .map(|er| er.entity())
+        .collect();
+    if !to_destroy.is_empty() {
+        hooks.on_event(
+            manager,
+            world,
+            SceneLifecycleEvent::Destroy {
+                entities: to_destroy,
+            },
+        );
+    }
+    flush_intermediate_session_gate(manager);
+
+    let despawned = despawn_scene_entities(world, assets, target);
+    report.entities_despawned += despawned.len();
+    hooks.prune_subsystems(world, &despawned);
+    match target {
+        SceneDespawnTarget::AllNonPersistent | SceneDespawnTarget::All => {
+            manager.streaming_managers.clear();
+            manager.loaded_scenes.clear();
+        }
+        SceneDespawnTarget::Scene(h) => {
+            manager.streaming_managers.remove(&h);
+            manager.loaded_scenes.remove(&h);
+            manager.refresh_snapshot();
+        }
+    }
+    for (h, name) in unload_list {
+        hooks.on_event(
+            manager,
+            world,
+            SceneLifecycleEvent::Unloaded { handle: h, name },
+        );
+    }
+}
+
 /// Handles `SceneCommand::Unload`, cancelling matching in-flight preloads, enforcing
 /// `CannotUnloadLastScene`, running canonical destroy/prune hooks, and promoting a deterministic
 /// fallback active scene when unloading the active scene.
@@ -114,50 +184,14 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
     }
 
     manager.in_transition_hooks = true;
-    hooks.on_event(
+    execute_scene_teardown(
         manager,
         world,
-        SceneLifecycleEvent::Unloading {
-            handle: scene_handle,
-            name: info.name.clone(),
-        },
-    );
-    let persistent = collect_persistent_subtree_entities(world);
-    let to_destroy: Vec<Entity> = world
-        .iter()
-        .filter(|er| {
-            !persistent.contains(&er.entity())
-                && er
-                    .get_copied::<SceneMembership>()
-                    .is_some_and(|m| m.scene == scene_handle)
-        })
-        .map(|er| er.entity())
-        .collect();
-    if !to_destroy.is_empty() {
-        hooks.on_event(
-            manager,
-            world,
-            SceneLifecycleEvent::Destroy {
-                entities: to_destroy,
-            },
-        );
-    }
-    flush_intermediate_session_gate(manager);
-
-    let despawned = despawn_scene_entities(world, assets, SceneDespawnTarget::Scene(scene_handle));
-    report.entities_despawned += despawned.len();
-    hooks.prune_subsystems(world, &despawned);
-    manager.streaming_managers.remove(&scene_handle);
-    manager.loaded_scenes.remove(&scene_handle);
-    manager.refresh_snapshot();
-
-    hooks.on_event(
-        manager,
-        world,
-        SceneLifecycleEvent::Unloaded {
-            handle: scene_handle,
-            name: info.name.clone(),
-        },
+        assets,
+        hooks,
+        vec![(scene_handle, info.name.clone())],
+        SceneDespawnTarget::Scene(scene_handle),
+        report,
     );
 
     if manager.active_scene == scene_handle

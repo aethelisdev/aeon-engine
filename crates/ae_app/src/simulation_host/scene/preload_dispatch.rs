@@ -13,7 +13,7 @@ use ae_assets::{
     spawn_vfs_scene_preload,
 };
 use ae_ecs::World;
-use ae_plugin_api::{SceneEnvironmentSettings, SceneHandle, SceneLoadMode, SceneOpId};
+use ae_plugin_api::{SceneHandle, SceneLoadMode, SceneOpId};
 use ae_renderer::asset::AssetManager;
 use ae_scene::{StagedGpuUploadQueue, StagingAssetPins};
 use ae_world::SceneTarget;
@@ -187,13 +187,14 @@ pub(super) fn handle_load_command<H: SceneFlushHooks>(
             &path_set.shaders,
         );
     }
+    let environment = ae_assets::extract_scene_environment_from_records(&entities);
     let payload = DecodedScenePayload {
         world_guid,
         is_2d,
         cell_size,
         is_partitioned,
         available_cells,
-        environment: SceneEnvironmentSettings::default(),
+        environment,
         entities,
         reused_models: Vec::new(),
         reused_textures: Vec::new(),

@@ -461,12 +461,19 @@ fn test_50_consecutive_single_transitions_zero_leaks() {
 #[test]
 fn test_session_store_latency_and_noop_early_exit() {
     let mut store = SessionStore::new();
+    let t_write = Instant::now();
     for i in 0..512_i64 {
         store
             .set(format!("k_{i}"), SessionValue::Int(i))
             .expect("set within quota");
     }
-    assert_eq!(store.get("k_255"), Some(&SessionValue::Int(255)));
+    let write_ms = t_write.elapsed().as_secs_f64() * 1000.0;
+    let t_read = Instant::now();
+    for i in 0..512_i64 {
+        assert_eq!(store.get(&format!("k_{i}")), Some(&SessionValue::Int(i)));
+    }
+    let read_ms = t_read.elapsed().as_secs_f64() * 1000.0;
+    println!("[bench] SessionStore 512 writes={write_ms:.3} ms, 512 reads={read_ms:.3} ms");
     assert!(store.remove("k_255").is_some());
     assert_eq!(store.get("k_255"), None);
 
@@ -475,11 +482,17 @@ fn test_session_store_latency_and_noop_early_exit() {
     let mut assets = AssetManager::new();
     let mut hooks = RecordingHooks::new();
     assert!(!manager.has_pending_work());
+    let t_noop = Instant::now();
     let report =
         flush_scene_transitions_headless(&mut manager, &mut world, &mut assets, &mut hooks);
+    let noop_us = t_noop.elapsed().as_secs_f64() * 1_000_000.0;
+    println!("[bench] flush_scene_transitions no-op early exit: {noop_us:.2} us");
     assert_eq!(report.scenes_activated, 0);
     assert_eq!(report.scenes_unloaded, 0);
     assert_eq!(report.entities_spawned, 0);
     assert_eq!(report.entities_despawned, 0);
     assert!(hooks.events.is_empty());
+    // Real ScriptManager prune check: empty world with no pending scripts returns 0 cleanly.
+    let mut script_mgr = ae_scripting::ScriptManager::new();
+    assert_eq!(script_mgr.prune_despawned_entities(&world), 0);
 }

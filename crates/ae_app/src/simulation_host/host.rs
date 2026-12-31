@@ -638,6 +638,9 @@ impl SimulationHost {
         #[cfg(all(feature = "ui", not(feature = "scripting")))]
         self.ui_runtime.reset();
         self.script_manager.reset_for_mode_transition();
+        if self.scene_manager.active_scene().is_valid() {
+            self.sync_scene_read_cache();
+        }
         self.animator_pipeline.reset_for_mode_transition();
         self.editor_paused = false;
         self.last_script_debug_lines.clear();
