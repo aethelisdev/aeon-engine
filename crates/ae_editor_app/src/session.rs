@@ -107,6 +107,8 @@ pub struct EditorSession {
     pub sim: SimulationHost,
     /// Editor selection, snapping, configuration, scene flags, and Undo/Redo history.
     pub editor: EditorState,
+    /// Temporary `+1` GPU asset refcount pins preserving Edit-scene assets across Play transitions.
+    pub play_session_pins: ae_scene::StagingAssetPins,
     /// Declarative Iris UI editor workbench coordinator.
     pub ui: ae_editor_ui::ui::EngineUi,
     /// Shared unified runtime UI pass rendering ECS [`UiCanvas`] trees inside the Play viewport.
@@ -261,6 +263,7 @@ impl EditorSession {
             render,
             sim,
             editor,
+            play_session_pins: ae_scene::StagingAssetPins::new(),
             ui,
             runtime_ui_pass,
             gizmos,

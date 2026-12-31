@@ -14,6 +14,7 @@ pub mod export;
 mod io_dispatch;
 pub mod line_renderer;
 pub mod physics_2d;
+pub mod play_session;
 pub mod scene_io;
 pub mod scripting;
 pub mod spawning;

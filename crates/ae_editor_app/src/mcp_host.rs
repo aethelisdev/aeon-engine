@@ -424,11 +424,21 @@ mod tests {
             ae_plugin_api::Position::default(),
         ));
         let mut cam = camera;
-        ae_editor::actions::begin_play_session(&mut editor, &world, &cam);
+        ae_editor::actions::begin_play_session(
+            &mut editor,
+            &world,
+            &cam,
+            ae_editor::editor_state::PlaySessionBackupMeta {
+                dimension_is_2d: false,
+                active_world_guid: ae_plugin_api::EntityGuid::from_raw(1),
+                active_scene_path: None,
+                saved_world_dir: None,
+            },
+        );
 
         let _ = world.despawn(player);
         let _ = world.insert_one(observer, ae_audio::AudioListener);
-        ae_editor::actions::end_play_session(&mut editor, &mut world, &mut cam);
+        let _ = ae_editor::actions::end_play_session(&mut editor, &mut world, &mut cam);
         assert!(
             !world.has::<ae_audio::AudioListener>(observer),
             "Play-added transient AudioListener must be stripped on Play -> Edit restore"

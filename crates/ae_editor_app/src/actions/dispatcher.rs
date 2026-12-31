@@ -35,11 +35,7 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
     }
     engine.ui.clear_interaction_history();
     if mode == EngineMode::Play {
-        ae_editor::actions::begin_play_session(
-            &mut engine.editor,
-            &engine.core.world,
-            &engine.render.camera,
-        );
+        super::play_session::enter_play_mode(engine);
         let vp = engine.render.render_state.last_viewport_rect;
         engine.sim.ui_runtime.quality_tier = ae_ui::ui_quality_tier_from_render_flags(
             engine.render.render_state.graphics_settings.msaa_samples,
@@ -54,64 +50,10 @@ pub(crate) fn change_mode(engine: &mut EditorSession, mode: EngineMode) {
             .runtime_ui_pass
             .player_router_mut()
             .bind_keyboard_mouse(ae_ui::flow::LocalPlayerId(0));
-        if let Some(vfs) = engine
-            .sim
-            .streaming
-            .as_ref()
-            .map(|s| std::sync::Arc::clone(s.vfs()))
-        {
-            let report = ae_app::load_hit_masks_from_vfs(
-                vfs.as_ref(),
-                engine.runtime_ui_pass.alpha_masks_mut(),
-            );
-            if report.loaded > 0 || report.failed > 0 {
-                log::info!(
-                    "Loaded {} Play UI alpha hit mask(s) from VFS ({} failed)",
-                    report.loaded,
-                    report.failed
-                );
-            }
-            let ui_report = ae_app::load_runtime_ui_vfs_bundle(
-                vfs.as_ref(),
-                &mut engine.core.world,
-                &mut engine.sim.ui_runtime,
-            );
-            ae_app::register_vfs_atlas_on_pass(
-                &ui_report,
-                &mut engine.runtime_ui_pass,
-                Some((
-                    &engine.render.render_state.device,
-                    &engine.render.render_state.queue,
-                )),
-            );
-            let _ =
-                ae_app::load_vfs_subtitles_into_audio(&ui_report, &mut engine.sim.audio_manager);
-            engine.window.pending_load_custom_cursors = true;
-            if let Some(cfg) = engine
-                .sim
-                .ui_runtime
-                .assets_meta
-                .accessibility_config
-                .as_ref()
-            {
-                engine.ui_a11y.apply_config(cfg);
-                engine.core.resources.insert(cfg.settings);
-            }
-        }
+        super::play_session::load_play_ui_vfs_bundle(engine);
         engine.ui.prepare_for_play_mode();
     } else if engine.window.mode == EngineMode::Play && mode == EngineMode::Edit {
-        engine
-            .runtime_ui_pass
-            .clear_external_surfaces(&engine.render.render_state.device);
-        engine
-            .runtime_ui_pass
-            .clear_world_dirty_flags(&mut engine.core.world);
-        engine.runtime_ui_pass.reset_for_mode_transition();
-        ae_editor::actions::end_play_session(
-            &mut engine.editor,
-            &mut engine.core.world,
-            &mut engine.render.camera,
-        );
+        super::play_session::exit_play_mode(engine);
     }
     engine.window.mode = mode;
     engine.window.previous_mode = mode;
