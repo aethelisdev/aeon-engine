@@ -206,10 +206,11 @@ impl SceneScriptCommand {
         })
     }
 
-    /// Builds a validated [`Self::Unload`] command, rejecting invalid op IDs or scene handles.
+    /// Builds a validated [`Self::Unload`] command, rejecting invalid op IDs, invalid scene
+    /// handles, and [`SceneHandle::PERSISTENT`].
     #[must_use]
     pub const fn unload(op_id: SceneOpId, scene_handle: SceneHandle) -> Option<Self> {
-        if !op_id.is_valid() || !scene_handle.is_valid() {
+        if !op_id.is_valid() || !scene_handle.is_valid() || scene_handle.is_persistent() {
             return None;
         }
         Some(Self::Unload {
@@ -218,10 +219,11 @@ impl SceneScriptCommand {
         })
     }
 
-    /// Builds a validated [`Self::SetActiveScene`] command, rejecting invalid handles.
+    /// Builds a validated [`Self::SetActiveScene`] command, rejecting invalid handles and
+    /// [`SceneHandle::PERSISTENT`].
     #[must_use]
     pub const fn set_active_scene(scene_handle: SceneHandle) -> Option<Self> {
-        if !scene_handle.is_valid() {
+        if !scene_handle.is_valid() || scene_handle.is_persistent() {
             return None;
         }
         Some(Self::SetActiveScene { scene_handle })
@@ -282,15 +284,7 @@ impl SceneScriptCommand {
             Self::Unload {
                 op_id,
                 scene_handle,
-            } => {
-                if !op_id.is_valid() || !scene_handle.is_valid() {
-                    return Err(SceneErrorCode::SceneNotLoaded);
-                }
-                Ok(Self::Unload {
-                    op_id,
-                    scene_handle,
-                })
-            }
+            } => Self::unload(op_id, scene_handle).ok_or(SceneErrorCode::SceneNotLoaded),
             Self::SetActiveScene { scene_handle } => {
                 Self::set_active_scene(scene_handle).ok_or(SceneErrorCode::SceneNotLoaded)
             }
