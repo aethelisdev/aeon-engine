@@ -402,6 +402,32 @@ macro_rules! bind_aeon_sync_ui {
 
         l.func_wrap(
             $crate::abi_contract::AEON_IMPORT_MODULE,
+            "ae_ui_widget_set_vec2",
+            |mut caller: $caller_ty<'_, $state_ty>,
+             entity_bits: u64,
+             wt_ptr: i32,
+             wt_len: i32,
+             prop_ptr: i32,
+             prop_len: i32,
+             x: f32,
+             y: f32|
+             -> Result<(), $err_ty> {
+                let mem = $caller_mem(&mut caller)?;
+                let (bytes, state) = mem.data_and_store_mut(&mut caller);
+                state.host.queue_ui_widget_set_vec2(
+                    bytes,
+                    entity_bits,
+                    $crate::host_dispatch::GuestSpan::new(wt_ptr, wt_len),
+                    $crate::host_dispatch::GuestSpan::new(prop_ptr, prop_len),
+                    [x, y],
+                );
+                Ok(())
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+        l.func_wrap(
+            $crate::abi_contract::AEON_IMPORT_MODULE,
             "ae_ui_anim_play",
             |mut caller: $caller_ty<'_, $state_ty>,
              entity_bits: u64,

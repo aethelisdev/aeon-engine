@@ -77,6 +77,35 @@ fn push_vm_color_sanitized(
     )
 }
 
+fn push_widget_vec2_sanitized(
+    ctx: &NativeCallContext<'_>,
+    entity_bits: u64,
+    widget_type: &str,
+    prop: &str,
+    raw: [f32; 2],
+) -> Result<bool, Box<EvalAltResult>> {
+    if entity_bits == 0 || !raw[0].is_finite() || !raw[1].is_finite() {
+        return Ok(false);
+    }
+    push_ui(
+        ctx,
+        UiScriptCommand::SetWidgetProp {
+            entity_bits,
+            widget_type: widget_type.to_owned(),
+            prop_name: prop.to_owned(),
+            value: UiScriptValue::Vec2(raw),
+        },
+    )
+}
+
+fn dyn_array_to_vec2(values: Array) -> Result<Option<[f32; 2]>, Box<EvalAltResult>> {
+    let [x, y]: [Dynamic; 2] = match values.try_into() {
+        Ok(arr) => arr,
+        Err(_) => return Ok(None),
+    };
+    Ok(Some([dyn_num_raw(x)?, dyn_num_raw(y)?]))
+}
+
 fn push_widget_color_sanitized(
     ctx: &NativeCallContext<'_>,
     entity_bits: u64,
@@ -595,6 +624,32 @@ fn register_ui_widget_color_and_anim(engine: &mut Engine) {
                 return Ok(false);
             };
             push_widget_color_sanitized(&ctx, e.bits, widget_type, prop, raw)
+        },
+    );
+    engine.register_fn(
+        "ui_widget_set_vec2",
+        |ctx: NativeCallContext,
+         e: EntityHandle,
+         widget_type: &str,
+         prop: &str,
+         x: Dynamic,
+         y: Dynamic| {
+            push_widget_vec2_sanitized(
+                &ctx,
+                e.bits,
+                widget_type,
+                prop,
+                [dyn_num_raw(x)?, dyn_num_raw(y)?],
+            )
+        },
+    );
+    engine.register_fn(
+        "ui_widget_set_vec2",
+        |ctx: NativeCallContext, e: EntityHandle, widget_type: &str, prop: &str, xy: Array| {
+            let Some(raw) = dyn_array_to_vec2(xy)? else {
+                return Ok(false);
+            };
+            push_widget_vec2_sanitized(&ctx, e.bits, widget_type, prop, raw)
         },
     );
     engine.register_fn(

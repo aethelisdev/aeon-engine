@@ -216,6 +216,18 @@ fn rhai_ui_rejects_nan_invalid_entities_bad_layers_and_accepts_color_overloads()
             if ui_widget_set_color(self_ent, "UiPanel", "color", [1.0, inf_val, 0.0, 1.0]) {
                 log_error("inf array widget color");
             }
+            if ui_widget_set_vec2(self_ent, "UiRenderTransform", "translation", nan_val, 0.0) {
+                log_error("nan widget vec2 accepted");
+            }
+            if ui_widget_set_vec2(self_ent, "UiRenderTransform", "scale", [1.0, inf_val]) {
+                log_error("inf array widget vec2 accepted");
+            }
+            if ui_widget_set_vec2(self_ent, "UiRenderTransform", "scale", [1.0]) {
+                log_error("short array widget vec2 accepted");
+            }
+            if ui_widget_set_vec2(inv, "UiRenderTransform", "translation", 1.0, 2.0) {
+                log_error("invalid entity widget vec2 accepted");
+            }
             if ui_widget_set_visible(inv, true) { log_error("invalid entity accepted"); }
             if ui_layer_push(self_ent, 99, false) { log_error("bad layer kind accepted"); }
             if ui_layer_push(inv, 4, true) { log_error("invalid layer entity accepted"); }
@@ -233,6 +245,12 @@ fn rhai_ui_rejects_nan_invalid_entities_bad_layers_and_accepts_color_overloads()
             }
             if !ui_widget_set_color(self_ent, "UiPanel", "fg", [0.3, 0.6, 0.9, 1.0]) {
                 log_error("Array widget overload failed");
+            }
+            if !ui_widget_set_vec2(self_ent, "UiRenderTransform", "translation", 4.0, -2.0) {
+                log_error("scalar vec2 overload failed");
+            }
+            if !ui_widget_set_vec2(self_ent, "UiRenderTransform", "scale", [1.05, 1.3]) {
+                log_error("array vec2 overload failed");
             }
             if !ui_layer_push(self_ent, 2, false) || !ui_layer_pop(self_ent) {
                 log_error("Overlay layer commands failed");

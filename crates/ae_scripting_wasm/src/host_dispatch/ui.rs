@@ -450,6 +450,32 @@ impl HostStateBuffer {
         }
     }
 
+    /// Buffers a finite widget 2D vector property write via `UiWidgetRegistry::set_prop`.
+    /// Non-finite components and zero entity handles are silently dropped.
+    pub fn queue_ui_widget_set_vec2(
+        &mut self,
+        mem: &[u8],
+        entity_bits: u64,
+        wt: GuestSpan,
+        prop: GuestSpan,
+        xy: [f32; 2],
+    ) {
+        if entity_bits == 0 || !xy[0].is_finite() || !xy[1].is_finite() {
+            return;
+        }
+        if let (Some(widget_type), Some(prop_name)) = (
+            self.read_str(mem, wt, MAX_UI_PATH_BYTES),
+            self.read_str(mem, prop, MAX_UI_PATH_BYTES),
+        ) {
+            self.push_ui(UiScriptCommand::SetWidgetProp {
+                entity_bits,
+                widget_type,
+                prop_name,
+                value: UiScriptValue::Vec2(xy),
+            });
+        }
+    }
+
     /// Buffers named UI animation playback on `entity_bits`.
     pub fn queue_ui_anim_play(&mut self, mem: &[u8], entity_bits: u64, clip: GuestSpan) {
         if entity_bits == 0 {
