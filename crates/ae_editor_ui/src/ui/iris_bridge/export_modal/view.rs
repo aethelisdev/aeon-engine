@@ -95,6 +95,7 @@ fn render_active_tab(
         0 => render_target_and_worlds_tab(scroll_col, state, action_bus),
         1 => render_packaging_and_budget_tab(scroll_col, state, action_bus),
         2 => render_toolchain_and_report_tab(scroll_col, state, action_bus),
+        3 => super::scenes_tab::render_scenes_and_build_order_tab(scroll_col, state, action_bus),
         _ => {}
     }
     scroll_col.empty_box_passive_named("ExportScrollBottomSpacer", Style::new().height(20.0));

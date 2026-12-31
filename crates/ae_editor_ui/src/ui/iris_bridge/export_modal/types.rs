@@ -29,10 +29,11 @@ pub const EXPORT_TAG_SCROLLBAR_TRACK: u64 = UiTag::from_str("export.scrollbar_tr
 pub const EXPORT_TAG_SCROLLBAR_THUMB: u64 = UiTag::from_str("export.scrollbar_thumb").raw();
 
 /// Left sidebar navigation tabs inside the `Export Project` window.
-pub const EXPORT_SIDEBAR_TABS: [(&str, u8); 3] = [
+pub const EXPORT_SIDEBAR_TABS: [(&str, u8); 4] = [
     ("Target & Worlds", 0),
     ("Packaging & Budget", 1),
     ("Toolchain & Report", 2),
+    ("Scenes & Build Order", 3),
 ];
 
 /// Display labels matching [`ExportTarget`] discriminant order.
@@ -152,6 +153,10 @@ pub enum ExportUiAction {
     OpenOutputDir,
     /// Refreshes preflight toolchain checks and `.aeworld` discovery.
     RefreshEnvironment,
+    /// Atomically persists `Scenes & Build Order` into `aeon_project.json`.
+    SaveSceneManifest,
+    /// Reloads `Scenes & Build Order` from `aeon_project.json`.
+    ReloadSceneManifest,
 }
 
 /// UI state model backing the declarative `File -> Export Project...` window.
@@ -217,6 +222,8 @@ pub struct ExportDialogState {
     pub max_single_asset_bytes: String,
     /// Discovered project `.aeworld` files available for bundling.
     pub available_worlds: Vec<ExportWorldOption>,
+    /// Editable project scene manifest (`aeon_project.json::scenes[]` & `transition_scene`).
+    pub scene_manifest: ae_export::ProjectSceneManifestState,
     /// Latest cached preflight/toolchain snapshot for [`Self::target`].
     pub toolchain: Option<ExportToolchainSnapshot>,
     /// Latest finished export outcome report shown in `Toolchain & Report`.
@@ -268,6 +275,7 @@ impl Default for ExportDialogState {
             max_mesh_bytes: String::new(),
             max_single_asset_bytes: String::new(),
             available_worlds: Vec::new(),
+            scene_manifest: ae_export::ProjectSceneManifestState::default(),
             toolchain: None,
             last_report: None,
             needs_env_refresh: true,
