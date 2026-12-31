@@ -133,7 +133,12 @@ struct LiveFlushAdapter<'a, 'b, F> {
 
 impl<F> SceneFlushHooks for LiveFlushAdapter<'_, '_, F>
 where
-    F: FnMut(&mut SceneRuntimeManager, &mut World, SceneLifecycleEvent),
+    F: FnMut(
+        &mut SceneRuntimeManager,
+        &mut World,
+        &mut ae_scripting::ExtensionReadRegistry,
+        SceneLifecycleEvent,
+    ),
 {
     fn on_event(
         &mut self,
@@ -141,7 +146,7 @@ where
         world: &mut World,
         event: SceneLifecycleEvent,
     ) {
-        (self.event_cb)(manager, world, event);
+        (self.event_cb)(manager, world, self.extensions, event);
     }
 
     fn sync_dimension(&mut self, is_2d: bool, cell_size: f32) {
@@ -273,7 +278,12 @@ pub fn flush_scene_transitions<F>(
     on_event: &mut F,
 ) -> SceneFlushReport
 where
-    F: FnMut(&mut SceneRuntimeManager, &mut World, SceneLifecycleEvent),
+    F: FnMut(
+        &mut SceneRuntimeManager,
+        &mut World,
+        &mut ae_scripting::ExtensionReadRegistry,
+        SceneLifecycleEvent,
+    ),
 {
     if !manager.has_pending_work() {
         return SceneFlushReport::default();
@@ -318,7 +328,12 @@ fn flush_scene_transitions_headless_inner<F>(
     adapter: &mut LiveFlushAdapter<'_, '_, F>,
 ) -> SceneFlushReport
 where
-    F: FnMut(&mut SceneRuntimeManager, &mut World, SceneLifecycleEvent),
+    F: FnMut(
+        &mut SceneRuntimeManager,
+        &mut World,
+        &mut ae_scripting::ExtensionReadRegistry,
+        SceneLifecycleEvent,
+    ),
 {
     let mut assets = std::mem::take(&mut adapter.render.asset_manager);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

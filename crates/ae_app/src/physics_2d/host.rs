@@ -131,6 +131,13 @@ impl Physics2DRuntimeState {
         }
     }
 
+    /// Returns the authoritative main-world 2D gravity vector in world units/s².
+    #[inline]
+    #[must_use]
+    pub const fn gravity(&self) -> [f32; 2] {
+        self.last_settings.gravity
+    }
+
     /// Synchronizes Edit-mode structural or transform edits onto Rapier2D + BVH caches.
     pub fn sync_dirty_edit(&mut self, world: &mut ae_ecs::World) {
         let settings = &self.last_settings;

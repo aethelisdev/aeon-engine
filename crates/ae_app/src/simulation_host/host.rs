@@ -159,6 +159,13 @@ impl SimulationHost {
         }
     }
 
+    /// Returns the active [`VfsProvider`] mounted on this simulation host, if any.
+    #[inline]
+    #[must_use]
+    pub const fn active_vfs(&self) -> Option<&Arc<dyn VfsProvider>> {
+        self.active_vfs.as_ref()
+    }
+
     /// Assigns the active [`VfsProvider`] used to resolve script assets and runtime `.aeprefab`
     /// spawns (e.g. workspace disk VFS inside the editor or mounted `.aepak` at runtime).
     pub fn set_vfs_provider(&mut self, vfs: Option<Arc<dyn VfsProvider>>) {
@@ -584,6 +591,7 @@ impl SimulationHost {
         F: FnMut(
             &mut super::scene::SceneRuntimeManager,
             &mut World,
+            &mut ae_scripting::ExtensionReadRegistry,
             super::scene::SceneLifecycleEvent,
         ),
     {

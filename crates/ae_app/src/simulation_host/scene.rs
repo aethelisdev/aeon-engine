@@ -8,6 +8,7 @@ pub mod executor;
 pub mod manager;
 pub mod ops;
 pub mod preload_dispatch;
+pub mod script_bridge;
 pub mod session_store;
 #[cfg(test)]
 mod tests;
