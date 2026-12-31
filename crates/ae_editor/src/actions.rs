@@ -268,26 +268,36 @@ pub fn apply_collider_2d_shape_with_undo(
     true
 }
 
-/// Captures world and camera snapshots prior to entering Play mode.
+/// Captures world, camera, and pure CPU scene metadata snapshots prior to entering Play mode.
 pub fn begin_play_session(
     editor: &mut EditorState,
     world: &ae_ecs::World,
     camera: &ae_camera::Camera,
+    meta: crate::editor_state::PlaySessionBackupMeta,
 ) {
     editor.backup_scene(world);
     editor.camera_backup = Some(camera.clone());
+    editor.play_backup_meta = Some(meta);
 }
 
-/// Restores the backed-up Edit scene and viewport camera when exiting Play mode.
+/// Restores the backed-up Edit scene and viewport camera when exiting Play mode, returning the
+/// captured [`crate::editor_state::PlaySessionBackupMeta`] so host layers can restore dimension
+/// mode, world GUID, and streaming directories.
 pub fn end_play_session(
     editor: &mut EditorState,
     world: &mut ae_ecs::World,
     camera: &mut ae_camera::Camera,
-) {
+) -> Option<crate::editor_state::PlaySessionBackupMeta> {
     editor.restore_scene(world);
     if let Some(cam_backup) = editor.camera_backup.take() {
         *camera = cam_backup;
     }
+    let meta = editor.play_backup_meta.take();
+    if let Some(ref m) = meta {
+        editor.is_2d = m.dimension_is_2d;
+        editor.active_scene_path = m.active_scene_path.clone();
+    }
+    meta
 }
 
 #[cfg(test)]
@@ -365,13 +375,29 @@ mod tests {
             ortho_scale: 10.0,
             target: cgmath::Point3::new(0.0, 0.0, 0.0),
         };
-        begin_play_session(&mut editor, &world, &cam);
+        let backup_meta = crate::editor_state::PlaySessionBackupMeta {
+            dimension_is_2d: true,
+            active_world_guid: EntityGuid(777),
+            active_scene_path: Some(std::path::PathBuf::from("Content/Worlds/ep1.aeworld")),
+            saved_world_dir: Some(std::path::PathBuf::from("Content/Worlds/Ep1")),
+        };
+        begin_play_session(&mut editor, &world, &cam, backup_meta.clone());
 
+        // Simulate cross-dimension Play transition mutating editor metadata.
+        editor.is_2d = false;
+        editor.active_scene_path = Some(std::path::PathBuf::from("Content/Worlds/ep3.aeworld"));
         let _ = world.mutate::<Position, _>(mover, |p| p.y = -50.0);
         let _ = world.mutate::<Velocity2D, _>(mover, |v| v.linear = [12.0, -30.0]);
         let _ = world.mutate::<Joint2D, _>(mover, |j| j.broken = true);
 
-        end_play_session(&mut editor, &mut world, &mut cam);
+        let restored_meta = end_play_session(&mut editor, &mut world, &mut cam);
+        assert_eq!(restored_meta, Some(backup_meta));
+        assert!(editor.is_2d);
+        assert_eq!(
+            editor.active_scene_path,
+            Some(std::path::PathBuf::from("Content/Worlds/ep1.aeworld"))
+        );
+        assert!(editor.play_backup_meta.is_none());
 
         assert!((world.get_copied::<Position>(mover).unwrap().y - 2.0).abs() < 1e-5);
         assert_eq!(

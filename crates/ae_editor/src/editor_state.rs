@@ -62,6 +62,24 @@ impl EditorConfig {
     }
 }
 
+/// Pure CPU metadata captured alongside [`EditorState::scene_backup`] on Play entry so
+/// returning to Edit mode restores dimension mode, world GUID, active scene path, and streaming
+/// world directory consistently even after cross-dimension (`2D <-> 3D`) runtime scene switches.
+///
+/// GPU asset refcount pins live alongside `EditorSession` (via `ae_scene::StagingAssetPins`) to
+/// keep `ae_editor` strictly WGPU-free.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaySessionBackupMeta {
+    /// Dimension mode active immediately before entering Play mode.
+    pub dimension_is_2d: bool,
+    /// Active `.aeworld` persistent GUID before entering Play mode.
+    pub active_world_guid: ae_plugin_api::EntityGuid,
+    /// Active scene manifest path before entering Play mode.
+    pub active_scene_path: Option<std::path::PathBuf>,
+    /// Active partitioned world directory before entering Play mode.
+    pub saved_world_dir: Option<std::path::PathBuf>,
+}
+
 /// Aeon Engine — Editor State
 ///
 /// Isolates all logic and state specific to the level editor interface:
@@ -84,6 +102,8 @@ pub struct EditorState {
     pub scene_backup: HashMap<Entity, EntitySnapshot>,
     /// Camera backup to restore editor camera transform when exiting Play Mode.
     pub camera_backup: Option<ae_camera::Camera>,
+    /// Pure CPU scene/dimension metadata captured on Play entry and restored on Play exit.
+    pub play_backup_meta: Option<PlaySessionBackupMeta>,
     /// Multi-selection: list of selected entities.
     pub selected_entities: Vec<Entity>,
     /// Anchor entity preserved across consecutive `Shift+Click` range selections.
@@ -153,6 +173,7 @@ impl Default for EditorState {
             selected_entities_set: HashSet::new(),
             scene_backup: HashMap::new(),
             camera_backup: None,
+            play_backup_meta: None,
             selected_entities: Vec::new(),
             selection_anchor: None,
             multi_start_positions: HashMap::new(),
