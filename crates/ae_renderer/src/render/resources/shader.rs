@@ -11,6 +11,45 @@ use crate::render::RenderState;
 use ae_mesh::is_safe_path;
 
 impl RenderState {
+    /// Compiles a WGSL shader from raw source code and registers it in `AssetManager` under an
+    /// explicit deduplication `map_key` (when `Some`).
+    ///
+    /// Unlike [`Self::load_shader_from_memory`], this method never calls `std::fs::canonicalize`,
+    /// preventing duplicate OS/VFS entries inside `shader_path_map`.
+    pub fn load_shader_from_memory_with_key(
+        &self,
+        assets: &mut AssetManager,
+        name: &str,
+        source: &str,
+        source_path: Option<&str>,
+        map_key: Option<std::path::PathBuf>,
+    ) -> Result<AssetHandle, String> {
+        let shader_module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+
+        let asset = ShaderAsset {
+            module: shader_module,
+            source_code: source.to_string(),
+            name: name.to_string(),
+            source_path: source_path.unwrap_or("").to_string(),
+        };
+
+        let handle = assets.shaders.insert(asset);
+        if let Some(key) = map_key {
+            assets.shader_path_map.insert(key, handle);
+        }
+
+        log::info!(
+            "⚡ [Shader Loader] Successfully compiled and registered shader: '{}'",
+            name
+        );
+        Ok(handle)
+    }
+
     /// Compiles a WGSL shader from raw source code and registers it into the `AssetManager`.
     ///
     /// Validates the shader module on the WGPU device and stores both the compiled
@@ -22,38 +61,10 @@ impl RenderState {
         source: &str,
         path: Option<&str>,
     ) -> Result<AssetHandle, String> {
-        let shader_module = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(name),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            });
-
-        let source_path_str = path.unwrap_or("").to_string();
-        let canonical_path = if !source_path_str.is_empty() {
-            std::fs::canonicalize(&source_path_str).ok()
-        } else {
-            None
-        };
-
-        let asset = ShaderAsset {
-            module: shader_module,
-            source_code: source.to_string(),
-            name: name.to_string(),
-            source_path: source_path_str,
-        };
-
-        let handle = assets.shaders.insert(asset);
-
-        if let Some(cp) = canonical_path {
-            assets.shader_path_map.insert(cp, handle);
-        }
-
-        log::info!(
-            "⚡ [Shader Loader] Successfully compiled and registered shader: '{}'",
-            name
-        );
-        Ok(handle)
+        let canonical_path = path
+            .filter(|p| !p.is_empty())
+            .and_then(|p| std::fs::canonicalize(p).ok());
+        self.load_shader_from_memory_with_key(assets, name, source, path, canonical_path)
     }
 
     /// Loads a `.wgsl` shader file from disk, verifies path security, deduplicates,
@@ -140,10 +151,14 @@ impl RenderState {
         let file_name = clean
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("unnamed_shader");
-        let handle =
-            self.load_shader_from_memory(assets, file_name, &source, Some(virtual_path))?;
-        assets.shader_path_map.insert(clean, handle);
-        Ok(handle)
+            .unwrap_or("unnamed_shader")
+            .to_string();
+        self.load_shader_from_memory_with_key(
+            assets,
+            &file_name,
+            &source,
+            Some(virtual_path),
+            Some(clean),
+        )
     }
 }

@@ -219,7 +219,9 @@ impl RenderState {
         cpu_data: ae_texture::CpuTextureData,
         original_path: &str,
     ) -> crate::asset::AssetHandle {
-        if let Some(&id) = assets.texture_path_map.get(&canonical_path) {
+        if let Some(&id) = assets.texture_path_map.get(&canonical_path)
+            && assets.textures.get(id).is_some()
+        {
             return id;
         }
 
@@ -369,7 +371,9 @@ impl RenderState {
         cooked: ae_world::CookedTexture,
         original_path: &str,
     ) -> crate::asset::AssetHandle {
-        if let Some(&id) = assets.texture_path_map.get(&canonical_path) {
+        if let Some(&id) = assets.texture_path_map.get(&canonical_path)
+            && assets.textures.get(id).is_some()
+        {
             return id;
         }
         if !cooked.format.is_block_compressed()

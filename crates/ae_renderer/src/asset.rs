@@ -270,7 +270,8 @@ impl AssetManager {
 
     /// Sweeps unreferenced custom WGSL shaders and prunes stale `shader_path_map` / ref-count entries.
     ///
-    /// When a preload eviction guard is active, unreferenced shaders are queued in
+    /// Preserves any shader whose reference count is `> 0` (such as `StagingAssetPins`). When a
+    /// preload eviction guard is active, unreferenced shaders are queued in
     /// `pending_shader_evictions` instead of being deleted immediately, returning `0`.
     pub fn sweep_unused_shaders(
         &mut self,
@@ -280,13 +281,11 @@ impl AssetManager {
             .shaders
             .iter()
             .map(|(handle, _)| handle)
-            .filter(|h| !used_shaders.contains(h))
+            .filter(|h| !used_shaders.contains(h) && self.shader_ref_count(*h) == 0)
             .collect();
         if self.active_preload_count > 0 {
             for handle in unused {
-                if self.shader_ref_count(handle) == 0 {
-                    self.pending_shader_evictions.insert(handle);
-                }
+                self.pending_shader_evictions.insert(handle);
             }
             return 0;
         }
@@ -428,10 +427,15 @@ impl AssetManager {
             .models
             .iter()
             .map(|(handle, _)| handle)
-            .filter(|h| !used_models.contains(h))
+            .filter(|h| !used_models.contains(h) && self.model_ref_count(*h) == 0)
             .collect();
-        // Keep textures owned by surviving models alive even when not directly attached to entities.
-        for (_, model) in self.models.iter() {
+        let unused_model_set: std::collections::HashSet<AssetHandle> =
+            unused_models.iter().copied().collect();
+        // Keep textures owned only by surviving models alive (never orphan textures of evicted models).
+        for (handle, model) in self.models.iter() {
+            if unused_model_set.contains(&handle) {
+                continue;
+            }
             if let Some(tex) = model.default_texture {
                 used_textures.insert(tex);
             }
@@ -443,19 +447,15 @@ impl AssetManager {
             .textures
             .iter()
             .map(|(handle, _)| handle)
-            .filter(|h| !used_textures.contains(h))
+            .filter(|h| !used_textures.contains(h) && self.texture_ref_count(*h) == 0)
             .collect();
 
         if self.active_preload_count > 0 {
             for handle in unused_models {
-                if self.model_ref_count(handle) == 0 {
-                    self.pending_model_evictions.insert(handle);
-                }
+                self.pending_model_evictions.insert(handle);
             }
             for handle in unused_textures {
-                if self.texture_ref_count(handle) == 0 {
-                    self.pending_texture_evictions.insert(handle);
-                }
+                self.pending_texture_evictions.insert(handle);
             }
             return (0, 0);
         }
@@ -649,5 +649,17 @@ mod tests {
         assert!(!manager.shader_path_map.contains_key(&dead_path));
         assert!(manager.shaders.get(unretained).is_none());
         assert!(!manager.shader_path_map.contains_key(&unretained_path));
+
+        // Outside preload guard, sweep_unused_shaders must STILL preserve ref_count > 0 handles.
+        assert_eq!(
+            manager.sweep_unused_shaders(&std::collections::HashSet::new()),
+            0
+        );
+        assert!(manager.shaders.get(shared).is_some());
+        assert_eq!(manager.shader_ref_count(shared), 1);
+
+        // Once the pin is released (refcount 1 -> 0), shader is removed cleanly.
+        assert!(manager.release_shader(shared));
+        assert!(manager.shaders.get(shared).is_none());
     }
 }
