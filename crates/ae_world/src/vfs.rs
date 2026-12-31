@@ -81,7 +81,13 @@ pub fn sanitize_virtual_path(raw: &str) -> WorldResult<PathBuf> {
             "Illegal control character in virtual path '{raw}'"
         )));
     }
-    let normalized = normalize_pak_path(raw);
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(WorldIoError::InvalidLayout(format!(
+            "Illegal absolute root prefix in virtual path '{raw}'"
+        )));
+    }
+    let normalized = normalize_pak_path(trimmed);
     if normalized.is_empty() {
         return Err(WorldIoError::InvalidLayout(
             "Virtual path must not be empty".to_string(),
@@ -611,6 +617,17 @@ mod tests {
                 "Content/ui/hud.aeuitemplate".to_string(),
                 "aeon_project.json".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn test_sanitize_virtual_path_rejects_absolute_root_prefixes() {
+        assert!(sanitize_virtual_path("/etc/passwd").is_err());
+        assert!(sanitize_virtual_path("\\windows\\system32").is_err());
+        assert!(sanitize_virtual_path("  /leading/slash.aeworld").is_err());
+        assert_eq!(
+            sanitize_virtual_path("./assets\\ok.png").expect("valid relative path"),
+            PathBuf::from("assets/ok.png")
         );
     }
 }

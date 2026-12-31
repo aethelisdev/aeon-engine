@@ -390,7 +390,7 @@ mod tests {
 
         let mut cache = ScriptDataCache::new();
         let first = cache
-            .load_from_vfs(&vfs, "/Content/Data/rifle.aedata")
+            .load_from_vfs(&vfs, "Content/Data/rifle.aedata")
             .expect("load rifle.aedata");
         let second = cache
             .load_from_vfs(&vfs, "Content\\Data\\rifle.aedata")
