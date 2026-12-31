@@ -52,6 +52,7 @@ impl<'a> UiScope<'a> {
             );
             node.computed_rect.x = x;
             node.computed_rect.y = y;
+            node.computed_rect.width = width;
         }
         let _ = self.tree.add_child(self.parent, node_id);
 

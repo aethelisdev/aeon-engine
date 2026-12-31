@@ -30,17 +30,12 @@ pub struct MenuScope<'a, 'b, A> {
 }
 
 impl<'a, 'b, A> MenuScope<'a, 'b, A> {
-    /// Emits an interactive menu item with icon, label, optional shortcut annotation, and bound action.
-    ///
-    /// When clicked, registers the action and signals the menu bar to close the popup.
+    /// Emits an interactive menu item with icon, label, optional shortcut annotation, and action.
     pub fn item(&mut self, icon: &str, label: &str, shortcut: Option<&str>, action: A) {
-        let tag = self.scope.tag_for(label);
-        self.item_tagged(tag, icon, label, shortcut, action);
+        self.item_tagged(self.scope.tag_for(label), icon, label, shortcut, action);
     }
 
-    /// Emits an interactive menu item with an explicit 64-bit interaction tag, icon, label, optional shortcut annotation, and bound action.
-    ///
-    /// When clicked, registers the action and signals the menu bar to close the popup.
+    /// Emits an interactive menu item with explicit tag, icon, optional shortcut, and action.
     pub fn item_tagged(
         &mut self,
         tag: u64,
@@ -49,8 +44,11 @@ impl<'a, 'b, A> MenuScope<'a, 'b, A> {
         shortcut: Option<&str>,
         action: A,
     ) {
-        let resp = self.scope.dropdown_item(tag, icon, label, shortcut, true);
-        if resp.clicked() {
+        if self
+            .scope
+            .dropdown_item(tag, icon, label, shortcut, true)
+            .clicked()
+        {
             self.selected_action = Some(action);
             self.closed = true;
         }
@@ -58,8 +56,7 @@ impl<'a, 'b, A> MenuScope<'a, 'b, A> {
 
     /// Emits a disabled (grayed-out) menu item that cannot be triggered.
     pub fn item_disabled(&mut self, icon: &str, label: &str, shortcut: Option<&str>) {
-        let tag = self.scope.tag_for(label);
-        self.item_disabled_tagged(tag, icon, label, shortcut);
+        self.item_disabled_tagged(self.scope.tag_for(label), icon, label, shortcut);
     }
 
     /// Emits a disabled (grayed-out) menu item with an explicit 64-bit interaction tag that cannot be triggered.
@@ -145,6 +142,36 @@ impl<'a, 'b, A> MenuScope<'a, 'b, A> {
             .dropdown_item_with_ui_icon(tag, icon, label, shortcut, false);
     }
 
+    /// Emits a cascading submenu row with a unified [`irisui_core::UiIcon`] and nested items.
+    pub fn submenu_ui_icon<F>(
+        &mut self,
+        tag: irisui_core::UiTag,
+        icon: Option<irisui_core::UiIcon>,
+        label: &str,
+        add_items: F,
+    ) where
+        F: FnOnce(&mut MenuScope<'_, '_, A>),
+    {
+        if let Some((act, closed)) = self.scope.submenu_named_with_ui_icon_inner(
+            "MenuBarSubmenuPopup",
+            label,
+            icon,
+            tag,
+            |sub_card| {
+                let mut sub = MenuScope {
+                    scope: sub_card,
+                    selected_action: None,
+                    closed: false,
+                };
+                add_items(&mut sub);
+                (sub.selected_action, sub.closed)
+            },
+        ) {
+            self.selected_action = act.or(self.selected_action.take());
+            self.closed |= closed;
+        }
+    }
+
     /// Emits a horizontal visual divider between grouped menu items.
     pub fn separator(&mut self) {
         self.scope.dropdown_separator();
@@ -159,15 +186,6 @@ pub struct MenuBarRightScope<'a, 'b, A> {
 }
 
 impl<'a, 'b, A> MenuBarRightScope<'a, 'b, A> {
-    /// Emits a prominent action button on the right side of the menu bar (e.g. Play / Stop).
-    pub fn action_button(&mut self, label: &str, bg: Color, text: Color, action: A) {
-        let resp = self.scope.menu_action_button(label, bg, text);
-        if resp.clicked() {
-            *self.selected_action = Some(action);
-            *self.new_active_menu_tag = Some(None);
-        }
-    }
-
     /// Emits a non-interactive status badge pill on the right side of the menu bar.
     pub fn status_badge_tagged(&mut self, tag: u64, label: &str, bg: Color, text: Color) {
         self.scope.menu_status_badge_tagged(label, tag, bg, text);
@@ -190,12 +208,6 @@ impl<'a, 'b, A> MenuBarRightScope<'a, 'b, A> {
             *self.selected_action = Some(action);
             *self.new_active_menu_tag = Some(None);
         }
-    }
-
-    /// Emits a desktop window control button (Minimize, Maximize/Restore, Close).
-    pub fn window_button(&mut self, label: &str, is_close: bool, action: A) {
-        let tag = hash_label_with_seed(0x5749_4E44, label);
-        self.window_button_tagged(tag, None, label, is_close, action);
     }
 
     /// Emits a desktop window control button with an explicit tag and optional [`UiIcon`].
@@ -319,16 +331,6 @@ impl<'a, 'b, A> MenuBarScope<'a, 'b, A> {
                 self.new_active_menu_tag = Some(None);
                 self.active_menu_tag = None;
             }
-        }
-    }
-
-    /// Emits a prominent action button on the menu bar (e.g. Play / Stop).
-    pub fn action_button(&mut self, label: &str, bg: Color, text: Color, action: A) {
-        let mut right_scope = self.scope.child_scope(self.right_container);
-        let resp = right_scope.menu_action_button(label, bg, text);
-        if resp.clicked() {
-            self.selected_action = Some(action);
-            self.new_active_menu_tag = Some(None);
         }
     }
 
