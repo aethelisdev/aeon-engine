@@ -273,3 +273,52 @@ fn test_release_entity_assets_releases_lod_group_handles_safely() {
     assert_eq!(assets.model_ref_count(l1), 0);
     assert_eq!(assets.model_ref_count(l2), 0);
 }
+
+#[test]
+fn test_visit_entity_asset_handles_deduplicates_sprite_id_and_covers_standalone_sr() {
+    let mut world = World::new();
+    let mut pool = ae_renderer::asset::AssetStorage::<()>::new();
+    let tex_shared = pool.insert(());
+    let tex_only_sr = pool.insert(());
+    let shader = pool.insert(());
+    let mut line = ae_plugin_api::LineRenderer {
+        texture: Some(tex_shared),
+        custom_shader: Some(shader),
+        ..Default::default()
+    };
+    line.uv1.texture = Some(tex_only_sr);
+
+    // Entity with BOTH SpriteId and SpriteRenderer sharing the same texture must visit it once
+    // for the sprite slot (not twice).
+    let both = world.spawn((
+        SpriteId(tex_shared),
+        ae_plugin_api::SpriteRenderer {
+            texture: Some(tex_shared),
+            ..Default::default()
+        },
+        line,
+    ));
+    let mut seen = Vec::new();
+    super::visit_entity_asset_handles(&world, both, |slot, h| seen.push((slot, h)));
+    assert_eq!(
+        seen,
+        vec![
+            (super::EntityAssetSlot::Texture, tex_shared), // SpriteId (SpriteRenderer skipped)
+            (super::EntityAssetSlot::Texture, tex_shared), // LineRenderer.texture
+            (super::EntityAssetSlot::Texture, tex_only_sr), // LineRenderer.uv1.texture
+            (super::EntityAssetSlot::Shader, shader),      // LineRenderer.custom_shader
+        ]
+    );
+
+    // Entity with ONLY SpriteRenderer (no SpriteId) must still yield its texture handle.
+    let sr_only = world.spawn((ae_plugin_api::SpriteRenderer {
+        texture: Some(tex_only_sr),
+        ..Default::default()
+    },));
+    let mut seen_sr = Vec::new();
+    super::visit_entity_asset_handles(&world, sr_only, |slot, h| seen_sr.push((slot, h)));
+    assert_eq!(
+        seen_sr,
+        vec![(super::EntityAssetSlot::Texture, tex_only_sr)]
+    );
+}

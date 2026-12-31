@@ -490,6 +490,10 @@ pub(crate) fn visit_entity_asset_handles(
     }
     if let Ok(sprite_id) = world.get_copied::<SpriteId>(entity) {
         on_handle(EntityAssetSlot::Texture, sprite_id.0);
+    } else if let Ok(Some(tex)) =
+        world.inspect::<ae_plugin_api::SpriteRenderer, _>(entity, |sr| sr.texture)
+    {
+        on_handle(EntityAssetSlot::Texture, tex);
     }
     if let Ok(line) = world.get_cloned::<ae_plugin_api::LineRenderer>(entity) {
         if let Some(tex) = line.texture {
