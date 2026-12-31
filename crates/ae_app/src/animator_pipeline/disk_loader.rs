@@ -6,12 +6,37 @@
 
 #[cfg(feature = "2d")]
 use ae_2d::animation::SpriteClip2D;
+#[cfg(feature = "2d")]
+use ae_2d::skeleton::{Bone2D, SkeletalClip2DAsset, Skeleton2D, SpriteMesh2D};
 use ae_animator::{AnimatorControllerAsset, StableClipId};
 use ae_plugin_api::AssetGuid;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::assets::AnimatorAssetStore;
+
+/// On-disk JSON envelope for `.aeskel2d` 2D skeletal hierarchy assets.
+///
+/// Stores raw topological [`Bone2D`] records so inverse bind matrices and rest world
+/// poses are deterministically recomputed via [`Skeleton2D::new`] on load.
+#[cfg(feature = "2d")]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Skeleton2DFileAsset {
+    /// Persistent 128-bit asset GUID matching `MeshSkin2D::skeleton_guid`.
+    pub guid: u128,
+    /// Topologically sorted bone hierarchy (`parent < self_idx`).
+    pub bones: Vec<Bone2D>,
+}
+
+/// On-disk JSON envelope for `.aemesh2d` triangulated 2D deformable sprite mesh assets.
+#[cfg(feature = "2d")]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SpriteMesh2DFileAsset {
+    /// Persistent 128-bit asset GUID matching `MeshSkin2D::mesh_guid`.
+    pub guid: u128,
+    /// Rest-pose vertex buffer, normalized UVs, 4-bone weights, and triangle indices.
+    pub mesh: SpriteMesh2D,
+}
 
 /// Summary counts produced by [`load_animations_from_dir`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,6 +45,12 @@ pub struct AnimationDirLoadReport {
     pub controllers_loaded: usize,
     /// Number of `.aeanim2d` sprite clip files compiled and attached to controllers.
     pub clips_loaded: usize,
+    /// Number of `.aeskel2d` 2D skeleton assets loaded and registered.
+    pub skeletons_2d_loaded: usize,
+    /// Number of `.aemesh2d` 2D sprite mesh assets loaded and registered.
+    pub meshes_2d_loaded: usize,
+    /// Number of `.aeskelanim2d` 2D skeletal animation clips attached to controllers.
+    pub skeletal_clips_2d_loaded: usize,
     /// Number of animation files that failed to read or deserialize.
     pub failed: usize,
 }
@@ -60,6 +91,9 @@ pub fn load_animations_from_dir(
 
     let mut clip_to_controllers: HashMap<StableClipId, Vec<AssetGuid>> = HashMap::new();
     let mut pending_clips: Vec<PathBuf> = Vec::new();
+    let mut pending_skel_clips: Vec<PathBuf> = Vec::new();
+    let mut pending_skeletons: Vec<PathBuf> = Vec::new();
+    let mut pending_meshes: Vec<PathBuf> = Vec::new();
 
     for path in files {
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
@@ -86,8 +120,24 @@ pub fn load_animations_from_dir(
             report.controllers_loaded += 1;
         } else if ext.eq_ignore_ascii_case("aeanim2d") {
             pending_clips.push(path);
+        } else if ext.eq_ignore_ascii_case("aeskel2d") {
+            pending_skeletons.push(path);
+        } else if ext.eq_ignore_ascii_case("aemesh2d") {
+            pending_meshes.push(path);
+        } else if ext.eq_ignore_ascii_case("aeskelanim2d") {
+            pending_skel_clips.push(path);
         }
     }
+
+    #[cfg(feature = "2d")]
+    load_skeletal_2d_assets(
+        store,
+        &clip_to_controllers,
+        &pending_skeletons,
+        &pending_meshes,
+        &pending_skel_clips,
+        &mut report,
+    );
 
     #[cfg(feature = "2d")]
     for clip_path in pending_clips {
@@ -114,9 +164,79 @@ pub fn load_animations_from_dir(
     }
 
     #[cfg(not(feature = "2d"))]
-    let _ = (clip_to_controllers, pending_clips);
+    let _ = (
+        clip_to_controllers,
+        pending_clips,
+        pending_skeletons,
+        pending_meshes,
+        pending_skel_clips,
+    );
 
     report
+}
+
+#[cfg(feature = "2d")]
+fn load_skeletal_2d_assets(
+    store: &mut AnimatorAssetStore,
+    clip_to_controllers: &HashMap<StableClipId, Vec<AssetGuid>>,
+    skeleton_paths: &[PathBuf],
+    mesh_paths: &[PathBuf],
+    skel_clip_paths: &[PathBuf],
+    report: &mut AnimationDirLoadReport,
+) {
+    for path in skeleton_paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            report.failed += 1;
+            continue;
+        };
+        let Ok(file) = serde_json::from_slice::<Skeleton2DFileAsset>(&bytes) else {
+            log::warn!("Failed to parse 2D skeleton asset {:?}", path);
+            report.failed += 1;
+            continue;
+        };
+        store.register_skeleton_2d(file.guid, Skeleton2D::new(file.bones));
+        report.skeletons_2d_loaded += 1;
+    }
+
+    for path in mesh_paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            report.failed += 1;
+            continue;
+        };
+        let Ok(file) = serde_json::from_slice::<SpriteMesh2DFileAsset>(&bytes) else {
+            log::warn!("Failed to parse 2D sprite mesh asset {:?}", path);
+            report.failed += 1;
+            continue;
+        };
+        store.register_sprite_mesh_2d(file.guid, file.mesh);
+        report.meshes_2d_loaded += 1;
+    }
+
+    let mut clips_by_ctrl: HashMap<AssetGuid, Vec<SkeletalClip2DAsset>> = HashMap::new();
+    for path in skel_clip_paths {
+        let Ok(bytes) = std::fs::read(path) else {
+            report.failed += 1;
+            continue;
+        };
+        let Ok(clip) = serde_json::from_slice::<SkeletalClip2DAsset>(&bytes) else {
+            log::warn!("Failed to parse 2D skeletal clip {:?}", path);
+            report.failed += 1;
+            continue;
+        };
+        let Some(targets) = clip_to_controllers.get(&clip.guid) else {
+            continue;
+        };
+        for &ctrl_guid in targets {
+            clips_by_ctrl
+                .entry(ctrl_guid)
+                .or_default()
+                .push(clip.clone());
+        }
+        report.skeletal_clips_2d_loaded += 1;
+    }
+    for (ctrl_guid, clips) in clips_by_ctrl {
+        store.register_skeletal_clips_2d(ctrl_guid, &clips, Vec::new());
+    }
 }
 
 /// Ensures every frame in `clip` referencing a `texture_path` has a deterministic

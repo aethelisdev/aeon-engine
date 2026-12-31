@@ -24,6 +24,10 @@ pub fn scene_component_registry() -> &'static ComponentRegistry {
             "Skeleton",
             ae_animation::Skeleton::default,
         );
+        registry.register_with_default::<ae_2d::skeleton::MeshSkin2D>(
+            "MeshSkin2D",
+            ae_2d::skeleton::MeshSkin2D::default,
+        );
         registry.register_with_default::<ae_audio::AudioSource>(
             "AudioSource",
             ae_audio::AudioSource::default,
@@ -47,6 +51,7 @@ mod tests {
         for required in [
             "AnimationPlayer",
             "Skeleton",
+            "MeshSkin2D",
             "AudioSource",
             "AudioListener",
         ] {
