@@ -2,6 +2,7 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 pub use ae_plugin_api::AssetHandle;
 use slotmap::SlotMap;
+use std::collections::HashSet;
 
 /// Physics material properties for friction and bounciness (restitution)
 #[derive(Debug, Clone, Copy)]
@@ -210,10 +211,22 @@ impl AssetManager {
                 evicted_models += 1;
             }
         }
+        let mut protected_model_textures: HashSet<AssetHandle> = HashSet::new();
+        for (_h, model) in self.models.iter() {
+            if let Some(tex) = model.default_texture {
+                protected_model_textures.insert(tex);
+            }
+            for &tex in &model.embedded_textures {
+                protected_model_textures.insert(tex);
+            }
+        }
         let mut evicted_textures = 0usize;
         let pending_textures = std::mem::take(&mut self.pending_texture_evictions);
         for handle in pending_textures {
-            if self.texture_ref_count(handle) == 0 && self.textures.remove(handle).is_some() {
+            if !protected_model_textures.contains(&handle)
+                && self.texture_ref_count(handle) == 0
+                && self.textures.remove(handle).is_some()
+            {
                 self.texture_path_map.retain(|_, &mut h| h != handle);
                 evicted_textures += 1;
             }
