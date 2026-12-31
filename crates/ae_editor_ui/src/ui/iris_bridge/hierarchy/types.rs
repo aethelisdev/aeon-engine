@@ -134,6 +134,25 @@ impl HierarchyFilter {
     }
 }
 
+/// Reused scratch buffers backing single-pass Play-mode multi-scene Hierarchy grouping.
+#[derive(Debug, Clone, Default)]
+pub struct SceneGroupsScratch {
+    /// Per-loaded-scene entity buckets aligned with `loaded_scenes` order.
+    pub buckets: Vec<Vec<ae_ecs::Entity>>,
+    /// Entities carrying `PersistAcrossScenes` or `SceneHandle::PERSISTENT`.
+    pub persistent: Vec<ae_ecs::Entity>,
+    /// Non-persistent entities whose `SceneMembership` handle is not present in `loaded_scenes`.
+    pub unlisted: Vec<ae_ecs::Entity>,
+    /// Reused DFS `(entity, depth)` output buffer for rendering one group tree.
+    pub tree_rows: Vec<(ae_ecs::Entity, usize)>,
+    /// Reused cycle-guard visited stack for DFS traversal within a group.
+    pub dfs_stack: Vec<u64>,
+    /// Running sequential row index ensuring collision-free row/eye tags across groups.
+    pub next_row_idx: usize,
+    /// Exact filtered entity count populated by the most recent single-pass scan.
+    pub total_matched: usize,
+}
+
 /// Persistent UI state owned by the Scene Hierarchy panel.
 ///
 /// Popup visibility, expansion state, selection, and flattened DFS row caches are all
@@ -144,6 +163,10 @@ pub struct HierarchyPanelState {
     pub search_input: TextInputState,
     /// Active domain filter (`All` / `3D` / `UI`).
     pub filter: HierarchyFilter,
+    /// Scene group keys currently collapsed in Play-mode multi-scene Hierarchy view.
+    pub collapsed_scene_groups: std::collections::BTreeSet<u64>,
+    /// Reused scratch allocations for single-pass Play-mode grouping.
+    pub grouped_scratch: SceneGroupsScratch,
 }
 
 /// Semantic alias for [`HierarchyPanelState`].

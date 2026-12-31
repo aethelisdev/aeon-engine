@@ -149,10 +149,14 @@ pub fn build_hierarchy_panel_with_scenes(
             super::scene_groups::build_grouped_hierarchy_rows(
                 scope,
                 world,
-                params.loaded_scenes,
-                state.search_input.text(),
-                state.filter,
-                params.selected_entity,
+                super::scene_groups::GroupedHierarchyParams {
+                    loaded_scenes: params.loaded_scenes,
+                    search_query: state.search_input.text(),
+                    filter: state.filter,
+                    selected_entity: params.selected_entity,
+                    collapsed: &mut state.collapsed_scene_groups,
+                    scratch: &mut state.grouped_scratch,
+                },
                 action_bus,
             )
         } else {

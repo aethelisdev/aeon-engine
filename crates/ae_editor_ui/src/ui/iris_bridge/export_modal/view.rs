@@ -69,6 +69,19 @@ fn emit_start_export_if_valid(
     if state.is_running {
         return;
     }
+    if state.scene_manifest.loaded
+        && (!state.scene_manifest.scenes.is_empty()
+            || !state.scene_manifest.entry_scene.trim().is_empty())
+    {
+        match state.scene_manifest.to_validated_manifest() {
+            Ok(_) => {}
+            Err(err) => {
+                state.scene_manifest.status_message = err.clone();
+                state.finish_error(&err);
+                return;
+            }
+        }
+    }
     match state.build_request() {
         Ok(req)
             if state.run_after_export && state.target != ae_export::ExportTarget::AndroidArm64 =>

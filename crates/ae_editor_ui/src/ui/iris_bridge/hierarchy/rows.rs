@@ -35,11 +35,18 @@ pub struct SceneHierarchySource<'a> {
     pub filter: HierarchyFilter,
 }
 
+pub(super) const HIERARCHY_ROW_EVEN_BG: Color = Color::rgba(0.045, 0.050, 0.065, 0.70);
+pub(super) const HIERARCHY_ROW_ODD_BG: Color = Color::rgba(0.080, 0.090, 0.120, 0.90);
+pub(super) const HIERARCHY_ROW_SELECTED_BG: Color = Color::rgba(0.0, 0.35, 0.50, 0.75);
+
 fn is_ui_entity(ent_ref: &ae_ecs::EntityRef<'_>) -> bool {
     ent_ref.has::<ae_plugin_api::UiCanvas>() || ent_ref.has::<ae_plugin_api::UiElement>()
 }
 
-fn entity_matches_filter(filter: HierarchyFilter, ent_ref: &ae_ecs::EntityRef<'_>) -> bool {
+pub(super) fn entity_matches_filter(
+    filter: HierarchyFilter,
+    ent_ref: &ae_ecs::EntityRef<'_>,
+) -> bool {
     match filter {
         HierarchyFilter::All => true,
         HierarchyFilter::Scene => !is_ui_entity(ent_ref),
@@ -278,11 +285,8 @@ fn hierarchy_virtual_tree_config(
             )
             .with_style(
                 TreeRowStyle::dark_default()
-                    .with_zebra_striping(
-                        Color::rgba(0.045, 0.050, 0.065, 0.70),
-                        Color::rgba(0.080, 0.090, 0.120, 0.90),
-                    )
-                    .with_selected_bg(Color::rgba(0.0, 0.35, 0.50, 0.75))
+                    .with_zebra_striping(HIERARCHY_ROW_EVEN_BG, HIERARCHY_ROW_ODD_BG)
+                    .with_selected_bg(HIERARCHY_ROW_SELECTED_BG)
                     .with_selected_border(Color::rgba(0.0, 0.85, 1.0, 0.80))
                     .with_hover_bg(Color::rgba(0.14, 0.18, 0.26, 0.65))
                     .with_hover_border(Color::rgba(0.24, 0.32, 0.45, 0.50))
@@ -323,7 +327,7 @@ pub fn build_hierarchy_rows(
         .total_count
 }
 
-fn render_row_context_menu(
+pub(super) fn render_row_context_menu(
     menu: &mut UiScope<'_>,
     entity: ae_ecs::Entity,
     action_bus: &mut ActionBus<EngineUiAction>,
