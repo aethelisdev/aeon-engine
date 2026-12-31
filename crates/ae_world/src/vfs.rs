@@ -482,6 +482,82 @@ impl VfsProvider for CompositeVfs {
     }
 }
 
+/// Prefix-scoped [`VfsProvider`] that exposes a virtual subdirectory (e.g. `Worlds/MainMenu`)
+/// as its own virtual root while enforcing traversal safety via [`sanitize_virtual_path`].
+pub struct SubdirVfsProvider {
+    inner: Arc<dyn VfsProvider>,
+    prefix: String,
+}
+
+impl SubdirVfsProvider {
+    /// Wraps `inner` so every lookup is prefixed with `subdir` (`""` acts as a pass-through).
+    ///
+    /// Invalid or traversal-containing prefixes are sanitized or collapsed safely.
+    #[must_use]
+    pub fn new(inner: Arc<dyn VfsProvider>, subdir: &str) -> Self {
+        let trimmed = subdir.trim().replace('\\', "/");
+        let prefix = if trimmed.is_empty() || trimmed == "." {
+            String::new()
+        } else {
+            sanitize_virtual_path(&trimmed)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default()
+        };
+        Self { inner, prefix }
+    }
+
+    fn resolve(&self, virtual_path: &str) -> WorldResult<String> {
+        let clean = sanitize_virtual_path(virtual_path)?;
+        let rel = clean.to_string_lossy().replace('\\', "/");
+        if self.prefix.is_empty() {
+            Ok(rel)
+        } else {
+            Ok(format!("{}/{rel}", self.prefix))
+        }
+    }
+}
+
+impl VfsProvider for SubdirVfsProvider {
+    fn exists(&self, virtual_path: &str) -> bool {
+        self.resolve(virtual_path)
+            .is_ok_and(|p| self.inner.exists(&p))
+    }
+
+    fn read_bytes(&self, virtual_path: &str) -> WorldResult<Vec<u8>> {
+        self.inner.read_bytes(&self.resolve(virtual_path)?)
+    }
+
+    fn read_aligned_bytes(&self, virtual_path: &str) -> WorldResult<AlignedBuffer> {
+        self.inner.read_aligned_bytes(&self.resolve(virtual_path)?)
+    }
+
+    fn read_by_guid(&self, guid: AssetGuid) -> WorldResult<Vec<u8>> {
+        self.inner.read_by_guid(guid)
+    }
+
+    fn read_aligned_by_guid(&self, guid: AssetGuid) -> WorldResult<AlignedBuffer> {
+        self.inner.read_aligned_by_guid(guid)
+    }
+
+    fn entry_guid(&self, virtual_path: &str) -> Option<AssetGuid> {
+        self.resolve(virtual_path)
+            .ok()
+            .and_then(|p| self.inner.entry_guid(&p))
+    }
+
+    fn list_entries(&self) -> Vec<String> {
+        if self.prefix.is_empty() {
+            return self.inner.list_entries();
+        }
+        let needle = format!("{}/", self.prefix);
+        self.inner
+            .list_entries()
+            .into_iter()
+            .filter_map(|e| e.strip_prefix(&needle).map(str::to_owned))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -629,5 +705,30 @@ mod tests {
             sanitize_virtual_path("./assets\\ok.png").expect("valid relative path"),
             PathBuf::from("assets/ok.png")
         );
+    }
+
+    #[test]
+    fn test_subdir_vfs_provider_scopes_entries_and_blocks_traversal() {
+        let root = unique_temp_dir("subdir_vfs");
+        let _ = std::fs::remove_dir_all(&root);
+        let chunk_dir = root.join("Worlds/MainMenu/cells");
+        std::fs::create_dir_all(&chunk_dir).expect("mkdir chunk_dir");
+        std::fs::write(chunk_dir.join("0_0_-1.aechunk"), b"chunk").expect("write chunk");
+        std::fs::write(root.join("secret.txt"), b"nope").expect("write root secret");
+
+        let base: Arc<dyn VfsProvider> = Arc::new(DiskVfsProvider::new(&root));
+        let scoped = SubdirVfsProvider::new(base, "Worlds/MainMenu");
+        assert!(scoped.exists("cells/0_0_-1.aechunk"));
+        assert_eq!(
+            scoped.read_bytes("cells/0_0_-1.aechunk").expect("read"),
+            b"chunk"
+        );
+        assert!(scoped.read_bytes("../../secret.txt").is_err());
+        assert_eq!(
+            scoped.list_entries(),
+            vec!["cells/0_0_-1.aechunk".to_string()]
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -68,8 +68,8 @@ pub use script_data::{
     decode_script_data_binary, encode_script_data_binary, encode_script_data_json_pretty,
 };
 pub use vfs::{
-    CompositeVfs, DiskVfsProvider, PakFileVfsProvider, PakMemoryVfsProvider, VfsProvider,
-    sanitize_virtual_path,
+    CompositeVfs, DiskVfsProvider, PakFileVfsProvider, PakMemoryVfsProvider, SubdirVfsProvider,
+    VfsProvider, sanitize_virtual_path,
 };
 pub use world_archive::{
     AssetKind, AssetRefEntry, PartitionIndexEntry, WORLD_FLAG_2D, WORLD_FORMAT_VERSION,
