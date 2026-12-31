@@ -516,6 +516,22 @@ pub fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, en
     });
 }
 
+/// Retains every live GPU asset handle referenced by entities in `world` (`+1` refcount per
+/// component reference), mirroring [`release_entity_assets`] via [`visit_entity_asset_handles`].
+///
+/// Called immediately after `EditorState::restore_scene` re-spawns Edit-mode snapshots (which
+/// deserialize raw `AssetHandle`s without retaining) and BEFORE `StagingAssetPins::release_all`
+/// so returning from Play mode never drops Edit-scene refcounts to `0`.
+pub fn retain_world_entities(world: &World, asset_manager: &mut AssetManager) {
+    for ent_ref in world.iter() {
+        visit_entity_asset_handles(world, ent_ref.entity(), |slot, h| match slot {
+            EntityAssetSlot::Model => asset_manager.retain_model(h),
+            EntityAssetSlot::Texture => asset_manager.retain_texture(h),
+            EntityAssetSlot::Shader => asset_manager.retain_shader(h),
+        });
+    }
+}
+
 fn collect_effective_cell_records(
     base_entities: Vec<EntityRecord>,
     cell_delta: Option<&CellDelta>,
