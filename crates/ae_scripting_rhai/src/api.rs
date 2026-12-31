@@ -10,6 +10,7 @@ mod input_names;
 pub(crate) mod line;
 mod physics_2d;
 mod physics_2d_ext;
+pub(crate) mod scene;
 mod sprite;
 mod transforms;
 mod types_reg;
@@ -29,5 +30,6 @@ pub fn register_aeon_api(engine: &mut Engine) {
     physics_2d_ext::register_physics_2d_ext(engine);
     sprite::register_sprite(engine);
     line::register_line(engine);
+    scene::register_scene(engine);
     ui::register_ui(engine);
 }

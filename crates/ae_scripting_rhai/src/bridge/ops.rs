@@ -9,9 +9,9 @@ use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::BatchTransform;
 use ae_scripting::{
     AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, LineScriptCommand, LineWriteShadow,
-    Physics2DScriptCommand, Physics2DWriteShadow, ScriptHostContext, ScriptLogLevel,
-    SpriteScriptCommand, SpriteWriteShadow, SymbolId, UiScriptCommand, UiWriteShadow,
-    animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
+    Physics2DScriptCommand, Physics2DWriteShadow, SceneScriptCommand, ScriptHostContext,
+    ScriptLogLevel, SpriteScriptCommand, SpriteWriteShadow, SymbolId, UiScriptCommand,
+    UiWriteShadow, animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
 };
 
 /// Deferred write/log/messaging operations accumulated safely inside a callback and drained in
@@ -217,6 +217,8 @@ pub enum RhaiDeferredOp {
     Line(LineScriptCommand),
     /// Deferred UI extension command routed into [`ae_scripting::ExtensionCommandQueue`].
     Ui(UiScriptCommand),
+    /// Deferred scene transition or session mutation pushed through `ExtensionCommandQueue`.
+    Scene(SceneScriptCommand),
 }
 
 /// Reusable per-instance deferred command collector preserving heap allocation across frames.
@@ -676,5 +678,6 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         RhaiDeferredOp::Sprite(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Line(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Ui(cmd) => ctx.push_extension_command(cmd),
+        RhaiDeferredOp::Scene(cmd) => ctx.push_extension_command(cmd),
     }
 }

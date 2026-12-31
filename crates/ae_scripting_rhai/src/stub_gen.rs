@@ -407,5 +407,55 @@ fn ui_action_trigger(entity, action_name) {}
 // fn on_ui_drag(self_ent, source, target, kind, payload_key) {}
 // fn on_ui_action(self_ent, target, action_name) {}
 // fn on_ui_list_bind(self_ent, list_ent, item_ent, data_index, data_key) {}
+
+// --- Scene Lifecycle, Persistence & Cross-Scene Session (lossless i64 IDs) ---
+/// Queues a `Single` transition to `target` (alias, `.aeworld` path, or build index). Returns `op_id`.
+fn scene_load(target) {}
+/// Queues an `Additive` overlay load for `target`. Returns `op_id`.
+fn scene_load_additive(target) {}
+/// Queues an async preload for `target` with explicit `additive` and `allow_activation` flags. Returns `op_id`.
+fn scene_load_async(target, additive, allow_activation) {}
+/// Routes `target` through `aeon_project.json::transition_scene` (`A -> Transition -> B`). Returns `op_id`.
+fn scene_load_via_transition(target) {}
+/// Reloads the active scene from its recorded path. Returns `op_id`.
+fn scene_reload() {}
+/// Unloads the scene identified by lossless `scene_handle`. Returns `op_id`.
+fn scene_unload(scene_handle) {}
+/// Promotes an already-loaded `scene_handle` to the active scene.
+fn scene_set_active(scene_handle) {}
+/// Enables or holds GPU upload / activation for async operation `op_id`.
+fn scene_allow_activation(op_id, allow) {}
+/// Cancels an active preload/upload operation `op_id`.
+fn scene_cancel(op_id) {}
+/// Returns normalized progress `[0.0, 1.0]` for `op_id`.
+fn scene_op_progress(op_id) {}
+/// Returns numeric op state (`0=Pending`, `1=Preloading`, `2=Ready`, `3=Uploading`, `4=Activating`, `5=Completed`, `6=Cancelled`, `7=Failed`, `-1=Unknown`).
+fn scene_op_state(op_id) {}
+/// Returns `true` when `op_id` is in `ReadyToActivate`.
+fn scene_op_is_ready(op_id) {}
+fn scene_current_name() {}
+fn scene_current_path() {}
+fn scene_current_handle() {}
+fn scene_loaded_count() {}
+fn scene_is_loaded(name_or_path) {}
+/// Marks `entity` and its `Children` subtree persistent with `UniqueBySourceGuid` policy.
+fn scene_dont_destroy_on_load(entity) {}
+/// Sets persistence and deduplication policy across `entity`'s subtree.
+fn scene_set_persistent(entity, persist, unique_by_guid) {}
+/// Moves `entity` and its `Children` subtree into loaded `scene_handle`.
+fn scene_move_entity(entity, scene_handle) {}
+fn session_set(key, val) {}
+fn session_get(key, default) {}
+fn session_has(key) {}
+fn session_remove(key) {}
+fn session_clear() {}
+fn scene_set_travel_param(key, val) {}
+fn scene_get_travel_param(key, default) {}
+// fn on_scene_unloading(self_ent, scene_handle, name) {}
+// fn on_scene_unloaded(self_ent, scene_handle, name) {}
+// fn on_awake(self_ent) {}
+// fn on_scene_loaded(self_ent, scene_handle, name, mode) {}
+// fn on_active_scene_changed(self_ent, prev_handle, new_handle) {}
+// fn on_scene_load_failed(self_ent, op_id, target, error_code) {}
 "#
 }

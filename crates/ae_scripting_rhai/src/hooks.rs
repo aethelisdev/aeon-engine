@@ -110,6 +110,12 @@ pub(crate) struct RhaiHookTable {
     pub ui_drag: NamedHook,
     pub ui_action: NamedHook,
     pub ui_list_bind: NamedHook,
+    pub awake: NamedHook,
+    pub scene_unloading: NamedHook,
+    pub scene_unloaded: NamedHook,
+    pub scene_loaded: NamedHook,
+    pub active_scene_changed: NamedHook,
+    pub scene_load_failed: NamedHook,
 }
 
 impl RhaiHookTable {
@@ -178,6 +184,20 @@ impl RhaiHookTable {
                 "on_ui_action" => table.ui_action.plain.record(arity),
                 "ae_on_ui_list_bind" => table.ui_list_bind.ae_prefixed.record(arity),
                 "on_ui_list_bind" => table.ui_list_bind.plain.record(arity),
+                "ae_on_awake" => table.awake.ae_prefixed.record(arity),
+                "on_awake" => table.awake.plain.record(arity),
+                "ae_on_scene_unloading" => table.scene_unloading.ae_prefixed.record(arity),
+                "on_scene_unloading" => table.scene_unloading.plain.record(arity),
+                "ae_on_scene_unloaded" => table.scene_unloaded.ae_prefixed.record(arity),
+                "on_scene_unloaded" => table.scene_unloaded.plain.record(arity),
+                "ae_on_scene_loaded" => table.scene_loaded.ae_prefixed.record(arity),
+                "on_scene_loaded" => table.scene_loaded.plain.record(arity),
+                "ae_on_active_scene_changed" => {
+                    table.active_scene_changed.ae_prefixed.record(arity);
+                }
+                "on_active_scene_changed" => table.active_scene_changed.plain.record(arity),
+                "ae_on_scene_load_failed" => table.scene_load_failed.ae_prefixed.record(arity),
+                "on_scene_load_failed" => table.scene_load_failed.plain.record(arity),
                 _ => {}
             }
         }

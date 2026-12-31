@@ -201,6 +201,10 @@ impl ScriptInstance for RhaiInstance {
         }
     }
 
+    fn wants_awake_hook(&self) -> bool {
+        self.hooks.awake.has_up_to(1)
+    }
+
     fn invoke_lifecycle(
         &mut self,
         phase: ScriptLifecyclePhase,
@@ -503,6 +507,15 @@ impl ScriptInstance for RhaiInstance {
         }
         if let Some(ui) = hook.downcast_ref::<ae_scripting::UiScriptEvent>() {
             return self.dispatch_ui_event(ui, ctx);
+        }
+        if hook
+            .downcast_ref::<ae_scripting::EntityAwakeEvent>()
+            .is_some()
+        {
+            return self.dispatch_entity_awake(ctx);
+        }
+        if let Some(scene) = hook.downcast_ref::<ae_scripting::SceneScriptEvent>() {
+            return self.dispatch_scene_event(scene, ctx);
         }
         let Some(event) = hook.downcast_ref::<AnimatorScriptEvent>() else {
             return Ok(());

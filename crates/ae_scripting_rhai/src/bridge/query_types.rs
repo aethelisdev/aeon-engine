@@ -8,6 +8,7 @@ use super::animator::RhaiAnimatorQuery;
 use super::physics_2d::RhaiPhysics2DQuery;
 use super::sprite::RhaiSpriteQuery;
 use super::ui::RhaiUiQuery;
+use crate::api::scene::RhaiSceneQuery;
 use crate::types::{BatchTransform, RhaiRaycastHit, RhaiRaycastHit2D};
 use ae_input::{KeyCode, MouseButton};
 use ae_plugin_api::{ScriptPropertyValue, SpriteDrawMode};
@@ -121,6 +122,8 @@ pub enum RhaiHostQuery {
     Line(crate::api::line::RhaiLineQuery),
     /// Routes query envelope onto [`RhaiUiQuery`].
     Ui(RhaiUiQuery),
+    /// Routes query or `op_id`-allocating transition request onto [`RhaiSceneQuery`].
+    Scene(RhaiSceneQuery),
 }
 
 /// Typed host response returned synchronously over the scoped query channel.
@@ -153,5 +156,6 @@ pub enum RhaiHostQueryResult {
     Raycast(RhaiRaycastHit),
     Raycast2D(RhaiRaycastHit2D),
     Property(Option<ScriptPropertyValue>),
+    OptSessionValue(Option<ae_scripting::SessionValue>),
     BatchTransforms(Vec<BatchTransform>),
 }

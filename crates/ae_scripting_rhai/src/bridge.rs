@@ -9,6 +9,7 @@ mod ops;
 mod physics_2d;
 mod query_exec;
 mod query_types;
+mod scene;
 mod sprite;
 mod ui;
 

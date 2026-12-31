@@ -13,6 +13,7 @@ pub mod bridge;
 mod hooks;
 pub mod instance;
 pub mod properties;
+mod scene_hooks;
 pub mod stub_gen;
 pub mod timers;
 pub mod types;

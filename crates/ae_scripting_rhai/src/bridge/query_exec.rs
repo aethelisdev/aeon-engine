@@ -9,6 +9,7 @@ use super::ops::{
     ActionQueryMode, RhaiCommandSink, RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult,
 };
 use super::physics_2d::resolve_p2d_query;
+use super::scene::resolve_scene_query;
 use super::sprite::resolve_sprite_query;
 use super::ui::resolve_ui_query;
 use crate::timers::{RhaiTimerAction, RhaiTimerTarget};
@@ -137,6 +138,23 @@ const LIVE_QUERY_IDENTIFIERS: &[&str] = &[
     "ui_widget_get_color",
     "ui_theme_get",
     "ui_locale_get",
+    "scene_load",
+    "scene_load_additive",
+    "scene_load_async",
+    "scene_load_via_transition",
+    "scene_reload",
+    "scene_unload",
+    "scene_op_progress",
+    "scene_op_state",
+    "scene_op_is_ready",
+    "scene_current_name",
+    "scene_current_path",
+    "scene_current_handle",
+    "scene_loaded_count",
+    "scene_is_loaded",
+    "session_get",
+    "session_has",
+    "scene_get_travel_param",
 ];
 
 /// Returns `true` when Rhai source `script_src` references any synchronous host query, spawn, or
@@ -611,5 +629,6 @@ fn execute_host_query(
                 resolve_ui_query(uq, ctx, None)
             }
         }
+        RhaiHostQuery::Scene(sq) => resolve_scene_query(sq, ctx),
     }
 }
