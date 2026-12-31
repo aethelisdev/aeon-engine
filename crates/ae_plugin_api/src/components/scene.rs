@@ -271,6 +271,16 @@ impl PersistAcrossScenes {
             self.source_guid = Some(entity_guid);
         }
     }
+
+    /// Preserves the live entity's runtime-only `source_guid` across deserialized component
+    /// updates (e.g. Inspector `PersistPolicy` edits or Undo/Redo) where `#[serde(skip)]` omits it.
+    pub fn preserve_source_guid_on_apply(prev: Option<&Self>, next: &mut Self) {
+        if next.source_guid.is_none()
+            && let Some(existing) = prev
+        {
+            next.source_guid = existing.source_guid;
+        }
+    }
 }
 
 /// Runtime-only single-source-of-truth component tagging which scene owns an entity.

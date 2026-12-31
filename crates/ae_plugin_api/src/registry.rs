@@ -227,9 +227,12 @@ pub fn register_engine_components(registry: &mut ComponentRegistry) {
     registry.register_with_default::<Animator>("Animator", Animator::default);
     registry.register_with_default::<ScriptStack>("ScriptStack", ScriptStack::default);
     registry.register_with_default::<ScriptTag>("ScriptTag", ScriptTag::default);
-    registry.register_with_default::<PersistAcrossScenes>(
-        "PersistAcrossScenes",
-        PersistAcrossScenes::default,
+    registry.register_handler(
+        TypedComponentHandler::<PersistAcrossScenes>::with_default(
+            "PersistAcrossScenes",
+            PersistAcrossScenes::default,
+        )
+        .with_on_apply(PersistAcrossScenes::preserve_source_guid_on_apply),
     );
 }
 
@@ -246,8 +249,36 @@ pub fn engine_component_registry() -> &'static ComponentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{EntityGuid, PersistAcrossScenes, PersistPolicy};
     use ae_ecs::World;
     use std::collections::HashSet;
+
+    #[test]
+    fn test_persist_across_scenes_on_apply_preserves_runtime_source_guid() {
+        let registry = engine_component_registry();
+        let handler = registry
+            .get_by_name("PersistAcrossScenes")
+            .expect("PersistAcrossScenes must be registered");
+        let mut world = World::new();
+        let guid = EntityGuid::from_raw(0x1234_5678_9ABC_DEF0);
+        let entity = world.spawn((PersistAcrossScenes {
+            policy: PersistPolicy::UniqueBySourceGuid,
+            source_guid: Some(guid),
+        },));
+
+        // Simulate Inspector/Undo postcard payload where #[serde(skip)] drops `source_guid`.
+        let edited = PersistAcrossScenes::allow_duplicate();
+        let bytes = postcard::to_stdvec(&edited).expect("serialize");
+        handler
+            .apply(&mut world, entity, &bytes)
+            .expect("apply should succeed");
+
+        let updated = world
+            .get_copied::<PersistAcrossScenes>(entity)
+            .expect("component must remain present");
+        assert_eq!(updated.policy, PersistPolicy::AllowDuplicateRemap);
+        assert_eq!(updated.source_guid, Some(guid));
+    }
 
     #[test]
     fn test_component_registry_add_default_and_remove() {
