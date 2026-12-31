@@ -610,11 +610,22 @@ mod tests {
         assert_eq!(physics.entity_to_body.len(), 2);
 
         let keep_handle = physics.entity_to_body[&e_keep];
+        let drop_handle = physics.entity_to_body[&e_drop];
+        let joint = rapier3d::prelude::FixedJointBuilder::new();
+        let joint_handle = physics
+            .impulse_joint_set
+            .insert(keep_handle, drop_handle, joint, true);
+        assert_eq!(physics.impulse_joint_set.len(), 1);
+
         assert_eq!(physics.remove_despawned_entities(&[e_drop]), 1);
         assert_eq!(physics.remove_despawned_entities(&[e_drop]), 0);
         assert_eq!(physics.entity_to_body.len(), 1);
         assert_eq!(physics.entity_to_body[&e_keep], keep_handle);
         assert!(physics.rigid_body_set.get(keep_handle).is_some());
+        assert!(
+            physics.impulse_joint_set.get(joint_handle).is_none(),
+            "cross-scene 3D impulse joint attached to removed body must be cleaned up"
+        );
         assert!(!physics.entity_to_collider_scale.contains_key(&e_drop));
         assert_eq!(physics.remove_despawned_entities(&[]), 0);
 
