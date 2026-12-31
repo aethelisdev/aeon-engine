@@ -41,6 +41,24 @@ pub struct StagingAssetPins {
     shader_set: HashSet<AssetHandle>,
 }
 
+fn resolve_live_path_handle(
+    path_map: &std::collections::HashMap<std::path::PathBuf, AssetHandle>,
+    raw: &str,
+) -> Option<AssetHandle> {
+    if let Ok(clean) = sanitize_virtual_path(raw)
+        && let Some(&handle) = path_map.get(&clean)
+    {
+        return Some(handle);
+    }
+    // Fallback for assets loaded directly from disk using canonicalized absolute OS paths.
+    if let Ok(canonical) = std::fs::canonicalize(raw)
+        && let Some(&handle) = path_map.get(&canonical)
+    {
+        return Some(handle);
+    }
+    None
+}
+
 impl StagingAssetPins {
     /// Creates an empty pin container.
     #[must_use]
@@ -94,24 +112,21 @@ impl StagingAssetPins {
     ) -> usize {
         let mut pinned = 0usize;
         for raw in reused_models {
-            if let Ok(clean) = sanitize_virtual_path(raw)
-                && let Some(&handle) = assets.model_path_map.get(&clean)
+            if let Some(handle) = resolve_live_path_handle(&assets.model_path_map, raw)
                 && self.pin_model(assets, handle)
             {
                 pinned += 1;
             }
         }
         for raw in reused_textures {
-            if let Ok(clean) = sanitize_virtual_path(raw)
-                && let Some(&handle) = assets.texture_path_map.get(&clean)
+            if let Some(handle) = resolve_live_path_handle(&assets.texture_path_map, raw)
                 && self.pin_texture(assets, handle)
             {
                 pinned += 1;
             }
         }
         for raw in reused_shaders {
-            if let Ok(clean) = sanitize_virtual_path(raw)
-                && let Some(&handle) = assets.shader_path_map.get(&clean)
+            if let Some(handle) = resolve_live_path_handle(&assets.shader_path_map, raw)
                 && self.pin_shader(assets, handle)
             {
                 pinned += 1;
@@ -260,6 +275,13 @@ impl StagedGpuUploadQueue {
         &self.failed_assets
     }
 
+    /// Returns cumulative non-fatal asset decode and upload errors (including pre-populated
+    /// decode failures moved from `DecodedScenePayload`).
+    #[must_use]
+    pub fn total_failed_count(&self) -> usize {
+        self.failed_assets.len()
+    }
+
     /// Drops all pending uploads immediately (used on cancel or `last-Single-wins` preemption).
     pub fn cancel(&mut self) {
         self.models.clear();
@@ -291,11 +313,13 @@ impl StagedGpuUploadQueue {
 
         while let Some(model) = self.models.pop_front() {
             let label = model.virtual_path.clone();
-            if let Err(err) = upload_model(ctx, model) {
-                failed_count += 1;
-                self.failed_assets.push((label, err));
+            match upload_model(ctx, model) {
+                Ok(()) => uploaded_models += 1,
+                Err(err) => {
+                    failed_count += 1;
+                    self.failed_assets.push((label, err));
+                }
             }
-            uploaded_models += 1;
             buf_tex_this_frame += 1;
             self.uploaded_items += 1;
             if buf_tex_this_frame >= 1 && start.elapsed() >= self.buffer_texture_budget {
@@ -306,11 +330,13 @@ impl StagedGpuUploadQueue {
         if buf_tex_this_frame == 0 || start.elapsed() < self.buffer_texture_budget {
             while let Some(texture) = self.textures.pop_front() {
                 let label = texture.virtual_path.clone();
-                if let Err(err) = upload_texture(ctx, texture) {
-                    failed_count += 1;
-                    self.failed_assets.push((label, err));
+                match upload_texture(ctx, texture) {
+                    Ok(()) => uploaded_textures += 1,
+                    Err(err) => {
+                        failed_count += 1;
+                        self.failed_assets.push((label, err));
+                    }
                 }
-                uploaded_textures += 1;
                 buf_tex_this_frame += 1;
                 self.uploaded_items += 1;
                 if buf_tex_this_frame >= 1 && start.elapsed() >= self.buffer_texture_budget {
@@ -324,11 +350,13 @@ impl StagedGpuUploadQueue {
                 break;
             };
             let label = shader.virtual_path.clone();
-            if let Err(err) = upload_shader(ctx, shader) {
-                failed_count += 1;
-                self.failed_assets.push((label, err));
+            match upload_shader(ctx, shader) {
+                Ok(()) => uploaded_shaders += 1,
+                Err(err) => {
+                    failed_count += 1;
+                    self.failed_assets.push((label, err));
+                }
             }
-            uploaded_shaders += 1;
             self.uploaded_items += 1;
         }
 
@@ -398,10 +426,8 @@ impl StagedGpuUploadQueue {
                 Ok(())
             },
             |assets, shader| {
-                if assets
-                    .shader_path_map
-                    .get(&shader.clean_key)
-                    .is_some_and(|&h| assets.shaders.get(h).is_some())
+                if resolve_live_path_handle(&assets.shader_path_map, &shader.virtual_path)
+                    .is_some_and(|h| assets.shaders.get(h).is_some())
                 {
                     return Ok(());
                 }
@@ -409,15 +435,17 @@ impl StagedGpuUploadQueue {
                     .clean_key
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("unnamed_shader");
-                let handle = render_state.load_shader_from_memory(
-                    assets,
-                    file_name,
-                    &shader.source,
-                    Some(&shader.virtual_path),
-                )?;
-                assets.shader_path_map.insert(shader.clean_key, handle);
-                Ok(())
+                    .unwrap_or("unnamed_shader")
+                    .to_string();
+                render_state
+                    .load_shader_from_memory_with_key(
+                        assets,
+                        &file_name,
+                        &shader.source,
+                        Some(&shader.virtual_path),
+                        Some(shader.clean_key),
+                    )
+                    .map(|_| ())
             },
         )
     }
@@ -500,19 +528,24 @@ mod tests {
 
         let r3 = queue.step_with(|_| Ok(()), |_| Ok(()), |_| Err("syntax error".to_string()));
         assert_eq!(r3.uploaded_textures, 0);
-        assert_eq!(r3.uploaded_shaders, 1);
+        assert_eq!(r3.uploaded_shaders, 0);
         assert_eq!(r3.failed_count, 1);
         assert!(r3.complete);
         assert!((r3.progress - 0.98).abs() < 1e-5);
         assert_eq!(queue.failed_assets().len(), 1);
+        assert_eq!(queue.total_failed_count(), 1);
     }
 
     #[test]
     fn test_upload_queue_negative_nan_budget_empty_payload_and_cancel() {
         let mut empty = empty_payload();
+        empty
+            .failed_assets
+            .push(("pre.wgsl".to_string(), "decode error".to_string()));
         let empty_q = StagedGpuUploadQueue::from_payload(&mut empty, f32::NAN, 1);
         assert!(empty_q.is_complete());
         assert!((empty_q.progress() - 0.98).abs() < 1e-5);
+        assert_eq!(empty_q.total_failed_count(), 1);
 
         let mut payload = empty_payload();
         payload.decoded_shaders = vec![make_shader("a.wgsl"), make_shader("b.wgsl")];
@@ -537,5 +570,28 @@ mod tests {
         assert!(pins.is_empty());
         pins.release_all(&mut assets);
         assert!(pins.is_empty());
+    }
+
+    #[test]
+    fn test_resolve_live_path_handle_matches_vfs_and_canonical_os_keys() {
+        let mut pool = ae_renderer::asset::AssetStorage::<()>::new();
+        let vfs_h = pool.insert(());
+        let os_h = pool.insert(());
+        let mut map = std::collections::HashMap::new();
+        map.insert(PathBuf::from("assets/models/hero.glb"), vfs_h);
+
+        assert_eq!(
+            resolve_live_path_handle(&map, "./assets/models/hero.glb"),
+            Some(vfs_h)
+        );
+        assert_eq!(resolve_live_path_handle(&map, "../escape.glb"), None);
+
+        let existing = std::env::current_exe().expect("current exe path");
+        let canonical = std::fs::canonicalize(&existing).expect("canonicalize exe");
+        map.insert(canonical, os_h);
+        assert_eq!(
+            resolve_live_path_handle(&map, &existing.to_string_lossy()),
+            Some(os_h)
+        );
     }
 }
