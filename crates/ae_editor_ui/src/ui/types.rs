@@ -177,6 +177,8 @@ pub enum EngineUiAction {
     LoadScene,
     SaveSceneToPath(std::path::PathBuf),
     LoadSceneFromPath(std::path::PathBuf),
+    /// Clears the per-project `File -> Open Recent Scene` history list.
+    ClearRecentScenes,
     SaveEntityAsPrefab(ae_ecs::Entity, std::path::PathBuf),
     OpenLoadPrefabDialog,
     InstantiatePrefab(std::path::PathBuf),

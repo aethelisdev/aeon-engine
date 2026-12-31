@@ -54,7 +54,7 @@ pub const VIEW_PANEL_IDS: [PanelId; 9] = [
 /// needed to keep menubar checkmarks, enabled states, and mode-aware spawn lists
 /// synchronized with authoritative engine state without mutating panel stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TopMenuBarState {
+pub struct TopMenuBarState<'a> {
     /// Active visibility bitmask corresponding to [`VIEW_PANEL_IDS`].
     pub view_panel_mask: u64,
     /// `true` when editor undo history is non-empty.
@@ -85,9 +85,11 @@ pub struct TopMenuBarState {
     pub ui_scale_percent: u32,
     /// Live script compilation badge and Play pause/step indicator state.
     pub scripting_status: EditorScriptingStatus,
+    /// Per-project recent scenes shown under `File -> Open Recent Scene`.
+    pub recent_scenes: &'a [ae_editor::recent_scenes::RecentSceneEntry],
 }
 
-impl Default for TopMenuBarState {
+impl Default for TopMenuBarState<'_> {
     fn default() -> Self {
         Self {
             view_panel_mask: 0,
@@ -105,6 +107,7 @@ impl Default for TopMenuBarState {
             is_lit_shading: true,
             ui_scale_percent: 100,
             scripting_status: EditorScriptingStatus::default(),
+            recent_scenes: &[],
         }
     }
 }
@@ -116,7 +119,7 @@ impl Default for TopMenuBarState {
 pub fn build_top_menu_bar(
     scope: &mut UiScope<'_>,
     screen_width: f32,
-    state: TopMenuBarState,
+    state: TopMenuBarState<'_>,
     action_bus: &mut irisui::workbench::ActionBus<EngineUiAction>,
 ) -> Option<UiTag> {
     (
@@ -159,7 +162,7 @@ pub fn render_about_modal_if_active(scope: &mut UiScope<'_>) {
 /// `File`, `Edit`, `View`, `Entity`, `Window`, and `Help`.
 #[must_use]
 pub fn build_workbench_menubar_descriptor(
-    state: TopMenuBarState,
+    state: TopMenuBarState<'_>,
 ) -> MenuBarDescriptor<EngineUiAction> {
     attach_right_controls(
         MenuBarDescriptor::new()
@@ -169,7 +172,7 @@ pub fn build_workbench_menubar_descriptor(
                 Color::WHITE,
                 28.0,
             ))
-            .with_menu(file_menu_descriptor())
+            .with_menu(file_menu_descriptor(state.recent_scenes))
             .with_menu(edit_menu_descriptor(
                 state.can_undo,
                 state.can_redo,

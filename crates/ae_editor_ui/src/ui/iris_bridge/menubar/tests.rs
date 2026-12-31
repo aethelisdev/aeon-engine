@@ -12,7 +12,7 @@ use crate::ui::types::EngineUiAction;
 use ae_plugin_api::Shape;
 use irisui::prelude::*;
 
-fn default_state() -> TopMenuBarState {
+fn default_state() -> TopMenuBarState<'static> {
     let dock_state = crate::ui::panel_layout::create_default_dock_state();
     TopMenuBarState {
         view_panel_mask: dock_state.tab_visibility_mask(&VIEW_PANEL_IDS),
@@ -26,7 +26,7 @@ fn default_state() -> TopMenuBarState {
 fn click_menu_item(
     menu_title: &str,
     item_label: &str,
-    state: TopMenuBarState,
+    state: TopMenuBarState<'_>,
 ) -> (Option<UiTag>, Vec<EngineUiAction>, UiTree) {
     let mut tree = UiTree::new();
     let root = tree.create_root().expect("Root node creation must succeed");
@@ -142,6 +142,132 @@ fn test_top_menu_bar_button_widths_and_gaps() {
             rect.width
         );
     }
+}
+
+#[test]
+fn test_file_open_recent_scene_submenu_opens_and_emits_load_action() {
+    let valid_path = std::path::PathBuf::from("/proj/Worlds/Episode1/world.aeworld");
+    let recent = vec![
+        ae_editor::recent_scenes::RecentSceneEntry {
+            name: "Episode1".to_owned(),
+            folder_label: "Worlds".to_owned(),
+            path: valid_path.clone(),
+            exists: true,
+            menu_label: "Episode1 (from Worlds)".to_owned(),
+        },
+        ae_editor::recent_scenes::RecentSceneEntry {
+            name: "OldScene".to_owned(),
+            folder_label: "Worlds".to_owned(),
+            path: std::path::PathBuf::from("/proj/Worlds/OldScene.aeworld"),
+            exists: false,
+            menu_label: "Missing or broken path (/proj/Worlds/OldScene.aeworld)".to_owned(),
+        },
+    ];
+    let state = TopMenuBarState {
+        recent_scenes: &recent,
+        ..default_state()
+    };
+
+    let mut tree = UiTree::new();
+    let mut bus = irisui::workbench::ActionBus::new();
+    let file_tag = UiTag::from_str("File");
+    let sub_tag = file_tag.child("Open Recent Scene");
+    let ep1_tag = sub_tag.child("Episode1 (from Worlds)");
+    tree.active_menu_bar_tag = Some(file_tag.raw());
+    tree.event_state.frame_clicked_tag = Some(sub_tag.raw());
+    let root = tree.create_root().expect("root");
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        let _ = build_top_menu_bar(&mut scope, 1920.0, state, &mut bus);
+    }
+
+    let mut found_missing = false;
+    let mut found_ep1 = false;
+    for (_id, node) in tree.iter() {
+        if let Some(txt) = node.text.as_deref() {
+            if txt == "Episode1 (from Worlds)" {
+                found_ep1 = true;
+            } else if txt.starts_with("Missing or broken path (") {
+                found_missing = true;
+            }
+        }
+    }
+    assert!(found_ep1, "Valid recent scene item must appear in submenu");
+    assert!(
+        found_missing,
+        "Missing recent scene item must appear disabled with warning label"
+    );
+    let parent_rect = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("DropdownMenu"))
+        .map(|(_, n)| n.computed_rect)
+        .expect("DropdownMenu rect");
+    let sub_rect = tree
+        .iter()
+        .find(|(_, n)| n.name.as_deref() == Some("MenuBarSubmenuPopup"))
+        .map(|(_, n)| n.computed_rect)
+        .expect("MenuBarSubmenuPopup rect");
+    assert!(
+        sub_rect.x >= parent_rect.right(),
+        "Submenu (x={}) must open to the right of File dropdown (right={})",
+        sub_rect.x,
+        parent_rect.right()
+    );
+    assert!(
+        sub_rect.width >= 250.0,
+        "Submenu width ({}) must match parent dropdown width",
+        sub_rect.width
+    );
+    assert!(
+        sub_rect.y >= 60.0,
+        "Submenu y ({}) must align with Open Recent Scene row, not y=6",
+        sub_rect.y
+    );
+
+    // Click the valid recent scene item and verify LoadSceneFromPath is emitted and menu closes.
+    let mut tree2 = UiTree::new();
+    tree2.active_menu_bar_tag = Some(file_tag.raw());
+    tree2.set_active_submenu(
+        irisui::widgets::declarative::types::hash_label("DropdownMenu"),
+        sub_tag.raw(),
+    );
+    tree2.event_state.frame_clicked_tag = Some(ep1_tag.raw());
+    let root2 = tree2.create_root().expect("root2");
+    {
+        let mut scope = UiScope::new(&mut tree2, root2);
+        let _ = build_top_menu_bar(&mut scope, 1920.0, state, &mut bus);
+    }
+    assert!(
+        matches!(
+            bus.drain().next(),
+            Some(EngineUiAction::LoadSceneFromPath(ref p)) if p == &valid_path
+        ),
+        "Clicking valid recent scene must emit LoadSceneFromPath"
+    );
+    assert_eq!(
+        tree2.active_menu_bar_tag, None,
+        "Selecting a recent scene must close the menu bar dropdown"
+    );
+
+    // Clicking Clear Recent Scenes emits ClearRecentScenes.
+    let mut tree3 = UiTree::new();
+    let mut bus3 = irisui::workbench::ActionBus::new();
+    let clear_tag = sub_tag.child("Clear Recent Scenes");
+    tree3.active_menu_bar_tag = Some(file_tag.raw());
+    tree3.set_active_submenu(
+        irisui::widgets::declarative::types::hash_label("DropdownMenu"),
+        sub_tag.raw(),
+    );
+    tree3.event_state.frame_clicked_tag = Some(clear_tag.raw());
+    let root3 = tree3.create_root().expect("root3");
+    {
+        let mut scope = UiScope::new(&mut tree3, root3);
+        let _ = build_top_menu_bar(&mut scope, 1920.0, state, &mut bus3);
+    }
+    assert!(matches!(
+        bus3.drain().next(),
+        Some(EngineUiAction::ClearRecentScenes)
+    ));
 }
 
 #[test]

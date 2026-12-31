@@ -15,13 +15,15 @@ use crate::ui::iris_bridge::icons::{
     ICON_FOLDER, ICON_FOLDER_OPEN, ICON_HELP, ICON_IMAGE, ICON_INFO_PANEL, ICON_KEYBOARD,
     ICON_LINK, ICON_PACKAGE, ICON_POWER, ICON_REDO, ICON_REFRESH, ICON_RUNNER, ICON_SAVE,
     ICON_SET_SQUARE, ICON_SLIDERS, ICON_SPHERE, ICON_TEXT, ICON_TORUS, ICON_TRASH, ICON_UNDO,
+    ICON_WARNING,
 };
 use crate::ui::panel_layout::PanelId;
 use crate::ui::types::EngineUiAction;
+use ae_editor::recent_scenes::RecentSceneEntry;
 use ae_plugin_api::Shape;
 use ae_renderer::graphics_settings::PbrDebugView;
-use irisui::prelude::UiIcon;
-use irisui::workbench::MenuSectionDescriptor;
+use irisui::prelude::{UiIcon, UiTag};
+use irisui::workbench::{MenuItemDescriptor, MenuSectionDescriptor};
 
 /// Sidebar tab index for the `Keymap` section in both 2D and 3D Preferences layouts.
 const PREFERENCES_KEYMAP_TAB: u8 = 4;
@@ -54,8 +56,50 @@ const VIEW_PANELS: [(PanelId, &str); 9] = [
     (PanelId::UiDesigner, "UI Designer"),
 ];
 
+fn recent_scene_submenu_items(
+    recent_scenes: &[RecentSceneEntry],
+) -> Vec<MenuItemDescriptor<EngineUiAction>> {
+    if recent_scenes.is_empty() {
+        return vec![MenuItemDescriptor::disabled(
+            None,
+            "No Recent Scenes",
+            None::<&str>,
+        )];
+    }
+    recent_scenes
+        .iter()
+        .map(|entry| {
+            if entry.exists {
+                MenuItemDescriptor::command_full(
+                    UiIcon::Atlas(ICON_FOLDER_OPEN),
+                    &entry.menu_label,
+                    None::<&str>,
+                    EngineUiAction::LoadSceneFromPath(entry.path.clone()),
+                )
+            } else {
+                MenuItemDescriptor::disabled(
+                    Some(UiIcon::Atlas(ICON_WARNING)),
+                    &entry.menu_label,
+                    None::<&str>,
+                )
+            }
+        })
+        .chain([
+            MenuItemDescriptor::separator(),
+            MenuItemDescriptor::command_full(
+                UiIcon::Atlas(ICON_TRASH),
+                "Clear Recent Scenes",
+                None::<&str>,
+                EngineUiAction::ClearRecentScenes,
+            ),
+        ])
+        .collect()
+}
+
 /// Constructs the declarative `File` menu section descriptor.
-pub(super) fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
+pub(super) fn file_menu_descriptor(
+    recent_scenes: &[RecentSceneEntry],
+) -> MenuSectionDescriptor<EngineUiAction> {
     MenuSectionDescriptor::titled("File")
         .with_disabled(
             Some(UiIcon::Atlas(ICON_FILE_NEW)),
@@ -68,6 +112,12 @@ pub(super) fn file_menu_descriptor() -> MenuSectionDescriptor<EngineUiAction> {
             Some("Ctrl O"),
             EngineUiAction::OpenLoadSceneDialog,
         )
+        .with_item(MenuItemDescriptor::submenu_with_icon(
+            Some(UiIcon::Atlas(ICON_FOLDER)),
+            "Open Recent Scene",
+            UiTag::from_str("File").child("Open Recent Scene"),
+            recent_scene_submenu_items(recent_scenes),
+        ))
         .with_command_with_icon(
             UiIcon::Atlas(ICON_CUBE),
             "Import Model...",
@@ -139,7 +189,7 @@ pub(super) fn edit_menu_descriptor(
 /// Constructs the declarative `View` menu containing viewport overlays, camera/gizmo toggles,
 /// and UI zoom controls (panel visibility toggles live exclusively under `Window`).
 pub(super) fn view_menu_descriptor(
-    state: TopMenuBarState,
+    state: TopMenuBarState<'_>,
 ) -> MenuSectionDescriptor<EngineUiAction> {
     attach_ui_scale_items(
         attach_mode_view_items(
@@ -336,7 +386,7 @@ fn attach_delete_action(
 
 fn attach_mode_view_items(
     menu: MenuSectionDescriptor<EngineUiAction>,
-    state: TopMenuBarState,
+    state: TopMenuBarState<'_>,
 ) -> MenuSectionDescriptor<EngineUiAction> {
     if state.is_2d_mode {
         menu.with_toggle_check(

@@ -428,6 +428,18 @@ fn scene_header_spec<'a>(
     }
 }
 
+fn draw_group_if_nonempty(
+    col: &mut UiScope<'_>,
+    spec: GroupHeaderSpec<'_>,
+    roots: &[ae_ecs::Entity],
+    ctx: &mut GroupDrawCtx<'_>,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    if !roots.is_empty() {
+        render_collapsible_group(col, spec, roots, ctx, action_bus);
+    }
+}
+
 fn render_all_groups(
     col: &mut UiScope<'_>,
     world: &ae_ecs::World,
@@ -457,56 +469,52 @@ fn render_all_groups(
             action_bus,
         );
     }
-    if !scratch.unlisted.is_empty() {
-        render_collapsible_group(
-            col,
-            GroupHeaderSpec {
-                key: UNLISTED_GROUP_KEY,
-                name: "HierarchySceneGroupUnlisted",
-                icon_uv: ICON_LAYERS,
-                accent: Color::rgba(0.85, 0.62, 0.45, 1.0),
-                title: "Unlisted",
-                count: scratch.unlisted.len(),
-                badge: None,
-                is_collapsed: collapsed.contains(&UNLISTED_GROUP_KEY),
-            },
-            &scratch.unlisted,
-            &mut GroupDrawCtx {
-                world,
-                selected_entity,
-                collapsed,
-                visited: &mut scratch.dfs_stack,
-                tree_rows: &mut scratch.tree_rows,
-                next_row_idx: &mut scratch.next_row_idx,
-            },
-            action_bus,
-        );
-    }
-    if !scratch.persistent.is_empty() {
-        render_collapsible_group(
-            col,
-            GroupHeaderSpec {
-                key: PERSISTENT_GROUP_KEY,
-                name: "HierarchySceneGroupPersistent",
-                icon_uv: ICON_PIN,
-                accent: Color::rgba(0.98, 0.72, 0.16, 1.0),
-                title: "Persistent",
-                count: scratch.persistent.len(),
-                badge: None,
-                is_collapsed: collapsed.contains(&PERSISTENT_GROUP_KEY),
-            },
-            &scratch.persistent,
-            &mut GroupDrawCtx {
-                world,
-                selected_entity,
-                collapsed,
-                visited: &mut scratch.dfs_stack,
-                tree_rows: &mut scratch.tree_rows,
-                next_row_idx: &mut scratch.next_row_idx,
-            },
-            action_bus,
-        );
-    }
+    draw_group_if_nonempty(
+        col,
+        GroupHeaderSpec {
+            key: UNLISTED_GROUP_KEY,
+            name: "HierarchySceneGroupUnlisted",
+            icon_uv: ICON_LAYERS,
+            accent: Color::rgba(0.85, 0.62, 0.45, 1.0),
+            title: "Unlisted",
+            count: scratch.unlisted.len(),
+            badge: None,
+            is_collapsed: collapsed.contains(&UNLISTED_GROUP_KEY),
+        },
+        &scratch.unlisted,
+        &mut GroupDrawCtx {
+            world,
+            selected_entity,
+            collapsed,
+            visited: &mut scratch.dfs_stack,
+            tree_rows: &mut scratch.tree_rows,
+            next_row_idx: &mut scratch.next_row_idx,
+        },
+        action_bus,
+    );
+    draw_group_if_nonempty(
+        col,
+        GroupHeaderSpec {
+            key: PERSISTENT_GROUP_KEY,
+            name: "HierarchySceneGroupPersistent",
+            icon_uv: ICON_PIN,
+            accent: Color::rgba(0.98, 0.72, 0.16, 1.0),
+            title: "Persistent",
+            count: scratch.persistent.len(),
+            badge: None,
+            is_collapsed: collapsed.contains(&PERSISTENT_GROUP_KEY),
+        },
+        &scratch.persistent,
+        &mut GroupDrawCtx {
+            world,
+            selected_entity,
+            collapsed,
+            visited: &mut scratch.dfs_stack,
+            tree_rows: &mut scratch.tree_rows,
+            next_row_idx: &mut scratch.next_row_idx,
+        },
+        action_bus,
+    );
 }
 
 /// Parameters controlling Play-mode grouped Hierarchy rendering.

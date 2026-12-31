@@ -77,6 +77,7 @@ fn draw_editor_chrome<'frame>(
                     == ae_renderer::graphics_settings::PbrDebugView::Lit,
             ui_scale_percent: (ctx.zoom_factor * 100.0).round().clamp(60.0, 200.0) as u32,
             scripting_status: ctx.data.scripting.status,
+            recent_scenes: ctx.data.editor_state.recent_scenes.entries(),
         },
         ctx.action_bus,
     );
