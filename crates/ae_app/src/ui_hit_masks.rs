@@ -237,9 +237,34 @@ pub fn resolve_localized_sprite_id(
     base_sprite_id
 }
 
+/// Computes a deterministic, allocation-free digest over all live `AssetManager` texture handles
+/// and upload revisions so [`sync_ui_textures_and_sprite_guids`] skips string path hashing on
+/// steady-state frames.
+#[cfg(feature = "rendering")]
+fn texture_registry_sync_digest(asset_manager: &ae_renderer::asset::AssetManager) -> u64 {
+    let mut count = 0_u64;
+    let mut sum = 0_u64;
+    let mut xor = 0_u64;
+    for &handle in asset_manager.texture_path_map.values() {
+        let Some(tex) = asset_manager.textures.get(handle) else {
+            continue;
+        };
+        let key_bits = handle.as_ffi_u64();
+        let mut h = key_bits ^ tex.revision.rotate_left(17);
+        h = h.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        sum = sum.wrapping_add(h);
+        xor ^= h.rotate_left(23);
+        count = count.wrapping_add(1);
+    }
+    count.wrapping_mul(0xbf58_476d_1ce4_e5b9).wrapping_add(sum) ^ xor
+}
+
 /// Registers loaded `AssetManager` textures onto `ui_pass` (`register_texture_view` +
 /// `register_sprite_asset_guid`) so `UiImage::sprite_id` values derived from texture [`AssetGuid`]
 /// render directly and match preloaded offline `.hitmask` blobs.
+///
+/// Uses an allocation-free handle/revision digest so steady-state Play frames perform zero path
+/// string conversions when no texture was added, removed, or reloaded.
 #[cfg(feature = "rendering")]
 pub fn sync_ui_textures_and_sprite_guids(
     device: &wgpu::Device,
@@ -247,6 +272,10 @@ pub fn sync_ui_textures_and_sprite_guids(
     vfs: Option<&dyn VfsProvider>,
     ui_pass: &mut ae_ui::UnifiedRuntimeUiPass,
 ) -> usize {
+    let digest = texture_registry_sync_digest(asset_manager);
+    if !ui_pass.mark_texture_revision_if_changed(u64::MAX, digest) {
+        return 0;
+    }
     let mut registered = 0_usize;
     for (path, &handle) in &asset_manager.texture_path_map {
         let Some(tex) = asset_manager.textures.get(handle) else {
