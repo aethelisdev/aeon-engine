@@ -145,7 +145,7 @@ pub fn sync_runtime_ui_frame(
         ae_plugin_api::UiRect::new(0.0, 0.0, logical_size.0, logical_size.1),
     );
     if !asset_manager.texture_path_map.is_empty() {
-        let vfs_ref = sim.streaming.as_ref().map(|s| s.vfs().as_ref());
+        let vfs_ref = sim.active_vfs().map(|v| v.as_ref());
         let _ = ae_app::sync_ui_textures_and_sprite_guids(
             device,
             asset_manager,
@@ -195,7 +195,7 @@ pub fn load_runtime_ui_vfs_metadata(
     gpu: (&wgpu::Device, &wgpu::Queue),
     ui_a11y: &mut ae_app::UiAccessibilityHost,
 ) -> Option<ae_ui::core::UiAccessibilitySettings> {
-    let vfs = sim.streaming.as_ref().map(|s| Arc::clone(s.vfs()))?;
+    let vfs = sim.active_vfs().map(Arc::clone)?;
     let mask_report = ae_app::load_hit_masks_from_vfs(
         vfs.as_ref(),
         hud_overlay.unified_ui_mut().alpha_masks_mut(),
@@ -232,12 +232,59 @@ pub fn load_runtime_ui_vfs_metadata(
 pub struct LoadedRuntimeWorld {
     /// Persistent [`EntityGuid`] identifying the loaded `.aeworld` manifest.
     pub world_guid: EntityGuid,
+    /// Sanitized VFS-relative path to the active `.aeworld` manifest.
+    pub world_path: String,
     /// `true` when the archive targets 2D orthographic gameplay.
     pub is_2d: bool,
+    /// `true` when backed by spatial `cells/*.aechunk` streaming.
+    pub is_partitioned: bool,
     /// Partition cell size in world units.
     pub cell_size: f32,
     /// Directory where runtime `slot_<n>.aesave` files are persisted.
     pub save_games_dir: PathBuf,
+}
+
+/// Flushes runtime scene transitions at frame end and synchronizes `world_info`, `hud_overlay`,
+/// and accessibility metadata whenever a scene activates or unloads.
+///
+/// Returns `true` when active scene metadata changed and the caller should reconcile OS cursor
+/// lock state.
+pub fn flush_and_sync_runtime_scene(
+    core: &mut ae_app::CoreWorld,
+    render: &mut ae_app::RenderHost,
+    sim: &mut ae_app::SimulationHost,
+    hud_overlay: &mut ae_ui::RuntimeHudOverlay,
+    ui_a11y: &mut ae_app::UiAccessibilityHost,
+    world_info: &mut LoadedRuntimeWorld,
+) -> bool {
+    let report = sim.step_scene_transitions(core, render);
+    if report.scenes_activated == 0 && report.scenes_unloaded == 0 {
+        return false;
+    }
+    if let Some(info) = sim
+        .scene_manager
+        .scene_info(sim.scene_manager.active_scene())
+    {
+        world_info.world_guid = info.world_guid;
+        world_info.world_path = info.path.clone();
+        world_info.is_2d = info.is_2d;
+        world_info.is_partitioned = info.is_partitioned;
+        world_info.cell_size = info.cell_size;
+        core.active_world_guid = info.world_guid;
+    }
+    hud_overlay
+        .unified_ui_mut()
+        .clear_external_surfaces(&render.render_state.device);
+    if let Some(a11y) = load_runtime_ui_vfs_metadata(
+        hud_overlay,
+        sim,
+        &mut core.world,
+        (&render.render_state.device, &render.render_state.queue),
+        ui_a11y,
+    ) {
+        core.resources.insert(a11y);
+    }
+    true
 }
 
 /// Discovers the highest-priority runtime [`VfsProvider`] (`--pak`, adjacent `game.aepak`,
@@ -424,12 +471,39 @@ pub fn load_world_into_runtime(
     Ok((
         LoadedRuntimeWorld {
             world_guid,
+            world_path: world_virtual_path.replace('\\', "/"),
             is_2d,
+            is_partitioned,
             cell_size,
             save_games_dir,
         },
         streaming,
     ))
+}
+
+/// Binds the optional `AETP` live-push TCP receiver from `args`, logging and continuing without
+/// live push when disabled or when binding fails.
+#[must_use]
+pub fn bind_live_push_receiver(
+    args: &RuntimeLaunchArgs,
+) -> Option<crate::live_push::TcpLivePushReceiver> {
+    if args.disable_live_push {
+        return None;
+    }
+    let bind_addr = args
+        .live_push_addr
+        .clone()
+        .unwrap_or_else(|| format!("127.0.0.1:{}", crate::live_push::DEFAULT_LIVE_PUSH_PORT));
+    match crate::live_push::TcpLivePushReceiver::bind(&bind_addr) {
+        Ok(rx) => {
+            log::info!("AETP live-push receiver listening on {}", rx.local_addr());
+            Some(rx)
+        }
+        Err(err) => {
+            log::warn!("AETP live-push listener disabled on {bind_addr}: {err}");
+            None
+        }
+    }
 }
 
 /// Ensures unused manifest constant stays referenced when inspecting default world paths.
@@ -533,5 +607,39 @@ mod tests {
             ..RuntimeLaunchArgs::default()
         };
         assert!(discover_vfs_and_entry(&bad_args, None).is_err());
+    }
+
+    #[test]
+    fn test_manifest_scenes_and_transition_scene_decode_from_pak_vfs() {
+        let mut builder = PakBuilder::new();
+        let proj = serde_json::json!({
+            "name": "MultiScenePak",
+            "entry_scene": "Worlds/Menu/world.aeworld",
+            "transition_scene": "Worlds/Loading/world.aeworld",
+            "scenes": [
+                { "name": "Menu", "path": "Worlds/Menu/world.aeworld", "build_index": 0 },
+                { "name": "Stage1", "path": "Worlds/Stage1/world.aeworld", "build_index": 1 }
+            ]
+        });
+        builder.add_asset(
+            "aeon_project.json",
+            AssetKind::Unknown,
+            PakCodec::Raw,
+            serde_json::to_vec(&proj).expect("encode proj"),
+        );
+        let pak = PakMemoryVfsProvider::from_bytes(builder.build_to_vec().expect("build pak"))
+            .expect("mount pak");
+        let raw = pak.read_bytes("aeon_project.json").expect("read manifest");
+        let manifest =
+            ae_world::ProjectSceneManifest::from_json_bytes(&raw).expect("parse manifest");
+        assert_eq!(
+            manifest.transition_scene.as_deref(),
+            Some("Worlds/Loading/world.aeworld")
+        );
+        assert_eq!(manifest.scenes.len(), 2);
+        let resolved = manifest
+            .resolve_target(&ae_world::SceneTarget::ByBuildIndex(1))
+            .expect("resolve stage1");
+        assert_eq!(resolved.path, "Worlds/Stage1/world.aeworld");
     }
 }

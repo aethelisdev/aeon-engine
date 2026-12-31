@@ -63,6 +63,30 @@ impl RuntimePlatformState {
         }
     }
 
+    /// Constructs platform UI tracking state for `profile`, applies default foldable hinge
+    /// metrics when `profile == Foldable`, and registers the primary window surface.
+    #[must_use]
+    pub fn new_for_window(
+        profile: PlatformUiProfile,
+        window_id: u64,
+        physical_size: [u32; 2],
+        scale_factor: f32,
+    ) -> Self {
+        let mut state = Self::new(profile, physical_size, scale_factor);
+        if profile == PlatformUiProfile::Foldable {
+            let log_w = (physical_size[0] as f32 / scale_factor).max(64.0);
+            let log_h = (physical_size[1] as f32 / scale_factor).max(64.0);
+            let mid_x = log_w * 0.5;
+            state.display.foldable_hinge = Some(ae_app::platform_display::FoldableHingeRegion {
+                rect: UiRect::new(mid_x - 16.0, 0.0, mid_x + 16.0, log_h),
+                vertical: true,
+                occluding: true,
+            });
+        }
+        state.handle_window_resize(window_id, physical_size, f64::from(scale_factor));
+        state
+    }
+
     /// Updates primary display metrics and records the window inside [`Self::windows`].
     pub fn handle_window_resize(
         &mut self,

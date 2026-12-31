@@ -147,6 +147,14 @@ impl RuntimeSession {
         );
         ae_app::configure_script_backends(&mut sim, ae_app::WasmVmPreference::Wasmi);
         sim.physics_world = physics_world;
+        sim.init_scene_manager_from_vfs(
+            &world,
+            &render,
+            &world_info.world_path,
+            world_info.world_guid,
+            world_info.cell_size,
+            world_info.is_partitioned,
+        );
 
         let profile = args.ui_profile.unwrap_or({
             if cfg!(target_os = "android") {
@@ -155,26 +163,11 @@ impl RuntimeSession {
                 ae_app::PlatformUiProfile::Desktop
             }
         });
-        let mut platform_state = crate::platform_bridge::RuntimePlatformState::new(
+        let platform_state = crate::platform_bridge::RuntimePlatformState::new_for_window(
             profile,
-            [win_size.width, win_size.height],
-            scale,
-        );
-        if profile == ae_app::PlatformUiProfile::Foldable {
-            let log_w = (win_size.width as f32 / scale).max(64.0);
-            let log_h = (win_size.height as f32 / scale).max(64.0);
-            let mid_x = log_w * 0.5;
-            platform_state.display.foldable_hinge =
-                Some(ae_app::platform_display::FoldableHingeRegion {
-                    rect: ae_plugin_api::UiRect::new(mid_x - 16.0, 0.0, mid_x + 16.0, log_h),
-                    vertical: true,
-                    occluding: true,
-                });
-        }
-        platform_state.handle_window_resize(
             u64::from(window.id()),
             [win_size.width, win_size.height],
-            f64::from(scale),
+            scale,
         );
         hud_overlay
             .unified_ui_mut()
@@ -184,23 +177,7 @@ impl RuntimeSession {
         if let Some(a11y_settings) = loaded_a11y {
             core.resources.insert(a11y_settings);
         }
-        let live_push_receiver = if args.disable_live_push {
-            None
-        } else {
-            let bind_addr = args.live_push_addr.clone().unwrap_or_else(|| {
-                format!("127.0.0.1:{}", crate::live_push::DEFAULT_LIVE_PUSH_PORT)
-            });
-            match crate::live_push::TcpLivePushReceiver::bind(&bind_addr) {
-                Ok(rx) => {
-                    log::info!("AETP live-push receiver listening on {}", rx.local_addr());
-                    Some(rx)
-                }
-                Err(err) => {
-                    log::warn!("AETP live-push listener disabled on {bind_addr}: {err}");
-                    None
-                }
-            }
-        };
+        let live_push_receiver = crate::world_loader::bind_live_push_receiver(args);
 
         let screen_reader = ae_ui_platform_a11y::OsScreenReaderAdapter::new(event_loop, &window);
         let os_tts = ae_ui_platform_a11y::OsTtsBackend::new();
@@ -271,6 +248,21 @@ impl RuntimeSession {
             },
         );
 
+        if crate::world_loader::flush_and_sync_runtime_scene(
+            &mut self.core,
+            &mut self.render,
+            &mut self.sim,
+            &mut self.hud_overlay,
+            &mut self.ui_a11y,
+            &mut self.world_info,
+        ) && !pause_transition.is_paused()
+        {
+            let locked = self.script_cursor_lock_override.unwrap_or_else(|| {
+                self.sim
+                    .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d)
+            });
+            self.set_cursor_grab(locked);
+        }
         if let Some(locked) = self.sim.take_script_cursor_lock_request() {
             self.script_cursor_lock_override = Some(locked);
             if !pause_transition.is_paused() {
