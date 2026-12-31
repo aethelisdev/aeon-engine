@@ -287,7 +287,8 @@ pub struct SceneEnvironmentSettings {
     pub ambient_color: [f32; 3],
     /// Ambient light intensity multiplier.
     pub ambient_intensity: f32,
-    /// Normalized world-space directional sun vector.
+    /// Normalized world-space direction vector pointing **towards** the sun (matching
+    /// `ae_light::atmosphere::sun_direction_from_angles`; positive `y` = daytime above horizon).
     pub sun_direction: [f32; 3],
     /// Linear RGB directional sun color.
     pub sun_color: [f32; 3],
@@ -324,8 +325,8 @@ impl Default for SceneEnvironmentSettings {
         Self {
             ambient_color: [1.0, 1.0, 1.0],
             ambient_intensity: 0.25,
-            // Unit-length normalization of (-0.35, -0.85, -0.40) / sqrt(1.005).
-            sun_direction: [-0.349_128_27, -0.847_882_9, -0.399_003_74],
+            // Unit-length direction pointing towards the daytime sun (+Y above horizon).
+            sun_direction: [0.349_128_27, 0.847_882_9, 0.399_003_74],
             sun_color: [1.0, 0.98, 0.94],
             sun_intensity: 3.0,
             skybox_path: None,
