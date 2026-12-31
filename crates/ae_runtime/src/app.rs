@@ -255,13 +255,14 @@ impl RuntimeSession {
             &mut self.hud_overlay,
             &mut self.ui_a11y,
             &mut self.world_info,
-        ) && !pause_transition.is_paused()
-        {
-            let locked = self.script_cursor_lock_override.unwrap_or_else(|| {
-                self.sim
-                    .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d)
-            });
-            self.set_cursor_grab(locked);
+        ) {
+            self.script_cursor_lock_override = None;
+            if !pause_transition.is_paused() {
+                let locked = self
+                    .sim
+                    .camera_wants_cursor_lock(&self.core.world, self.world_info.is_2d);
+                self.set_cursor_grab(locked);
+            }
         }
         if let Some(locked) = self.sim.take_script_cursor_lock_request() {
             self.script_cursor_lock_override = Some(locked);
