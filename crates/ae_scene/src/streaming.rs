@@ -458,35 +458,62 @@ pub(crate) fn link_parent_child(world: &mut World, child: Entity, parent: Entity
     }
 }
 
-/// Releases all GPU asset reference counts (`ModelId`, `SpriteId`, and `LineRenderer` texture,
-/// `uv1.texture`, and `custom_shader` slots) held by `entity` before despawn.
-pub fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, entity: Entity) {
+/// GPU asset slot kind yielded by [`visit_entity_asset_handles`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EntityAssetSlot {
+    Model,
+    Texture,
+    Shader,
+}
+
+/// Visits every GPU asset handle (`ModelId`, `LodGroup`, `SpriteId`, and `LineRenderer` texture,
+/// `uv1.texture`, and `custom_shader` slots) currently referenced by `entity`.
+///
+/// Shared SSOT consumed by both [`release_entity_assets`] and `StagingAssetPins::pin_world_entities`
+/// so pin and release handle coverage never drifts.
+pub(crate) fn visit_entity_asset_handles(
+    world: &World,
+    entity: Entity,
+    mut on_handle: impl FnMut(EntityAssetSlot, ae_renderer::asset::AssetHandle),
+) {
     if let Ok(model_id) = world.get_copied::<ModelId>(entity) {
-        asset_manager.release_model(model_id.0);
+        on_handle(EntityAssetSlot::Model, model_id.0);
     }
     if let Ok(lg) = world.get_copied::<LodGroup>(entity) {
-        asset_manager.release_model(lg.lod_0);
+        on_handle(EntityAssetSlot::Model, lg.lod_0);
         if let Some(l1) = lg.lod_1 {
-            asset_manager.release_model(l1);
+            on_handle(EntityAssetSlot::Model, l1);
         }
         if let Some(l2) = lg.lod_2 {
-            asset_manager.release_model(l2);
+            on_handle(EntityAssetSlot::Model, l2);
         }
     }
     if let Ok(sprite_id) = world.get_copied::<SpriteId>(entity) {
-        asset_manager.release_texture(sprite_id.0);
+        on_handle(EntityAssetSlot::Texture, sprite_id.0);
     }
     if let Ok(line) = world.get_cloned::<ae_plugin_api::LineRenderer>(entity) {
         if let Some(tex) = line.texture {
-            asset_manager.release_texture(tex);
+            on_handle(EntityAssetSlot::Texture, tex);
         }
         if let Some(uv1_tex) = line.uv1.texture {
-            asset_manager.release_texture(uv1_tex);
+            on_handle(EntityAssetSlot::Texture, uv1_tex);
         }
         if let Some(shader) = line.custom_shader {
-            asset_manager.release_shader(shader);
+            on_handle(EntityAssetSlot::Shader, shader);
         }
     }
+}
+
+/// Releases all GPU asset reference counts (`ModelId`, `SpriteId`, and `LineRenderer` texture,
+/// `uv1.texture`, and `custom_shader` slots) held by `entity` before despawn.
+pub fn release_entity_assets(world: &World, asset_manager: &mut AssetManager, entity: Entity) {
+    visit_entity_asset_handles(world, entity, |slot, h| {
+        let _ = match slot {
+            EntityAssetSlot::Model => asset_manager.release_model(h),
+            EntityAssetSlot::Texture => asset_manager.release_texture(h),
+            EntityAssetSlot::Shader => asset_manager.release_shader(h),
+        };
+    });
 }
 
 fn collect_effective_cell_records(

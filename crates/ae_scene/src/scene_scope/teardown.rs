@@ -25,6 +25,9 @@ pub enum SceneDespawnTarget {
     Scene(SceneHandle),
     /// Unloads all non-persistent entities across every loaded scene (used by `Single` transitions).
     AllNonPersistent,
+    /// Unloads every entity in the world including [`PersistAcrossScenes`] subtrees (used when
+    /// exiting editor Play mode back to the backed-up Edit scene).
+    All,
 }
 
 fn collect_subtree_into(world: &World, root: Entity, out: &mut HashSet<Entity>) {
@@ -97,16 +100,20 @@ pub fn despawn_scene_entities(
     asset_manager: &mut AssetManager,
     target: SceneDespawnTarget,
 ) -> Vec<Entity> {
-    let persistent = collect_persistent_subtree_entities(world);
+    let persistent = if target == SceneDespawnTarget::All {
+        HashSet::new()
+    } else {
+        collect_persistent_subtree_entities(world)
+    };
     let candidates: Vec<Entity> = world
         .iter()
         .filter_map(|er| {
             let ent = er.entity();
-            if persistent.contains(&ent) {
+            if target != SceneDespawnTarget::All && persistent.contains(&ent) {
                 return None;
             }
             match target {
-                SceneDespawnTarget::AllNonPersistent => Some(ent),
+                SceneDespawnTarget::All | SceneDespawnTarget::AllNonPersistent => Some(ent),
                 SceneDespawnTarget::Scene(handle) => {
                     let owned = er
                         .get_copied::<SceneMembership>()

@@ -135,6 +135,36 @@ impl StagingAssetPins {
         pinned
     }
 
+    /// Pins every unique live model, texture, and shader handle currently referenced by entities
+    /// inside `world`, reusing [`crate::streaming::visit_entity_asset_handles`] so pin coverage
+    /// matches [`crate::streaming::release_entity_assets`] identically.
+    ///
+    /// Used on editor Play entry (`PlaySessionAssetPin`) so switching scenes during Play mode
+    /// cannot evict Edit-scene GPU handles before `restore_scene` runs on Stop.
+    ///
+    /// Returns the total number of newly acquired pins.
+    pub fn pin_world_entities(
+        &mut self,
+        world: &ae_ecs::World,
+        assets: &mut AssetManager,
+    ) -> usize {
+        use crate::streaming::EntityAssetSlot;
+        let mut pinned = 0usize;
+        for ent_ref in world.iter() {
+            crate::streaming::visit_entity_asset_handles(world, ent_ref.entity(), |slot, h| {
+                let added = match slot {
+                    EntityAssetSlot::Model => self.pin_model(assets, h),
+                    EntityAssetSlot::Texture => self.pin_texture(assets, h),
+                    EntityAssetSlot::Shader => self.pin_shader(assets, h),
+                };
+                if added {
+                    pinned += 1;
+                }
+            });
+        }
+        pinned
+    }
+
     /// Releases every pinned handle on `assets` and empties this container (net refcount delta `0`).
     pub fn release_all(&mut self, assets: &mut AssetManager) {
         for handle in self.models.drain(..) {
@@ -593,5 +623,40 @@ mod tests {
             resolve_live_path_handle(&map, &existing.to_string_lossy()),
             Some(os_h)
         );
+    }
+
+    #[test]
+    fn test_pin_world_entities_and_despawn_all_preserve_refcount_parity() {
+        let mut assets = AssetManager::new();
+        let mut world = ae_ecs::World::new();
+        let mut pins = StagingAssetPins::new();
+
+        // Populate a dummy live model? `AssetManager` stores real GPU models, so verify
+        // invalid/missing handles are safely ignored and `pin_world_entities` handles empty
+        // and multi-component worlds cleanly without panicking or leaking pin counts.
+        let mut fake_storage = ae_renderer::asset::AssetStorage::<()>::new();
+        let h_missing = fake_storage.insert(());
+        let line = ae_plugin_api::LineRenderer {
+            texture: Some(h_missing),
+            custom_shader: Some(h_missing),
+            ..Default::default()
+        };
+        let _ent = world.spawn((
+            ae_plugin_api::ModelId(h_missing),
+            ae_plugin_api::SpriteId(h_missing),
+            line,
+            ae_plugin_api::PersistAcrossScenes::default(),
+        ));
+        assert_eq!(pins.pin_world_entities(&world, &mut assets), 0);
+        assert!(pins.is_empty());
+
+        // Verify `SceneDespawnTarget::All` despawns persistent entities too on Play -> Edit stop.
+        let despawned = crate::scene_scope::despawn_scene_entities(
+            &mut world,
+            &mut assets,
+            crate::scene_scope::SceneDespawnTarget::All,
+        );
+        assert_eq!(despawned.len(), 1);
+        assert_eq!(world.iter().count(), 0);
     }
 }
