@@ -233,7 +233,7 @@ fn test_2d_single_transition_500_entities_50_shared_textures_budget() {
     let t0 = Instant::now();
     wait_until_idle(&mut manager, &mut world, &mut assets, &mut hooks);
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    println!("[bench] 2D Single 500 entities (50 shared textures): {elapsed_ms:.3} ms");
+    log::info!("[bench] 2D Single 500 entities (50 shared textures): {elapsed_ms:.3} ms");
 
     assert_eq!(
         manager.op_record(op).map(|r| r.state),
@@ -322,7 +322,7 @@ fn test_3d_async_transition_1000_entities_frame_budget_and_pipeline_slice() {
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    println!("[bench] 3D Async 1000 entities max loading-screen poll: {max_poll_ms:.3} ms");
+    log::info!("[bench] 3D Async 1000 entities max loading-screen poll: {max_poll_ms:.3} ms");
     assert_eq!(
         manager.op_record(op).map(|r| r.state),
         Some(SceneOpState::ReadyToActivate)
@@ -473,7 +473,7 @@ fn test_session_store_latency_and_noop_early_exit() {
         assert_eq!(store.get(&format!("k_{i}")), Some(&SessionValue::Int(i)));
     }
     let read_ms = t_read.elapsed().as_secs_f64() * 1000.0;
-    println!("[bench] SessionStore 512 writes={write_ms:.3} ms, 512 reads={read_ms:.3} ms");
+    log::info!("[bench] SessionStore 512 writes={write_ms:.3} ms, 512 reads={read_ms:.3} ms");
     assert!(store.remove("k_255").is_some());
     assert_eq!(store.get("k_255"), None);
 
@@ -486,7 +486,7 @@ fn test_session_store_latency_and_noop_early_exit() {
     let report =
         flush_scene_transitions_headless(&mut manager, &mut world, &mut assets, &mut hooks);
     let noop_us = t_noop.elapsed().as_secs_f64() * 1_000_000.0;
-    println!("[bench] flush_scene_transitions no-op early exit: {noop_us:.2} us");
+    log::info!("[bench] flush_scene_transitions no-op early exit: {noop_us:.2} us");
     assert_eq!(report.scenes_activated, 0);
     assert_eq!(report.scenes_unloaded, 0);
     assert_eq!(report.entities_spawned, 0);

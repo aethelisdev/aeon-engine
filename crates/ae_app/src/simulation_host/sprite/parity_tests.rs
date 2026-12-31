@@ -199,11 +199,15 @@ fn on_start(e) {{
         fallback_h,
     );
     let wasm_bin = build_app_sprite_parity_wat(hero_id);
+    #[cfg(feature = "script-wasmtime")]
+    let wasmi_bin = wasm_bin.clone();
+    #[cfg(not(feature = "script-wasmtime"))]
+    let wasmi_bin = wasm_bin;
     let (wasmi_sprite, wasmi_reads) = run_bridge_scenario(
         Box::new(WasmiBackend::new()),
         ScriptLanguageKind::Wasm,
         "scripts/parity.wasm",
-        wasm_bin.clone(),
+        wasmi_bin,
         &assets,
         fallback_h,
     );

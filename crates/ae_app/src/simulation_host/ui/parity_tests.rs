@@ -731,11 +731,15 @@ fn u3_4_exit_gate_rhai_and_wasm_ui_parity() {
         UI_PARITY_RHAI.as_bytes().to_vec(),
     );
     let wasm_bytes = build_ui_parity_wat();
+    #[cfg(feature = "script-wasmtime")]
+    let wasmi_bytes = wasm_bytes.clone();
+    #[cfg(not(feature = "script-wasmtime"))]
+    let wasmi_bytes = wasm_bytes;
     let wasmi = run_ui_parity_scenario(
         Box::new(WasmiBackend::new()),
         ScriptLanguageKind::Wasm,
         "Scripts/ui_parity.wasm",
-        wasm_bytes.clone(),
+        wasmi_bytes,
     );
 
     assert_eq!(rhai, wasmi);

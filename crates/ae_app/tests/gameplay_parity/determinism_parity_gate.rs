@@ -523,10 +523,14 @@ fn rhai_and_wasm_dual_engine_gameplay_parity_gate() {
         DUAL_PARITY_RHAI.as_bytes().to_vec(),
     );
     let wasm_bytes = build_dual_parity_wasm();
+    #[cfg(feature = "script-wasmtime")]
+    let wasmi_bytes = wasm_bytes.clone();
+    #[cfg(not(feature = "script-wasmtime"))]
+    let wasmi_bytes = wasm_bytes;
     let wasmi = run_dual_engine_scenario(
         WasmVmPreference::Wasmi,
         ScriptLanguageKind::Wasm,
-        wasm_bytes.clone(),
+        wasmi_bytes,
     );
 
     assert_eq!(rhai.sprite.flip_x, wasmi.sprite.flip_x);

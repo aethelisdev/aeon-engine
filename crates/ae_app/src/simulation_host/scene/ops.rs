@@ -64,7 +64,7 @@ pub(super) fn execute_scene_teardown<H: SceneFlushHooks>(
     unload_list: Vec<(SceneHandle, String)>,
     target: SceneDespawnTarget,
     report: &mut SceneFlushReport,
-) {
+) -> Vec<(SceneHandle, String)> {
     for (h, name) in &unload_list {
         hooks.on_event(
             manager,
@@ -114,13 +114,17 @@ pub(super) fn execute_scene_teardown<H: SceneFlushHooks>(
             manager.refresh_snapshot();
         }
     }
-    for (h, name) in unload_list {
+    for (h, name) in &unload_list {
         hooks.on_event(
             manager,
             world,
-            SceneLifecycleEvent::Unloaded { handle: h, name },
+            SceneLifecycleEvent::Unloaded {
+                handle: *h,
+                name: name.clone(),
+            },
         );
     }
+    unload_list
 }
 
 /// Handles `SceneCommand::Unload`, cancelling matching in-flight preloads, enforcing
@@ -184,15 +188,16 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
     }
 
     manager.in_transition_hooks = true;
-    execute_scene_teardown(
+    let mut unloaded = execute_scene_teardown(
         manager,
         world,
         assets,
         hooks,
-        vec![(scene_handle, info.name.clone())],
+        vec![(scene_handle, info.name)],
         SceneDespawnTarget::Scene(scene_handle),
         report,
     );
+    let target_name = unloaded.pop().map(|(_, n)| n).unwrap_or_default();
 
     if manager.active_scene == scene_handle
         && let Some((&next_handle, _)) = manager.loaded_scenes.iter().next()
@@ -209,7 +214,7 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
             allow_activation: true,
             mode: SceneLoadMode::Additive,
             target_path: info.path,
-            target_name: info.name,
+            target_name,
             scene_handle,
             is_transition_stage: false,
             error_code: None,

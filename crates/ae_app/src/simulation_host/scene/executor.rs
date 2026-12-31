@@ -607,7 +607,7 @@ pub(super) fn activate_payload<H: SceneFlushHooks>(
             .values()
             .map(|info| (info.handle, info.name.clone()))
             .collect();
-        super::ops::execute_scene_teardown(
+        let _ = super::ops::execute_scene_teardown(
             manager,
             world,
             assets,
