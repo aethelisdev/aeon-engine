@@ -36,7 +36,7 @@ pub(super) struct PendingActivation {
     pub op_id: SceneOpId,
     pub payload: DecodedScenePayload,
     pub staging_pins: StagingAssetPins,
-    pub transition_final: Option<(SceneTarget, bool)>,
+    pub transition_final: Option<(SceneTarget, bool, bool)>,
 }
 
 fn collect_loaded_keys(
@@ -140,12 +140,18 @@ pub(super) fn handle_load_command<H: SceneFlushHooks>(
         });
         manager.in_flight_jobs.insert(
             op_id,
-            InFlightSceneOp::new(handle, transition_final_target, allow_activation),
+            InFlightSceneOp::new(
+                handle,
+                transition_final_target,
+                async_preload,
+                allow_activation,
+            ),
         );
         return;
     }
 
-    // Synchronous path: validate & decode BEFORE touching the live scene.
+    // Synchronous path: validate & decode BEFORE touching the live scene, and acquire
+    // StagingAssetPins for shared assets so teardown cannot evict them before spawn.
     let (doc, is_partitioned) = match decode_world_document_from_vfs(
         vfs.as_ref(),
         &target_path,
@@ -165,15 +171,30 @@ pub(super) fn handle_load_command<H: SceneFlushHooks>(
             return;
         }
     };
+    let world_guid = doc.world_guid;
+    let is_2d = doc.is_2d;
+    let cell_size = doc.cell_size;
     let available_cells: HashSet<_> = doc.cells.keys().copied().collect();
+    let entities = doc.into_all_entities();
+    let mut staging_pins = StagingAssetPins::new();
+    if mode == SceneLoadMode::Single
+        && let Ok(path_set) = ae_assets::collect_scene_asset_path_set(&entities)
+    {
+        let _ = staging_pins.pin_reused_paths(
+            assets,
+            &path_set.models,
+            &path_set.textures,
+            &path_set.shaders,
+        );
+    }
     let payload = DecodedScenePayload {
-        world_guid: doc.world_guid,
-        is_2d: doc.is_2d,
-        cell_size: doc.cell_size,
+        world_guid,
+        is_2d,
+        cell_size,
         is_partitioned,
         available_cells,
         environment: SceneEnvironmentSettings::default(),
-        entities: doc.into_all_entities(),
+        entities,
         reused_models: Vec::new(),
         reused_textures: Vec::new(),
         reused_shaders: Vec::new(),
@@ -182,7 +203,7 @@ pub(super) fn handle_load_command<H: SceneFlushHooks>(
         decoded_shaders: Vec::new(),
         failed_assets: Vec::new(),
     };
-    let transition_pair = transition_final_target.map(|t| (t, allow_activation));
+    let transition_triple = transition_final_target.map(|t| (t, async_preload, allow_activation));
     activate_payload(
         manager,
         world,
@@ -191,8 +212,8 @@ pub(super) fn handle_load_command<H: SceneFlushHooks>(
         PendingActivation {
             op_id,
             payload,
-            staging_pins: StagingAssetPins::new(),
-            transition_final: transition_pair,
+            staging_pins,
+            transition_final: transition_triple,
         },
         report,
     );
@@ -269,31 +290,39 @@ pub(super) fn poll_in_flight_jobs<H: SceneFlushHooks>(
             }
         }
 
-        if keep_job
-            && job.preload.is_none()
-            && manager.ops.get(&op_id).is_some_and(|r| r.allow_activation)
-            && let Some(ref mut queue) = job.upload_queue
-        {
-            if let Some(rec) = manager.ops.get_mut(&op_id) {
-                rec.state = SceneOpState::UploadingGpu;
-            }
-            let done = hooks.step_upload_queue(queue, assets);
-            let prog = queue.progress();
-            if let Some(rec) = manager.ops.get_mut(&op_id) {
-                rec.progress = prog;
-            }
-            if done && let Some(payload) = job.payload.take() {
-                let transition_pair = job
-                    .transition_final_target
-                    .take()
-                    .map(|t| (t, job.transition_final_allow_activation));
-                ready.push(PendingActivation {
-                    op_id,
-                    payload,
-                    staging_pins: std::mem::take(&mut job.staging_pins),
-                    transition_final: transition_pair,
-                });
-                keep_job = false;
+        if keep_job && job.preload.is_none() {
+            let allow = manager.ops.get(&op_id).is_some_and(|r| r.allow_activation);
+            if !allow {
+                if let Some(rec) = manager.ops.get_mut(&op_id)
+                    && rec.state == SceneOpState::UploadingGpu
+                {
+                    rec.state = SceneOpState::ReadyToActivate;
+                }
+            } else if let Some(ref mut queue) = job.upload_queue {
+                if let Some(rec) = manager.ops.get_mut(&op_id) {
+                    rec.state = SceneOpState::UploadingGpu;
+                }
+                let done = hooks.step_upload_queue(queue, assets);
+                let prog = queue.progress();
+                if let Some(rec) = manager.ops.get_mut(&op_id) {
+                    rec.progress = prog;
+                }
+                if done && let Some(payload) = job.payload.take() {
+                    let transition_triple = job.transition_final_target.take().map(|t| {
+                        (
+                            t,
+                            job.transition_final_async_preload,
+                            job.transition_final_allow_activation,
+                        )
+                    });
+                    ready.push(PendingActivation {
+                        op_id,
+                        payload,
+                        staging_pins: std::mem::take(&mut job.staging_pins),
+                        transition_final: transition_triple,
+                    });
+                    keep_job = false;
+                }
             }
         }
 

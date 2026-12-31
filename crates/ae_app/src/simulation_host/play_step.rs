@@ -30,12 +30,7 @@ impl SimulationHost {
     /// Executes one active Play-mode variable-timestep frame: pause toggle, follow camera,
     /// chunk streaming, gameplay behaviors, scripting plugins, runtime save slots, HUD, audio,
     /// and skeletal skinning.
-    pub fn step_play_frame(
-        &mut self,
-        core: &mut CoreWorld,
-        render: &mut RenderHost,
-        params: &PlayFrameParams<'_>,
-    ) -> PauseTransition {
+    fn consume_post_transition_dt_clamp(&mut self, core: &mut CoreWorld) {
         if self.scene_manager.take_post_transition_dt_clamp() {
             if core.time.delta_time.is_finite() {
                 core.time.delta_time = core
@@ -47,6 +42,15 @@ impl SimulationHost {
             }
             core.time.accumulator = 0.0;
         }
+    }
+
+    pub fn step_play_frame(
+        &mut self,
+        core: &mut CoreWorld,
+        render: &mut RenderHost,
+        params: &PlayFrameParams<'_>,
+    ) -> PauseTransition {
+        self.consume_post_transition_dt_clamp(core);
         let pause_action = core
             .resources
             .get::<GameplayConfig>()
@@ -101,10 +105,16 @@ impl SimulationHost {
         if !self.is_simulation_paused() {
             return false;
         }
-        let dt = step_dt
+        let clamped_flag = self.scene_manager.take_post_transition_dt_clamp();
+        let raw_dt = step_dt
             .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(core.time.fixed_time_step)
-            .clamp(1e-5, 0.1);
+            .unwrap_or(core.time.fixed_time_step);
+        let dt = if clamped_flag {
+            core.time.accumulator = 0.0;
+            raw_dt.clamp(1e-5, super::scene::POST_TRANSITION_MAX_DT)
+        } else {
+            raw_dt.clamp(1e-5, 0.1)
+        };
         core.time.tick_with_delta(dt);
 
         if core.event_bus.is_module_enabled(EngineModule::Physics) {
@@ -235,6 +245,42 @@ impl SimulationHost {
                 self.physics_sync_dirty = true;
             }
             self.streaming = Some(streaming);
+        }
+
+        if !self.scene_manager.streaming_managers.is_empty() {
+            let cam_pos = [
+                render.camera.position.x,
+                render.camera.position.y,
+                render.camera.position.z,
+            ];
+            let render_state = &render.render_state;
+            let mut any_changed = false;
+            for mgr in self.scene_manager.streaming_managers.values_mut() {
+                let active_vfs = Arc::clone(mgr.vfs());
+                let report = mgr.step(
+                    &mut core.world,
+                    &mut render.asset_manager,
+                    cam_pos,
+                    params.streaming_budget_per_frame,
+                    |world, asset_manager, entity, binding| {
+                        bind_entity_assets_from_binding(
+                            world,
+                            render_state,
+                            asset_manager,
+                            Some(active_vfs.as_ref()),
+                            entity,
+                            binding,
+                        );
+                    },
+                );
+                if report.spawned_entities > 0 || report.despawned_entities > 0 {
+                    any_changed = true;
+                }
+            }
+            if any_changed {
+                update_hierarchy_transforms(&mut core.world);
+                self.physics_sync_dirty = true;
+            }
         }
 
         let cam_fwd = render.camera.get_forward();

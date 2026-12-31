@@ -35,6 +35,8 @@ pub struct InFlightSceneOp {
     pub upload_queue: Option<StagedGpuUploadQueue>,
     /// Final target `B` when this operation is executing the intermediate `TransitionScene` stage.
     pub transition_final_target: Option<SceneTarget>,
+    /// Whether final target `B` should use background async preloading.
+    pub transition_final_async_preload: bool,
     /// Activation gate passed forward from `TransitionScene` stage to final target `B`.
     pub transition_final_allow_activation: bool,
 }
@@ -43,6 +45,7 @@ impl InFlightSceneOp {
     pub(super) fn new(
         preload: ScenePreloadHandle,
         transition_final_target: Option<SceneTarget>,
+        transition_final_async_preload: bool,
         transition_final_allow_activation: bool,
     ) -> Self {
         Self {
@@ -52,6 +55,7 @@ impl InFlightSceneOp {
             staging_pins: StagingAssetPins::new(),
             upload_queue: None,
             transition_final_target,
+            transition_final_async_preload,
             transition_final_allow_activation,
         }
     }
@@ -340,6 +344,33 @@ impl SceneRuntimeManager {
             rec.state = SceneOpState::Cancelled;
             rec.error_code = Some(SceneErrorCode::Cancelled);
         }
+    }
+
+    /// Records a queued command as [`SceneOpState::Cancelled`] even if it was preempted before
+    /// entering `manager.ops`.
+    pub(super) fn record_cancelled_op(&mut self, op_id: SceneOpId, mode: SceneLoadMode) {
+        if let Some(rec) = self.ops.get_mut(&op_id) {
+            if rec.state.is_active() {
+                rec.state = SceneOpState::Cancelled;
+                rec.error_code = Some(SceneErrorCode::Cancelled);
+            }
+            return;
+        }
+        self.ops.insert(
+            op_id,
+            SceneOpRecord {
+                op_id,
+                state: SceneOpState::Cancelled,
+                progress: 0.0,
+                allow_activation: false,
+                mode,
+                target_path: String::new(),
+                target_name: String::new(),
+                scene_handle: SceneHandle::INVALID,
+                is_transition_stage: false,
+                error_code: Some(SceneErrorCode::Cancelled),
+            },
+        );
     }
 
     /// Recomputes [`Self::last_snapshot`] from authoritative manager and session state.

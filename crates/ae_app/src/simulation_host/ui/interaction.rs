@@ -183,6 +183,7 @@ impl UiInteractionHost {
             && !world.contains(active_text)
         {
             self.active_text_entity = None;
+            self.text_edit = UiTextEditState::default();
             pruned += 1;
         }
         for cursor in &mut self.virtual_cursors {
@@ -193,7 +194,10 @@ impl UiInteractionHost {
                 pruned += 1;
             }
         }
+        pruned += self.hold_tracker.prune_despawned_entities(world);
         pruned += self.drag_drop.prune_despawned_entities(world);
+        self.last_drag_payload_key
+            .retain(|&idx, _| self.drag_drop.has_session(LocalPlayerId(idx)));
         let before_submits = self.pending_text_submits.len();
         self.pending_text_submits.retain(|&e| world.contains(e));
         pruned += before_submits - self.pending_text_submits.len();

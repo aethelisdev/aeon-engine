@@ -11,6 +11,8 @@ pub mod preload_dispatch;
 pub mod session_store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_extra;
 pub mod types;
 
 pub use executor::{

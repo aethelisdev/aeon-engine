@@ -105,8 +105,9 @@ impl UiRuntimeState {
         std::mem::take(&mut self.recorded_anim_events)
     }
 
-    /// Selectively removes entity-bound UI runtime references (screen roots, focus, hover, drag,
-    /// active animations, template node maps, and interaction pointers) for despawned entities
+    /// Selectively removes entity-bound UI runtime references (screen roots, modal/input layers,
+    /// focus, hover, drag, hold, dirty records, scroll inertia, motion FX, active animations,
+    /// pending script events, template node maps, and interaction pointers) for despawned entities
     /// while preserving persistent HUDs, loading screens, bindings, themes, and localization.
     pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
         let mut pruned = 0usize;
@@ -114,14 +115,70 @@ impl UiRuntimeState {
         self.screen_roots.retain(|_, &mut ent| world.contains(ent));
         pruned += before_roots - self.screen_roots.len();
 
+        pruned += self.layers.prune_despawned_entities(world);
         pruned += self.focus.prune_despawned_entities(world);
         pruned += self.interaction.prune_despawned_entities(world);
+        pruned += self.dirty_tracker.prune_despawned_entities(world);
+
+        let before_inertia = self.scroll_inertia.axes.len();
+        self.scroll_inertia
+            .axes
+            .retain(|&ent, _| world.contains(ent));
+        pruned += before_inertia - self.scroll_inertia.axes.len();
+
+        let fx = &mut self.motion_fx;
+        let before_fx = fx.state_machine_bindings.len()
+            + fx.entity_state_machines.len()
+            + fx.springs.len()
+            + fx.springs_2d.len()
+            + fx.morphs.len()
+            + fx.scroll_driven_tracks.len()
+            + fx.motion_paths.len()
+            + fx.additive_alpha_offsets.len()
+            + fx.stagger_targets.len()
+            + fx.text_animators.len();
+        fx.state_machine_bindings
+            .retain(|&ent, _| world.contains(ent));
+        fx.entity_state_machines
+            .retain(|&ent, _| world.contains(ent));
+        fx.springs.retain(|&ent, _| world.contains(ent));
+        fx.springs_2d.retain(|&ent, _| world.contains(ent));
+        fx.morphs.retain(|&ent, _| world.contains(ent));
+        fx.scroll_driven_tracks
+            .retain(|(src, dst, _)| world.contains(*src) && world.contains(*dst));
+        fx.motion_paths
+            .retain(|(ent, _, _, _)| world.contains(*ent));
+        fx.additive_alpha_offsets
+            .retain(|(ent, _, _)| world.contains(*ent));
+        fx.stagger_targets.retain(|&ent| world.contains(ent));
+        fx.text_animators.retain(|&ent, _| world.contains(ent));
+        let after_fx = fx.state_machine_bindings.len()
+            + fx.entity_state_machines.len()
+            + fx.springs.len()
+            + fx.springs_2d.len()
+            + fx.morphs.len()
+            + fx.scroll_driven_tracks.len()
+            + fx.motion_paths.len()
+            + fx.additive_alpha_offsets.len()
+            + fx.stagger_targets.len()
+            + fx.text_animators.len();
+        pruned += before_fx - after_fx;
 
         let before_anims = self.active_anims.len();
         self.active_anims.retain(|&(bits, _), _| {
             ae_ecs::Entity::from_bits(bits).is_some_and(|e| world.contains(e))
         });
         pruned += before_anims - self.active_anims.len();
+
+        #[cfg(feature = "scripting")]
+        {
+            let before_ev = self.pending_script_events.len();
+            self.pending_script_events.retain(|ev| {
+                let bits = ev.target_entity_bits();
+                bits == 0 || ae_ecs::Entity::from_bits(bits).is_some_and(|e| world.contains(e))
+            });
+            pruned += before_ev - self.pending_script_events.len();
+        }
 
         let before_maps = self.template_node_maps.len();
         self.template_node_maps.retain(|&root, inner| {

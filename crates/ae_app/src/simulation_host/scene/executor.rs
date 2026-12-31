@@ -7,7 +7,8 @@
 
 use super::manager::SceneRuntimeManager;
 use super::ops::{
-    flush_intermediate_session_gate, handle_set_active_scene, handle_unload_command, record_failure,
+    flush_intermediate_session_gate, handle_set_active_scene, handle_unload_command,
+    record_failure, try_apply_session_command,
 };
 use super::preload_dispatch::{
     LoadDispatchArgs, PendingActivation, handle_load_command, poll_in_flight_jobs,
@@ -19,7 +20,9 @@ use crate::render_host::RenderHost;
 use ae_camera::Camera;
 use ae_ecs::{Entity, World};
 use ae_physics::PhysicsWorld;
-use ae_plugin_api::{CameraRig, Position, SceneEnvironmentSettings, SceneHandle, SceneLoadMode};
+use ae_plugin_api::{
+    CameraRig, Position, SceneEnvironmentSettings, SceneHandle, SceneLoadMode, SceneOpId,
+};
 use ae_renderer::asset::AssetManager;
 use ae_scene::{
     RuntimeStreamingManager, SceneDespawnTarget, StagedGpuUploadQueue,
@@ -58,6 +61,8 @@ pub struct SceneFlushContext<'a> {
     pub world: &'a mut World,
     /// Active rendering host (provides `asset_manager`, `render_state`, `camera`, env/dimension sync).
     pub render: &'a mut RenderHost,
+    /// Optional ECS resources map updated when syncing 2D physics gravity.
+    pub resources: Option<&'a mut ae_core::Resources>,
     /// Optional 3D physics world pruned incrementally on unload.
     pub physics_world: Option<&'a mut PhysicsWorld>,
     /// Optional 2D physics runtime pruned incrementally on unload.
@@ -112,6 +117,7 @@ pub trait SceneFlushHooks {
 
 struct LiveFlushAdapter<'a, 'b, F> {
     render: &'a mut RenderHost,
+    resources: Option<&'a mut ae_core::Resources>,
     physics_world: Option<&'a mut PhysicsWorld>,
     #[cfg(feature = "2d")]
     physics_2d: Option<&'a mut crate::physics_2d::Physics2DRuntimeState>,
@@ -169,7 +175,7 @@ where
         }
         #[cfg(feature = "2d")]
         if let Some(ref mut p2d) = self.physics_2d {
-            p2d.worlds.main_mut().gravity = ae_physics::glam::Vec2::from_array(clean.gravity_2d);
+            p2d.set_gravity(clean.gravity_2d, self.resources.as_deref_mut());
         }
     }
 
@@ -208,15 +214,15 @@ where
 
 /// Ensures `camera` tracks a live active `CameraRig` entity in `world`, or keeps a finite safe
 /// fallback pose without producing a 1-frame flicker when an old scene camera was despawned.
-fn sync_camera_from_world(world: &World, camera: &mut Camera, is_2d: bool) -> bool {
-    let mut active_pose: Option<Position> = None;
+pub(crate) fn sync_camera_from_world(world: &World, camera: &mut Camera, is_2d: bool) -> bool {
+    let mut active_rig: Option<(Position, CameraRig)> = None;
     for (_, (pos, rig)) in world.query::<(Entity, (&Position, &CameraRig))>().iter() {
         if rig.is_active {
-            active_pose = Some(*pos);
+            active_rig = Some((*pos, *rig));
             break;
         }
     }
-    if let Some(pos) = active_pose
+    if let Some((pos, rig)) = active_rig
         && pos.x.is_finite()
         && pos.y.is_finite()
         && pos.z.is_finite()
@@ -224,6 +230,20 @@ fn sync_camera_from_world(world: &World, camera: &mut Camera, is_2d: bool) -> bo
         camera.target = cgmath::Point3::new(pos.x, pos.y, pos.z);
         if is_2d {
             camera.position = cgmath::Point3::new(pos.x, pos.y, camera.position.z.max(1.0));
+        } else {
+            let dist = if rig.arm_distance.is_finite() && rig.arm_distance > 0.1 {
+                rig.arm_distance
+            } else {
+                8.0
+            };
+            let pitch = camera.pitch.0.clamp(-1.4, 1.4);
+            let yaw = camera.yaw.0;
+            let offset = cgmath::Vector3::new(
+                dist * pitch.cos() * yaw.cos(),
+                dist * (-pitch.sin()),
+                dist * pitch.cos() * yaw.sin(),
+            );
+            camera.position = camera.target - offset;
         }
         return true;
     }
@@ -262,6 +282,7 @@ where
     let vfs_arc = manager.vfs.clone();
     let mut adapter = LiveFlushAdapter {
         render: ctx.render,
+        resources: ctx.resources.as_deref_mut(),
         physics_world: ctx.physics_world.as_deref_mut(),
         #[cfg(feature = "2d")]
         physics_2d: ctx.physics_2d.as_deref_mut(),
@@ -299,11 +320,15 @@ fn flush_scene_transitions_headless_inner<F>(
 where
     F: FnMut(&mut SceneRuntimeManager, &mut World, SceneLifecycleEvent),
 {
-    // Re-borrow asset_manager cleanly by swapping out temporarily into local owner (zero unsafe/RefCell).
     let mut assets = std::mem::take(&mut adapter.render.asset_manager);
-    let report = flush_with_assets(manager, world, &mut assets, adapter);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        flush_with_assets(manager, world, &mut assets, adapter)
+    }));
     adapter.render.asset_manager = assets;
-    report
+    match outcome {
+        Ok(report) => report,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
 }
 
 fn flush_with_assets<H: SceneFlushHooks>(
@@ -320,20 +345,13 @@ fn flush_with_assets<H: SceneFlushHooks>(
 
     // Step 1: Process non-activation control commands first (session, cancel, activation gates).
     let mut deferred_structural = VecDeque::new();
+    let mut cancelled_queued_ops: Vec<SceneOpId> = Vec::new();
     while let Some(cmd) = work.pop_front() {
+        let cmd = match try_apply_session_command(manager, cmd) {
+            Ok(()) => continue,
+            Err(other) => other,
+        };
         match cmd {
-            SceneCommand::SessionSet { key, value } => {
-                let _ = manager.session.set(key, value);
-            }
-            SceneCommand::SessionRemove { key } => {
-                let _ = manager.session.remove(&key);
-            }
-            SceneCommand::SessionClear => {
-                manager.session.clear();
-            }
-            SceneCommand::SetTravelParam { key, value } => {
-                let _ = manager.session.set_travel_param(key, value);
-            }
             SceneCommand::SetAllowActivation { op_id, allow } => {
                 if let Some(rec) = manager.ops.get_mut(&op_id)
                     && rec.state.is_active()
@@ -342,10 +360,66 @@ fn flush_with_assets<H: SceneFlushHooks>(
                 }
             }
             SceneCommand::CancelOp { op_id } => {
+                cancelled_queued_ops.push(op_id);
                 manager.cancel_op(op_id, assets);
             }
             other => deferred_structural.push_back(other),
         }
+    }
+
+    // Apply same-frame CancelOp and last-Single-wins BEFORE polling/activating in-flight jobs.
+    if !cancelled_queued_ops.is_empty() {
+        deferred_structural.retain(|cmd| match cmd {
+            SceneCommand::Load { op_id, .. } | SceneCommand::Reload { op_id, .. }
+                if cancelled_queued_ops.contains(op_id) =>
+            {
+                if let Some(rec) = manager.ops.get_mut(op_id) {
+                    rec.state = SceneOpState::Cancelled;
+                    rec.error_code = Some(SceneErrorCode::Cancelled);
+                }
+                false
+            }
+            _ => true,
+        });
+    }
+    let last_single_idx = deferred_structural.iter().rposition(|cmd| {
+        matches!(
+            cmd,
+            SceneCommand::Load {
+                mode: SceneLoadMode::Single,
+                ..
+            } | SceneCommand::Reload { .. }
+        )
+    });
+    if let Some(keep_idx) = last_single_idx {
+        let keep_op = match &deferred_structural[keep_idx] {
+            SceneCommand::Load { op_id, .. } | SceneCommand::Reload { op_id, .. } => *op_id,
+            _ => ae_plugin_api::SceneOpId::INVALID,
+        };
+        // Preempt all existing in-flight Single jobs BEFORE Step 2 poll/activate runs.
+        manager.cancel_other_single_ops(keep_op, assets);
+        let mut idx = 0usize;
+        deferred_structural.retain(|cmd| {
+            let is_earlier_single = idx < keep_idx
+                && matches!(
+                    cmd,
+                    SceneCommand::Load {
+                        mode: SceneLoadMode::Single,
+                        ..
+                    } | SceneCommand::Reload { .. }
+                );
+            idx += 1;
+            if is_earlier_single {
+                if let SceneCommand::Load { op_id, mode, .. } = cmd {
+                    manager.record_cancelled_op(*op_id, *mode);
+                } else if let SceneCommand::Reload { op_id, .. } = cmd {
+                    manager.record_cancelled_op(*op_id, SceneLoadMode::Single);
+                }
+                false
+            } else {
+                true
+            }
+        });
     }
 
     // Step 2: Poll in-flight background preloads -> pin immediately & flush deferred evictions
@@ -620,9 +694,17 @@ pub(super) fn activate_payload<H: SceneFlushHooks>(
     );
 
     if let Some(rec) = manager.ops.get_mut(&op_id) {
-        rec.state = SceneOpState::Completed;
-        rec.progress = 1.0;
-        rec.scene_handle = new_handle;
+        if transition_final.is_some() {
+            rec.state = SceneOpState::Pending;
+            rec.progress = 0.50;
+            rec.scene_handle = new_handle;
+            rec.is_transition_stage = true;
+        } else {
+            rec.state = SceneOpState::Completed;
+            rec.progress = 1.0;
+            rec.scene_handle = new_handle;
+            rec.is_transition_stage = false;
+        }
     }
 
     // (g) Release staging pins (net refcount delta = 0) + Intermediate Gate 2 cache sync.
@@ -668,21 +750,22 @@ pub(super) fn activate_payload<H: SceneFlushHooks>(
         );
     }
 
-    // (l) Clamp dt on the very first post-transition frame.
-    manager.post_transition_dt_clamp = true;
-    report.post_transition_dt_clamp = true;
+    // (l) Clamp dt on the very first post-transition frame for Single replacements.
+    if mode == SceneLoadMode::Single {
+        manager.post_transition_dt_clamp = true;
+        report.post_transition_dt_clamp = true;
+    }
     report.scenes_activated += 1;
     manager.in_transition_hooks = false;
 
-    // If this was the intermediate `TransitionScene` stage, defer final target `B` to next frame!
-    if let Some((final_target, final_allow)) = transition_final
-        && let Some(next_op) = manager.allocate_op_id()
-    {
+    // If this was the intermediate `TransitionScene` stage, keep the caller's `op_id` and
+    // `async_preload`/`allow_activation` settings when chaining final target `B`.
+    if let Some((final_target, final_async, final_allow)) = transition_final {
         manager.deferred_commands.push_back(SceneCommand::Load {
-            op_id: next_op,
+            op_id,
             target: final_target,
             mode: SceneLoadMode::Single,
-            async_preload: true,
+            async_preload: final_async,
             allow_activation: final_allow,
             use_transition_scene: false,
         });

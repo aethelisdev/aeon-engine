@@ -576,6 +576,7 @@ impl SimulationHost {
     pub fn flush_scene_transitions<F>(
         &mut self,
         world: &mut World,
+        resources: Option<&mut ae_core::Resources>,
         render: &mut RenderHost,
         on_event: &mut F,
     ) -> super::scene::SceneFlushReport
@@ -592,6 +593,7 @@ impl SimulationHost {
         let mut ctx = super::scene::SceneFlushContext {
             world,
             render,
+            resources,
             physics_world: self.physics_world.as_mut(),
             #[cfg(feature = "2d")]
             physics_2d: Some(&mut self.physics_2d),

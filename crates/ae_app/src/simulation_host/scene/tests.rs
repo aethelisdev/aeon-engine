@@ -24,22 +24,22 @@ use ae_world::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-struct RecordingHooks {
-    events: Vec<String>,
-    observed_hp_on_loaded: Option<i64>,
-    observed_name_on_start: Option<String>,
-    observed_spawn_on_loaded: Option<String>,
-    observed_bonus_on_loaded: Option<String>,
-    last_dim_2d: Option<bool>,
-    last_env: Option<SceneEnvironmentSettings>,
-    pruned_batches: Vec<usize>,
-    inject_on_destroy_hp: Option<i64>,
-    inject_reentrant_load: Option<SceneTarget>,
-    inject_transition_bonus: Option<String>,
+pub(super) struct RecordingHooks {
+    pub(super) events: Vec<String>,
+    pub(super) observed_hp_on_loaded: Option<i64>,
+    pub(super) observed_name_on_start: Option<String>,
+    pub(super) observed_spawn_on_loaded: Option<String>,
+    pub(super) observed_bonus_on_loaded: Option<String>,
+    pub(super) last_dim_2d: Option<bool>,
+    pub(super) last_env: Option<SceneEnvironmentSettings>,
+    pub(super) pruned_batches: Vec<usize>,
+    pub(super) inject_on_destroy_hp: Option<i64>,
+    pub(super) inject_reentrant_load: Option<SceneTarget>,
+    pub(super) inject_transition_bonus: Option<String>,
 }
 
 impl RecordingHooks {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             events: Vec::new(),
             observed_hp_on_loaded: None,
@@ -181,13 +181,17 @@ impl SceneFlushHooks for RecordingHooks {
     }
 }
 
-fn build_world_bytes(world_guid: u128, is_2d: bool, records: Vec<EntityRecord>) -> Vec<u8> {
+pub(super) fn build_world_bytes(
+    world_guid: u128,
+    is_2d: bool,
+    records: Vec<EntityRecord>,
+) -> Vec<u8> {
     let mut doc = WorldDocument::new(EntityGuid::from_raw(world_guid), is_2d, 128.0);
     doc.persistent_entities = records;
     doc.encode_full().expect("encode world")
 }
 
-fn make_persistent_record(guid: u128, policy: PersistPolicy) -> EntityRecord {
+pub(super) fn make_persistent_record(guid: u128, policy: PersistPolicy) -> EntityRecord {
     let mut rec = EntityRecord::new(EntityGuid::from_raw(guid), None);
     rec.components.push(
         ComponentRecord::from_value("PersistAcrossScenes", 1, &PersistAcrossScenes::new(policy))
@@ -196,7 +200,7 @@ fn make_persistent_record(guid: u128, policy: PersistPolicy) -> EntityRecord {
     rec
 }
 
-fn make_test_vfs() -> (Arc<dyn VfsProvider>, ProjectSceneManifest) {
+pub(super) fn make_test_vfs() -> (Arc<dyn VfsProvider>, ProjectSceneManifest) {
     let mut builder = PakBuilder::new();
     builder.add_asset(
         "Worlds/MainMenu.aeworld",
@@ -328,7 +332,7 @@ fn make_test_vfs() -> (Arc<dyn VfsProvider>, ProjectSceneManifest) {
     (vfs, manifest)
 }
 
-fn wait_until_done(
+pub(super) fn wait_until_done(
     manager: &mut SceneRuntimeManager,
     world: &mut World,
     assets: &mut AssetManager,

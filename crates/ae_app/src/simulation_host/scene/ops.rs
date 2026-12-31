@@ -14,25 +14,41 @@ use ae_plugin_api::{SceneHandle, SceneLoadMode, SceneMembership, SceneOpId};
 use ae_renderer::asset::AssetManager;
 use ae_scene::{SceneDespawnTarget, collect_persistent_subtree_entities, despawn_scene_entities};
 
+/// Applies a single session or travel-parameter command immediately to `manager.session`.
+///
+/// Returns `Ok(())` when `cmd` was a session mutation and handled, or `Err(cmd)` otherwise.
+pub(super) fn try_apply_session_command(
+    manager: &mut SceneRuntimeManager,
+    cmd: SceneCommand,
+) -> Result<(), SceneCommand> {
+    match cmd {
+        SceneCommand::SessionSet { key, value } => {
+            let _ = manager.session.set(key, value);
+            Ok(())
+        }
+        SceneCommand::SessionRemove { key } => {
+            let _ = manager.session.remove(&key);
+            Ok(())
+        }
+        SceneCommand::SessionClear => {
+            manager.session.clear();
+            Ok(())
+        }
+        SceneCommand::SetTravelParam { key, value } => {
+            let _ = manager.session.set_travel_param(key, value);
+            Ok(())
+        }
+        other => Err(other),
+    }
+}
+
 /// Flushes ONLY session and travel-parameter writes immediately after `on_destroy`
 /// (Intermediate Gate 1), deferring all structural scene commands to the next frame.
 pub(super) fn flush_intermediate_session_gate(manager: &mut SceneRuntimeManager) {
     let drained = std::mem::take(&mut manager.pending_commands);
     for cmd in drained {
-        match cmd {
-            SceneCommand::SessionSet { key, value } => {
-                let _ = manager.session.set(key, value);
-            }
-            SceneCommand::SessionRemove { key } => {
-                let _ = manager.session.remove(&key);
-            }
-            SceneCommand::SessionClear => {
-                manager.session.clear();
-            }
-            SceneCommand::SetTravelParam { key, value } => {
-                let _ = manager.session.set_travel_param(key, value);
-            }
-            other => manager.deferred_commands.push_back(other),
+        if let Err(other) = try_apply_session_command(manager, cmd) {
+            manager.deferred_commands.push_back(other);
         }
     }
 }
@@ -54,14 +70,14 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
         .get(&scene_handle)
         .map(|i| i.path.clone());
 
-    // Cancel any in-flight preload/upload targeting this handle or its path.
+    // Cancel any in-flight preload/upload targeting this valid handle or its path.
     let cancel_ids: Vec<SceneOpId> = manager
         .ops
         .iter()
         .filter(|(id, rec)| {
             rec.state.is_active()
                 && manager.in_flight_jobs.contains_key(id)
-                && (rec.scene_handle == scene_handle
+                && ((scene_handle.is_valid() && rec.scene_handle == scene_handle)
                     || target_path
                         .as_deref()
                         .is_some_and(|p| !p.is_empty() && rec.target_path == p))
@@ -133,13 +149,14 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
     hooks.prune_subsystems(world, &despawned);
     manager.streaming_managers.remove(&scene_handle);
     manager.loaded_scenes.remove(&scene_handle);
+    manager.refresh_snapshot();
 
     hooks.on_event(
         manager,
         world,
         SceneLifecycleEvent::Unloaded {
             handle: scene_handle,
-            name: info.name,
+            name: info.name.clone(),
         },
     );
 
@@ -158,7 +175,7 @@ pub(super) fn handle_unload_command<H: SceneFlushHooks>(
             allow_activation: true,
             mode: SceneLoadMode::Additive,
             target_path: info.path,
-            target_name: String::new(),
+            target_name: info.name,
             scene_handle,
             is_transition_stage: false,
             error_code: None,
@@ -175,10 +192,10 @@ pub(super) fn handle_set_active_scene<H: SceneFlushHooks>(
     hooks: &mut H,
     scene_handle: SceneHandle,
 ) {
-    let Some(env) = manager
+    let Some((is_2d, cell_size, env)) = manager
         .loaded_scenes
         .get(&scene_handle)
-        .map(|i| i.environment.clone())
+        .map(|i| (i.is_2d, i.cell_size, i.environment.clone()))
     else {
         return;
     };
@@ -190,6 +207,7 @@ pub(super) fn handle_set_active_scene<H: SceneFlushHooks>(
         info.is_active = *h == scene_handle;
     }
     manager.active_scene = scene_handle;
+    hooks.sync_dimension(is_2d, cell_size);
     hooks.apply_environment(&env);
     hooks.apply_gravity(&env);
     manager.refresh_snapshot();

@@ -69,6 +69,7 @@ pub struct SessionStore {
     entries: BTreeMap<String, SessionValue>,
     total_bytes: usize,
     pending_travel_params: BTreeMap<String, SessionValue>,
+    pending_travel_bytes: usize,
     active_travel_params: BTreeMap<String, SessionValue>,
 }
 
@@ -163,21 +164,46 @@ impl SessionStore {
         &self.entries
     }
 
+    /// Recomputes tracked byte totals from the stored maps (used after deserialization).
+    pub fn recompute_byte_totals(&mut self) {
+        self.total_bytes = self.entries.iter().fold(0usize, |acc, (k, v)| {
+            acc.saturating_add(k.len()).saturating_add(v.byte_len())
+        });
+        self.pending_travel_bytes = self
+            .pending_travel_params
+            .iter()
+            .fold(0usize, |acc, (k, v)| {
+                acc.saturating_add(k.len()).saturating_add(v.byte_len())
+            });
+    }
+
     /// Stages a travel parameter for the next final `Single` scene transition.
     ///
     /// # Errors
-    /// Returns [`SceneErrorCode::QuotaExceeded`] when key/value size or count limits are exceeded.
+    /// Returns [`SceneErrorCode::QuotaExceeded`] when key/value size, key count, or cumulative
+    /// [`MAX_SESSION_BYTES`] limits would be exceeded.
     pub fn set_travel_param(
         &mut self,
         key: String,
         value: SessionValue,
     ) -> Result<(), SceneErrorCode> {
         validate_key_and_value(&key, &value)?;
-        if !self.pending_travel_params.contains_key(&key)
-            && self.pending_travel_params.len() >= MAX_SESSION_KEYS
-        {
+        let new_entry_bytes = key.len().saturating_add(value.byte_len());
+        let (is_existing, old_entry_bytes) = match self.pending_travel_params.get(&key) {
+            Some(existing) => (true, key.len().saturating_add(existing.byte_len())),
+            None => (false, 0),
+        };
+        if !is_existing && self.pending_travel_params.len() >= MAX_SESSION_KEYS {
             return Err(SceneErrorCode::QuotaExceeded);
         }
+        let next_total = self
+            .pending_travel_bytes
+            .saturating_sub(old_entry_bytes)
+            .saturating_add(new_entry_bytes);
+        if next_total > MAX_SESSION_BYTES {
+            return Err(SceneErrorCode::QuotaExceeded);
+        }
+        self.pending_travel_bytes = next_total;
         self.pending_travel_params.insert(key, value);
         Ok(())
     }
@@ -188,6 +214,13 @@ impl SessionStore {
     /// entering an intermediate `TransitionScene`.
     pub fn commit_travel_params(&mut self) {
         self.active_travel_params = std::mem::take(&mut self.pending_travel_params);
+        self.pending_travel_bytes = 0;
+    }
+
+    /// Returns the tracked cumulative byte footprint of `pending_travel_params`.
+    #[must_use]
+    pub const fn pending_travel_bytes(&self) -> usize {
+        self.pending_travel_bytes
     }
 
     /// Looks up a committed travel parameter visible to the currently active scene.

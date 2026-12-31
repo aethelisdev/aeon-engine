@@ -297,6 +297,7 @@ impl RenderHost {
     ///
     /// Returns `true` when the active dimension changed.
     pub fn set_dimension_mode(&mut self, is_2d: bool, cell_size: f32) -> bool {
+        let prev_cell_size = self.spatial_grid_cell_size;
         if cell_size.is_finite() && cell_size > 0.0 {
             self.spatial_grid_cell_size = cell_size.max(128.0);
         }
@@ -314,6 +315,7 @@ impl RenderHost {
             if changed {
                 configure_2d_camera(&mut self.camera);
                 self.spatial_grid = None;
+                self.render_state.release_3d();
                 self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
             }
             return changed;
@@ -326,17 +328,27 @@ impl RenderHost {
             if matches!(self.camera.mode, ae_camera::ProjectionMode::Orthographic) {
                 self.camera.mode = ae_camera::ProjectionMode::Perspective;
             }
+            self.camera.position = cgmath::Point3::new(0.0, 5.0, 12.0);
+            self.camera.target = cgmath::Point3::new(0.0, 0.0, 0.0);
+            self.camera.yaw = cgmath::Rad(-std::f32::consts::FRAC_PI_2);
+            self.camera.pitch = cgmath::Rad(-0.35);
             self.camera.znear = 0.1;
             self.camera.zfar = 10_000.0;
             self.render_state.ensure_3d(&self.camera);
-            let _ = self.ensure_spatial_grid();
+            self.spatial_grid = Some(SpatialGrid::new(self.spatial_grid_cell_size));
             self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
+        } else if (self.spatial_grid_cell_size - prev_cell_size).abs() > 1e-3 {
+            self.spatial_grid = Some(SpatialGrid::new(self.spatial_grid_cell_size));
         }
         changed
     }
 
     /// Synchronizes sanitized active-scene atmosphere, lighting, fog, and post-processing settings
     /// onto [`RenderHost::active_environment`] and [`RenderState::graphics_settings`].
+    ///
+    /// Uses `ae_light::atmosphere::sun_direction_from_angles` conventions (`sun_direction` points
+    /// **towards** the sun, `yaw = x.atan2(z)`) and leaves `environment_color` (sky/clear tint)
+    /// separate from `fog_color`.
     pub fn apply_scene_environment(&mut self, env: &SceneEnvironmentSettings) {
         let clean = env.sanitized();
         let gs = &mut self.render_state.graphics_settings;
@@ -345,10 +357,9 @@ impl RenderHost {
         gs.bloom_intensity = clean.bloom_intensity;
         gs.fog_enabled = clean.fog_enabled;
         gs.fog_distance = clean.fog_end.max(1.0);
-        gs.environment_color = clean.fog_color;
         let dir = clean.sun_direction;
         gs.sun_pitch = dir[1].clamp(-1.0, 1.0).asin();
-        gs.sun_yaw = dir[2].atan2(dir[0]);
+        gs.sun_yaw = dir[0].atan2(dir[2]);
         self.active_environment = clean;
     }
 

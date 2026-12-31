@@ -108,9 +108,27 @@ impl Physics2DRuntimeState {
     }
 
     /// Incrementally removes rigid bodies, colliders, joints, and caches belonging to `despawned`
-    /// entities across the primary 2D world without disturbing other loaded additive scenes.
+    /// entities across **all** 2D physics worlds (`MAIN` and any secondary worlds) without
+    /// disturbing other loaded additive scenes.
     pub fn remove_despawned_entities(&mut self, despawned: &[Entity]) -> usize {
-        self.worlds.main_mut().remove_despawned_entities(despawned)
+        self.worlds.remove_despawned_entities_all(despawned)
+    }
+
+    /// Authoritatively updates 2D gravity on `MAIN`, cached [`Self::last_settings`], and optional
+    /// ECS `Resources<Physics2DSettings>` so subsequent `sync_ecs`/`step_ecs` ticks never revert it.
+    pub fn set_gravity(&mut self, gravity: [f32; 2], resources: Option<&mut ae_core::Resources>) {
+        if !gravity[0].is_finite() || !gravity[1].is_finite() {
+            return;
+        }
+        self.last_settings.gravity = gravity;
+        self.worlds.main_mut().gravity = Vec2::from_array(gravity);
+        if let Some(res) = resources {
+            if let Some(settings) = res.get_mut::<Physics2DSettings>() {
+                settings.gravity = gravity;
+            } else {
+                res.insert(self.last_settings.clone());
+            }
+        }
     }
 
     /// Synchronizes Edit-mode structural or transform edits onto Rapier2D + BVH caches.
