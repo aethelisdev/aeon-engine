@@ -68,19 +68,32 @@ pub fn load_single_hit_mask_from_vfs(
 
 #[cfg(feature = "rendering")]
 fn texture_guid_for_path(path: &std::path::Path, vfs: Option<&dyn VfsProvider>) -> AssetGuid {
-    let norm = path.to_string_lossy().replace('\\', "/");
-    vfs.and_then(|v| v.entry_guid(&norm))
-        .unwrap_or_else(|| asset_guid_from_virtual_path(&norm))
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let norm = raw.strip_prefix("./").unwrap_or(&raw);
+    vfs.and_then(|v| v.entry_guid(norm))
+        .unwrap_or_else(|| asset_guid_from_virtual_path(norm))
 }
 
-/// Resolves live GPU texture dimensions `[width, height]` backing `sprite_id` inside
-/// `asset_manager`, reusing [`texture_guid_for_path`] so IDs match
-/// [`sync_ui_textures_and_sprite_guids`].
 #[cfg(feature = "rendering")]
-#[must_use]
+fn texture_guids_for_asset(
+    map_path: &std::path::Path,
+    source_path: &str,
+    vfs: Option<&dyn VfsProvider>,
+) -> [Option<AssetGuid>; 2] {
+    let primary = texture_guid_for_path(map_path, vfs);
+    let secondary = (!source_path.trim().is_empty())
+        .then(|| texture_guid_for_path(std::path::Path::new(source_path), vfs))
+        .filter(|&g| g != primary);
+    [Some(primary), secondary]
+}
+
 /// Resolves a sprite's GPU [`wgpu::TextureView`] and pixel extent `[width, height]` from
 /// `asset_manager` using the same VFS GUID derivation as [`sync_ui_textures_and_sprite_guids`].
+///
+/// Matches both the `texture_path_map` key (canonical or VFS path) and `TextureAsset::source_path`
+/// so `UiImage::sprite_id` values derived from project-relative virtual paths resolve reliably.
 #[cfg(feature = "rendering")]
+#[must_use]
 pub fn resolve_sprite_texture_view_and_size<'a>(
     sprite_id: u64,
     asset_manager: &'a ae_renderer::asset::AssetManager,
@@ -90,8 +103,12 @@ pub fn resolve_sprite_texture_view_and_size<'a>(
         let Some(tex) = asset_manager.textures.get(handle) else {
             continue;
         };
-        let guid = texture_guid_for_path(path, vfs);
-        if guid.as_u128() as u64 == sprite_id {
+        let guids = texture_guids_for_asset(path, &tex.source_path, vfs);
+        if guids
+            .into_iter()
+            .flatten()
+            .any(|g| g.as_u128() as u64 == sprite_id)
+        {
             return Some((
                 &tex.view,
                 [tex.width.max(1) as f32, tex.height.max(1) as f32],
@@ -101,7 +118,11 @@ pub fn resolve_sprite_texture_view_and_size<'a>(
     None
 }
 
+/// Resolves live GPU texture dimensions `[width, height]` backing `sprite_id` inside
+/// `asset_manager`, reusing [`texture_guid_for_path`] so IDs match
+/// [`sync_ui_textures_and_sprite_guids`].
 #[cfg(feature = "rendering")]
+#[must_use]
 pub fn resolve_sprite_texture_size(
     sprite_id: u64,
     asset_manager: &ae_renderer::asset::AssetManager,
@@ -231,19 +252,23 @@ pub fn sync_ui_textures_and_sprite_guids(
         let Some(tex) = asset_manager.textures.get(handle) else {
             continue;
         };
-        let guid = texture_guid_for_path(path, vfs);
-        let sprite_id = guid.as_u128() as u64;
-        if !ui_pass.mark_texture_revision_if_changed(sprite_id, tex.revision) {
-            continue;
+        for guid in texture_guids_for_asset(path, &tex.source_path, vfs)
+            .into_iter()
+            .flatten()
+        {
+            let sprite_id = guid.as_u128() as u64;
+            if !ui_pass.mark_texture_revision_if_changed(sprite_id, tex.revision) {
+                continue;
+            }
+            let _ = ui_pass.renderer_mut().register_texture_view(
+                device,
+                sprite_id,
+                &tex.view,
+                [tex.width, tex.height],
+            );
+            ui_pass.register_sprite_asset_guid(sprite_id, guid);
+            registered += 1;
         }
-        let _ = ui_pass.renderer_mut().register_texture_view(
-            device,
-            sprite_id,
-            &tex.view,
-            [tex.width, tex.height],
-        );
-        ui_pass.register_sprite_asset_guid(sprite_id, guid);
-        registered += 1;
     }
     registered
 }
@@ -276,6 +301,33 @@ fn load_mask_pair(
 mod tests {
     use super::*;
     use ae_world::{AssetKind, PakBuilder, PakCodec, PakMemoryVfsProvider};
+
+    #[cfg(feature = "rendering")]
+    #[test]
+    fn texture_guids_match_canonical_and_virtual_source_paths() {
+        let abs = std::path::Path::new("/tmp/project/Content/Sprites/Button/left.png");
+        let src = "./Content\\Sprites\\Button\\left.png";
+        let expected = asset_guid_from_virtual_path("Content/Sprites/Button/left.png");
+        let guids = texture_guids_for_asset(abs, src, None);
+        assert_eq!(
+            guids[0],
+            Some(asset_guid_from_virtual_path(abs.to_str().unwrap()))
+        );
+        assert_eq!(guids[1], Some(expected));
+
+        // Identical normalized paths must deduplicate to a single entry.
+        let same = texture_guids_for_asset(
+            std::path::Path::new("Content/Sprites/Button/left.png"),
+            src,
+            None,
+        );
+        assert_eq!(same[0], Some(expected));
+        assert_eq!(same[1], None);
+
+        // Blank source paths must not produce a bogus secondary GUID.
+        let blank = texture_guids_for_asset(abs, "   ", None);
+        assert_eq!(blank[1], None);
+    }
 
     #[test]
     fn loads_hit_masks_preserving_custom_pak_guid_and_rejecting_corrupt_entries() {
