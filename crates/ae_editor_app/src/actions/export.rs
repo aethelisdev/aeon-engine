@@ -435,6 +435,24 @@ pub fn start_project_export(engine: &mut EditorSession, req: ExportRequest, run_
     if engine.host_io.export_rx.is_some() {
         return;
     }
+    let manifest_err = {
+        let modal = engine.ui.export_modal_mut();
+        if modal.scene_manifest.loaded
+            && (!modal.scene_manifest.scenes.is_empty()
+                || !modal.scene_manifest.entry_scene.trim().is_empty())
+        {
+            modal.scene_manifest.to_validated_manifest().err()
+        } else {
+            None
+        }
+    };
+    if let Some(err) = manifest_err {
+        let modal = engine.ui.export_modal_mut();
+        modal.scene_manifest.status_message = err.clone();
+        modal.finish_error(&err);
+        modal.needs_window_redraw = true;
+        return;
+    }
     let mut resolved_req = req;
     resolved_req.selected_worlds =
         crate::actions::dispatcher::resolve_export_worlds(engine, resolved_req.selected_worlds);

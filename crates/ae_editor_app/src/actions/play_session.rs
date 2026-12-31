@@ -102,15 +102,17 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
                 .keys()
                 .copied()
                 .collect();
-            engine.sim.streaming = Some(ae_scene::RuntimeStreamingManager::from_world_dir(
-                world_dir,
-                meta.cell_size,
-                2,
-                3,
-                cells.clone(),
-                cells,
-                &engine.core.world,
-            ));
+            if !cells.is_empty() {
+                engine.sim.streaming = Some(ae_scene::RuntimeStreamingManager::from_world_dir(
+                    world_dir,
+                    meta.cell_size,
+                    2,
+                    3,
+                    cells.clone(),
+                    cells,
+                    &engine.core.world,
+                ));
+            }
         }
     }
     // Re-retain GPU handles deserialized by `restore_scene` BEFORE releasing Play-session pins,
