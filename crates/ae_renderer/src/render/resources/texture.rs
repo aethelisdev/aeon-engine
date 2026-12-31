@@ -100,11 +100,31 @@ impl RenderState {
             cpu_data.generate_mipmaps();
         }
 
-        let mip_level_count = cpu_data.mipmaps.len().max(1) as u32;
+        let max_dim = self
+            .device
+            .limits()
+            .max_texture_dimension_2d
+            .min(MAX_UNCOOKED_TEXTURE_DIM);
+        let base_mip_idx = select_upload_mip_start(&cpu_data.mipmaps, max_dim);
+        let upload_mips = &cpu_data.mipmaps[base_mip_idx..];
+        let base_mip = &upload_mips[0];
+        if base_mip_idx > 0 {
+            log::info!(
+                "Clamping oversized texture '{}' from {}x{} to {}x{} (mip {}, limit {})",
+                original_path,
+                cpu_data.width,
+                cpu_data.height,
+                base_mip.width,
+                base_mip.height,
+                base_mip_idx,
+                max_dim
+            );
+        }
 
+        let mip_level_count = upload_mips.len().max(1) as u32;
         let texture_size = wgpu::Extent3d {
-            width: cpu_data.width,
-            height: cpu_data.height,
+            width: base_mip.width,
+            height: base_mip.height,
             depth_or_array_layers: 1,
         };
 
@@ -124,7 +144,7 @@ impl RenderState {
             view_formats: &[],
         });
 
-        for (level_idx, mip_level) in cpu_data.mipmaps.iter().enumerate() {
+        for (level_idx, mip_level) in upload_mips.iter().enumerate() {
             let mip_size = wgpu::Extent3d {
                 width: mip_level.width,
                 height: mip_level.height,
@@ -204,8 +224,8 @@ impl RenderState {
             bind_group,
             revision: 0,
             source_path: original_path.to_string(),
-            width: cpu_data.width,
-            height: cpu_data.height,
+            width: base_mip.width,
+            height: base_mip.height,
         }
     }
 
@@ -632,5 +652,58 @@ pub fn upload_raw_texture(
         source_path: "internal://white_fallback.png".to_string(),
         width: cpu_data.width,
         height: cpu_data.height,
+    }
+}
+
+/// Maximum edge dimension permitted when uploading uncooked RGBA8 mip chains to the GPU.
+///
+/// Oversized raw image sheets (e.g. `13248x6368` sprite atlases) automatically start uploading from
+/// the first mip level fitting within this bound, keeping normalized `[0, 1]` UVs valid while
+/// preventing VRAM exhaustion during scene loads and Play transitions.
+pub const MAX_UNCOOKED_TEXTURE_DIM: u32 = 4096;
+
+/// Returns the first mip index in `mipmaps` whose width and height both fit within `max_dim`.
+///
+/// Falls back to the smallest available mip level when every level exceeds `max_dim`, and returns
+/// `0` for empty slices or zero limits so callers never index out of bounds unnecessarily.
+#[must_use]
+pub fn select_upload_mip_start(mipmaps: &[ae_texture::CpuMipmapLevel], max_dim: u32) -> usize {
+    if mipmaps.is_empty() || max_dim == 0 {
+        return 0;
+    }
+    mipmaps
+        .iter()
+        .position(|m| m.width <= max_dim && m.height <= max_dim)
+        .unwrap_or(mipmaps.len() - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mip(width: u32, height: u32) -> ae_texture::CpuMipmapLevel {
+        ae_texture::CpuMipmapLevel {
+            width,
+            height,
+            bytes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn select_upload_mip_start_clamps_oversized_sheets_and_handles_boundaries() {
+        assert_eq!(select_upload_mip_start(&[], MAX_UNCOOKED_TEXTURE_DIM), 0);
+        let chain = vec![
+            mip(13248, 6368),
+            mip(6624, 3184),
+            mip(3312, 1592),
+            mip(1656, 796),
+        ];
+        assert_eq!(select_upload_mip_start(&chain, 0), 0);
+        assert_eq!(select_upload_mip_start(&chain, 4096), 2);
+        assert_eq!(select_upload_mip_start(&chain, 2048), 3);
+        assert_eq!(select_upload_mip_start(&chain, 64), 3);
+
+        let exact = vec![mip(4096, 4096), mip(2048, 2048)];
+        assert_eq!(select_upload_mip_start(&exact, 4096), 0);
     }
 }
