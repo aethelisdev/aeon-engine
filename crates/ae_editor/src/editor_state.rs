@@ -68,7 +68,7 @@ impl EditorConfig {
 ///
 /// GPU asset refcount pins live alongside `EditorSession` (via `ae_scene::StagingAssetPins`) to
 /// keep `ae_editor` strictly WGPU-free.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlaySessionBackupMeta {
     /// Dimension mode active immediately before entering Play mode.
     pub dimension_is_2d: bool,
@@ -78,6 +78,10 @@ pub struct PlaySessionBackupMeta {
     pub active_scene_path: Option<std::path::PathBuf>,
     /// Active partitioned world directory before entering Play mode.
     pub saved_world_dir: Option<std::path::PathBuf>,
+    /// Spatial partition cell size active immediately before entering Play mode.
+    pub cell_size: f32,
+    /// Atmosphere, lighting, fog, post-process, and gravity snapshot active before Play mode.
+    pub environment: ae_plugin_api::SceneEnvironmentSettings,
 }
 
 /// Aeon Engine — Editor State
@@ -370,7 +374,9 @@ impl EditorState {
             }
         }
 
-        // Restore existing entities to pre-play snapshot state
+        // Restore existing entities to pre-play snapshot state and track `old_id -> new_id`
+        // remaps for entities re-spawned after a full Play-mode world wipe.
+        let mut entity_remap: HashMap<Entity, Entity> = HashMap::new();
         for (entity, snapshot) in &self.scene_backup {
             if world.contains(*entity) {
                 snapshot.apply_with_registry(world, *entity, self.component_registry);
@@ -390,6 +396,24 @@ impl EditorState {
                 let new_ent = snapshot.spawn_with_registry(world, self.component_registry);
                 let _ = world.insert_one(new_ent, ae_plugin_api::TransformDirty);
                 let _ = world.remove_one::<ae_plugin_api::GlobalTransform>(new_ent);
+                entity_remap.insert(*entity, new_ent);
+            }
+        }
+        if !entity_remap.is_empty() {
+            let all_entities: Vec<Entity> = world.iter().map(|e| e.entity()).collect();
+            for ent in all_entities {
+                if let Ok(parent) = world.get_copied::<ae_plugin_api::Parent>(ent)
+                    && let Some(&mapped) = entity_remap.get(&parent.0)
+                {
+                    let _ = world.insert_one(ent, ae_plugin_api::Parent(mapped));
+                }
+                if let Ok(children) = world.get_mut::<ae_plugin_api::Children>(ent) {
+                    for child in &mut children.0 {
+                        if let Some(&mapped) = entity_remap.get(child) {
+                            *child = mapped;
+                        }
+                    }
+                }
             }
         }
     }
@@ -517,5 +541,51 @@ mod tests {
             vec![entities[0], entities[1], entities[2]]
         );
         assert_eq!(editor.selected_entities_set.len(), 3);
+    }
+
+    #[test]
+    fn test_restore_scene_remaps_parent_children_after_full_wipe() {
+        let mut world = ae_ecs::World::new();
+        let parent = world.spawn((Position::default(),));
+        let child = world.spawn((Position::default(), ae_plugin_api::Parent(parent)));
+        let _ = world.insert_one(parent, ae_plugin_api::Children(vec![child]));
+
+        let mut editor = EditorState::default();
+        editor.backup_scene(&world);
+
+        // Simulate Play-mode full wipe (`SceneDespawnTarget::All`) invalidating original IDs.
+        let _ = world.despawn(child);
+        let _ = world.despawn(parent);
+        let _decoy = world.spawn((Position::default(),));
+        let _ = world.despawn(_decoy);
+
+        editor.restore_scene(&mut world);
+        assert_eq!(world.iter().count(), 2);
+
+        let restored_parent = world
+            .iter()
+            .find(|e| e.has::<ae_plugin_api::Children>())
+            .expect("restored parent")
+            .entity();
+        let restored_child = world
+            .iter()
+            .find(|e| e.has::<ae_plugin_api::Parent>())
+            .expect("restored child")
+            .entity();
+
+        assert_eq!(
+            world
+                .get_copied::<ae_plugin_api::Parent>(restored_child)
+                .ok()
+                .map(|p| p.0),
+            Some(restored_parent)
+        );
+        assert_eq!(
+            world
+                .get_cloned::<ae_plugin_api::Children>(restored_parent)
+                .ok()
+                .map(|c| c.0),
+            Some(vec![restored_child])
+        );
     }
 }

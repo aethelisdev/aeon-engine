@@ -380,6 +380,8 @@ mod tests {
             active_world_guid: EntityGuid(777),
             active_scene_path: Some(std::path::PathBuf::from("Content/Worlds/ep1.aeworld")),
             saved_world_dir: Some(std::path::PathBuf::from("Content/Worlds/Ep1")),
+            cell_size: 256.0,
+            environment: ae_plugin_api::SceneEnvironmentSettings::default(),
         };
         begin_play_session(&mut editor, &world, &cam, backup_meta.clone());
 
