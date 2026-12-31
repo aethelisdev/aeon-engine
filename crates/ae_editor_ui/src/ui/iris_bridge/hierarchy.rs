@@ -13,6 +13,8 @@ pub mod panel;
 pub mod rows;
 pub mod scene_groups;
 #[cfg(test)]
+mod scene_groups_tests;
+#[cfg(test)]
 pub mod tests;
 #[cfg(test)]
 pub mod tests_add_menu;

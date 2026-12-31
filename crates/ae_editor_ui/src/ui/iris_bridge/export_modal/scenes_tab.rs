@@ -16,7 +16,7 @@ use super::styles::{
 use super::tabs::compact_button;
 use super::types::{ExportDialogState, ExportUiAction};
 use crate::ui::iris_bridge::icons::{
-    ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_STAR, ICON_TRASH, ICON_WARNING,
+    ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_FOLDER_OPEN, ICON_STAR, ICON_TRASH, ICON_WARNING,
 };
 use crate::ui::types::EngineUiAction;
 use ae_export::{ProjectSceneManifestState, SceneManifestEntryDraft};
@@ -44,6 +44,7 @@ const fn idx_to_dim_hint(idx: usize) -> Option<bool> {
 }
 
 enum SceneRowOp {
+    Open(usize),
     SetEntry(usize),
     MoveUp(usize),
     MoveDown(usize),
@@ -261,6 +262,20 @@ fn render_scene_row_primary(
     row.when(!entry.exists_on_disk, render_missing_badge);
     if icon_action_btn(
         row,
+        "SceneOpenBtn",
+        ICON_FOLDER_OPEN,
+        if entry.exists_on_disk {
+            Color::rgba(0.32, 0.85, 0.98, 1.0)
+        } else {
+            row.theme().text_muted
+        },
+        scene_row_tag("scenes.row_open", idx),
+        !entry.exists_on_disk,
+    ) {
+        *op = Some(SceneRowOp::Open(idx));
+    }
+    if icon_action_btn(
+        row,
         "SceneMoveUpBtn",
         ICON_CHEVRON_UP,
         if idx == 0 {
@@ -383,8 +398,32 @@ fn render_scene_row_card(
     );
 }
 
-fn apply_scene_row_op(manifest: &mut ProjectSceneManifestState, op: SceneRowOp) {
+fn emit_open_scene_if_valid(
+    manifest: &ProjectSceneManifestState,
+    project_root: &std::path::Path,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    idx: usize,
+) {
+    if !manifest
+        .scenes
+        .get(idx)
+        .is_some_and(|s| s.exists_on_disk && !s.path.trim().is_empty())
+    {
+        return;
+    }
+    action_bus.emit(EngineUiAction::LoadSceneFromPath(
+        project_root.join(manifest.scenes[idx].path.trim()),
+    ));
+}
+
+fn apply_scene_row_op(
+    manifest: &mut ProjectSceneManifestState,
+    project_root: &std::path::Path,
+    action_bus: &mut ActionBus<EngineUiAction>,
+    op: SceneRowOp,
+) {
     match op {
+        SceneRowOp::Open(idx) => emit_open_scene_if_valid(manifest, project_root, action_bus, idx),
         SceneRowOp::SetEntry(idx) => manifest.set_entry_scene(idx),
         SceneRowOp::MoveUp(idx) => manifest.move_scene_up(idx),
         SceneRowOp::MoveDown(idx) => manifest.move_scene_down(idx),
@@ -405,7 +444,11 @@ fn render_indexed_scene_row(
     });
 }
 
-fn render_scene_rows_list(list: &mut UiScope<'_>, state: &mut ExportDialogState) {
+fn render_scene_rows_list(
+    list: &mut UiScope<'_>,
+    state: &mut ExportDialogState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     list.when(state.scene_manifest.scenes.is_empty(), |empty| {
         empty.empty_notice(
             "SceneManifestEmpty",
@@ -419,7 +462,7 @@ fn render_scene_rows_list(list: &mut UiScope<'_>, state: &mut ExportDialogState)
             |total, is_entry, entry, op| {
                 render_indexed_scene_row(list, idx, total, is_entry, entry, op)
             },
-            apply_scene_row_op,
+            |manifest, op| apply_scene_row_op(manifest, &state.project_root, action_bus, op),
         );
     }
 }
@@ -440,7 +483,7 @@ pub(super) fn render_scenes_and_build_order_tab(
     render_manifest_header_card(col, state, action_bus);
     col.titled_surface_card("Build Order (aeon_project.json::scenes[])", |card| {
         card.container_passive_named("SceneBuildOrderList", export_card_body_style(), |list| {
-            render_scene_rows_list(list, state);
+            render_scene_rows_list(list, state, action_bus);
         });
     });
 }
@@ -558,14 +601,19 @@ mod tests {
         );
         assert_eq!(state.scene_manifest.scenes.len(), 7);
 
-        // Save and Reload emit host actions.
+        // Open (on existing row 1), Save, and Reload emit host actions.
         let (_, _, actions) = render_with_events(
             &mut state,
             &[
+                (scene_row_tag("scenes.row_open", 1), left_click()),
                 (UiTag::from_str("scenes.save").raw(), left_click()),
                 (UiTag::from_str("scenes.reload").raw(), left_click()),
             ],
         );
+        assert!(actions.iter().any(|a| matches!(
+            a,
+            EngineUiAction::LoadSceneFromPath(p) if p.ends_with("Worlds/level_2.aeworld")
+        )));
         assert!(
             actions
                 .iter()

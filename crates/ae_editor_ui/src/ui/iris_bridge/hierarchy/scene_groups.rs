@@ -33,7 +33,7 @@ const PERSISTENT_GROUP_KEY: u64 = SceneHandle::PERSISTENT.0;
 const UNLISTED_GROUP_KEY: u64 = u64::MAX;
 const MAX_TREE_DEPTH: usize = 64;
 
-fn scene_group_header_tag(key: u64) -> u64 {
+pub(super) fn scene_group_header_tag(key: u64) -> u64 {
     UiTag::from_str("ae.hierarchy.scene_group")
         .indexed(key)
         .raw()
@@ -68,9 +68,10 @@ pub fn should_group_by_scene(
 }
 
 fn char_matches_unicode_ci(a: char, b: char) -> bool {
-    a.to_lowercase()
-        .filter(|&c| c != '\u{307}')
-        .eq(b.to_lowercase().filter(|&c| c != '\u{307}'))
+    matches!((a, b), ('I', 'ı') | ('ı', 'I'))
+        || a.to_lowercase()
+            .filter(|&c| c != '\u{307}')
+            .eq(b.to_lowercase().filter(|&c| c != '\u{307}'))
 }
 
 fn unicode_ci_starts_with(haystack: &str, needle: &str) -> bool {
@@ -120,7 +121,7 @@ fn insert_entity_into_bucket(
     }
 }
 
-fn populate_groups_single_pass(
+pub(super) fn populate_groups_single_pass(
     world: &ae_ecs::World,
     loaded_scenes: &[ae_scripting::SceneSummary],
     filter: HierarchyFilter,
@@ -130,6 +131,10 @@ fn populate_groups_single_pass(
     scratch.persistent.clear();
     scratch.unlisted.clear();
     scratch.next_row_idx = 0;
+    if loaded_scenes.is_empty() {
+        scratch.total_matched = 0;
+        return 0;
+    }
     if scratch.buckets.len() < loaded_scenes.len() {
         scratch.buckets.resize_with(loaded_scenes.len(), Vec::new);
     }
@@ -555,242 +560,4 @@ pub fn build_grouped_hierarchy_rows(
         },
     );
     params.scratch.total_matched
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn sample_scenes() -> Vec<ae_scripting::SceneSummary> {
-        vec![
-            ae_scripting::SceneSummary {
-                handle: SceneHandle(2),
-                name: "Episode1".to_owned(),
-                path: "Worlds/ep1.aeworld".to_owned(),
-                is_2d: false,
-                is_active: true,
-                entity_count: 1,
-            },
-            ae_scripting::SceneSummary {
-                handle: SceneHandle(3),
-                name: "HudScene".to_owned(),
-                path: "Worlds/hud.aeworld".to_owned(),
-                is_2d: true,
-                is_active: false,
-                entity_count: 1,
-            },
-        ]
-    }
-
-    #[test]
-    fn test_grouped_hierarchy_empty_loaded_scenes_never_hides_entities() {
-        let mut world = ae_ecs::World::new();
-        let _gm = world.spawn((
-            ae_plugin_api::Name("GameManager".to_owned()),
-            PersistAcrossScenes::default(),
-        ));
-        let _hero = world.spawn((ae_plugin_api::Name("Hero".to_owned()),));
-        assert!(!should_group_by_scene(false, &world, &[]));
-        assert!(should_group_by_scene(false, &world, &sample_scenes()));
-        assert!(!should_group_by_scene(true, &world, &sample_scenes()));
-    }
-
-    #[test]
-    fn test_grouped_hierarchy_sections_filters_turkish_search_and_collapse() {
-        let mut world = ae_ecs::World::new();
-        let _gm = world.spawn((
-            ae_plugin_api::Name("ŞehirYöneticisi".to_owned()),
-            PersistAcrossScenes::default(),
-            SceneMembership {
-                scene: SceneHandle::PERSISTENT,
-            },
-        ));
-        let hero = world.spawn((
-            ae_plugin_api::Name("İstanbulKahraman".to_owned()),
-            SceneMembership {
-                scene: SceneHandle(2),
-            },
-        ));
-        let _weapon = world.spawn((
-            ae_plugin_api::Name("Kılıç".to_owned()),
-            ae_plugin_api::Parent(hero),
-            SceneMembership {
-                scene: SceneHandle(2),
-            },
-        ));
-        let _hud = world.spawn((
-            ae_plugin_api::Name("HudOverlay".to_owned()),
-            ae_plugin_api::UiCanvas::default(),
-            SceneMembership {
-                scene: SceneHandle(3),
-            },
-        ));
-        let _orphan = world.spawn((
-            ae_plugin_api::Name("Orphan".to_owned()),
-            SceneMembership {
-                scene: SceneHandle(99),
-            },
-        ));
-        let _hidden_pause = world.spawn((
-            ae_plugin_api::Name("Pause".to_owned()),
-            ae_ui::PauseMenuUiTag,
-            SceneMembership {
-                scene: SceneHandle(2),
-            },
-        ));
-
-        let scenes = sample_scenes();
-        let mut collapsed = BTreeSet::new();
-        let mut scratch = SceneGroupsScratch::default();
-        let mut bus = ActionBus::new();
-
-        // Populate once before first draw (matches how frame loop warms scratch).
-        let total =
-            populate_groups_single_pass(&world, &scenes, HierarchyFilter::All, "", &mut scratch);
-        assert_eq!(
-            total, 5,
-            "PauseMenuUiTag must be excluded from footer count"
-        );
-
-        // Full tree renders active + secondary + unlisted + persistent + 5 rows.
-        let mut tree = UiTree::new();
-        let root = tree.create_root().expect("root");
-        {
-            let mut scope = UiScope::new(&mut tree, root);
-            let _ = build_grouped_hierarchy_rows(
-                &mut scope,
-                &world,
-                GroupedHierarchyParams {
-                    loaded_scenes: &scenes,
-                    search_query: "",
-                    filter: HierarchyFilter::All,
-                    selected_entity: None,
-                    collapsed: &mut collapsed,
-                    scratch: &mut scratch,
-                },
-                &mut bus,
-            );
-        }
-        let mut active_hdr = 0usize;
-        let mut secondary_hdr = 0usize;
-        let mut unlisted_hdr = 0usize;
-        let mut persistent_hdr = 0usize;
-        let mut rows = 0usize;
-        tree.traverse_depth_first(root, &mut |_id, node| match node.name.as_deref() {
-            Some("HierarchySceneGroupActive") => active_hdr += 1,
-            Some("HierarchySceneGroup") => secondary_hdr += 1,
-            Some("HierarchySceneGroupUnlisted") => unlisted_hdr += 1,
-            Some("HierarchySceneGroupPersistent") => persistent_hdr += 1,
-            Some("HierarchyEntityRow") => rows += 1,
-            _ => {}
-        });
-        assert_eq!(
-            (active_hdr, secondary_hdr, unlisted_hdr, persistent_hdr),
-            (1, 1, 1, 1)
-        );
-        assert_eq!(rows, 5);
-
-        // Turkish Unicode case-insensitive search ("şehir" matches "ŞehirYöneticisi", "istanbul" matches "İstanbulKahraman").
-        let turk_city = populate_groups_single_pass(
-            &world,
-            &scenes,
-            HierarchyFilter::All,
-            "şehir",
-            &mut scratch,
-        );
-        assert_eq!(turk_city, 1);
-        let turk_ist = populate_groups_single_pass(
-            &world,
-            &scenes,
-            HierarchyFilter::All,
-            "istanbul",
-            &mut scratch,
-        );
-        assert_eq!(turk_ist, 1);
-        let ui_only =
-            populate_groups_single_pass(&world, &scenes, HierarchyFilter::Ui, "", &mut scratch);
-        assert_eq!(ui_only, 1);
-
-        // Clicking header toggles collapse state.
-        let left_click = || InteractionEvent::Click {
-            button: MouseButton::Left,
-        };
-        let events = [(scene_group_header_tag(2), left_click())];
-        let _ =
-            populate_groups_single_pass(&world, &scenes, HierarchyFilter::All, "", &mut scratch);
-        let mut tree2 = UiTree::new();
-        let root2 = tree2.create_root().expect("root2");
-        {
-            let mut scope = UiScope::with_tagged_interactions(&mut tree2, root2, &events, None);
-            let _ = build_grouped_hierarchy_rows(
-                &mut scope,
-                &world,
-                GroupedHierarchyParams {
-                    loaded_scenes: &scenes,
-                    search_query: "",
-                    filter: HierarchyFilter::All,
-                    selected_entity: None,
-                    collapsed: &mut collapsed,
-                    scratch: &mut scratch,
-                },
-                &mut bus,
-            );
-        }
-        assert!(
-            collapsed.contains(&2),
-            "clicking scene header must collapse group"
-        );
-
-        // Re-render while collapsed -> Episode1's 2 rows are hidden.
-        let mut tree3 = UiTree::new();
-        let root3 = tree3.create_root().expect("root3");
-        {
-            let mut scope = UiScope::new(&mut tree3, root3);
-            let _ = build_grouped_hierarchy_rows(
-                &mut scope,
-                &world,
-                GroupedHierarchyParams {
-                    loaded_scenes: &scenes,
-                    search_query: "",
-                    filter: HierarchyFilter::All,
-                    selected_entity: None,
-                    collapsed: &mut collapsed,
-                    scratch: &mut scratch,
-                },
-                &mut bus,
-            );
-        }
-        let mut collapsed_rows = 0usize;
-        tree3.traverse_depth_first(root3, &mut |_id, node| {
-            if node.name.as_deref() == Some("HierarchyEntityRow") {
-                collapsed_rows += 1;
-            }
-        });
-        assert_eq!(collapsed_rows, 3);
-
-        // Clicking first visible row (HudOverlay in group 3) selects it.
-        let row_events = [(make_row_tag(0), left_click())];
-        let mut tree4 = UiTree::new();
-        let root4 = tree4.create_root().expect("root4");
-        {
-            let mut scope = UiScope::with_tagged_interactions(&mut tree4, root4, &row_events, None);
-            let _ = build_grouped_hierarchy_rows(
-                &mut scope,
-                &world,
-                GroupedHierarchyParams {
-                    loaded_scenes: &scenes,
-                    search_query: "",
-                    filter: HierarchyFilter::All,
-                    selected_entity: None,
-                    collapsed: &mut collapsed,
-                    scratch: &mut scratch,
-                },
-                &mut bus,
-            );
-        }
-        assert!(
-            bus.drain()
-                .any(|a| matches!(a, EngineUiAction::SelectEntity(Some(_))))
-        );
-    }
 }

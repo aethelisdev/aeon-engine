@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn test_persist_card_policy_change_emits_update_action() {
+    fn test_persist_card_renders_policy_combobox_and_hint() {
         let mut world = ae_ecs::World::new();
         let ent = world.spawn((ae_plugin_api::PersistAcrossScenes {
             policy: ae_plugin_api::PersistPolicy::UniqueBySourceGuid,
