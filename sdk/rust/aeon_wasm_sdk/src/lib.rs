@@ -19,6 +19,8 @@ pub mod line;
 pub mod physics_2d;
 pub mod prelude;
 pub mod runtime;
+pub mod scene;
+pub mod session;
 pub mod sprite;
 pub mod timer;
 pub mod ui;

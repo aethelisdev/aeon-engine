@@ -214,6 +214,13 @@ mod wasm_ui_imports;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm_ui_imports::*;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "ffi_scene_wasm32.rs"]
+mod wasm_scene_imports;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm_scene_imports::*;
+
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ffi_host_stub.rs"]
 mod host_stub;
@@ -243,3 +250,10 @@ mod host_ui_stub;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use host_ui_stub::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ffi_scene_host_stub.rs"]
+mod host_scene_stub;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use host_scene_stub::*;

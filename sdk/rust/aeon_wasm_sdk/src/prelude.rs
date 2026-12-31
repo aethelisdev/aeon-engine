@@ -54,6 +54,8 @@ pub use crate::physics_2d::{
     set_target_joint_slot_2d, set_velocity_2d, sleep_2d, time_since_grounded_2d, wake_up_2d,
 };
 pub use crate::runtime::{WasmHeapAllocator, on_wasm_panic};
+pub use crate::scene;
+pub use crate::session;
 pub use crate::sprite::{
     SpriteDrawMode, sprite_get_draw_mode, sprite_get_enabled, sprite_get_flip_x, sprite_get_flip_y,
     sprite_get_order_in_layer, sprite_get_size, sprite_get_sliced_borders,
