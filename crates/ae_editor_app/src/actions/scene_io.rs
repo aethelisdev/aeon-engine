@@ -276,6 +276,10 @@ pub(crate) fn apply_loaded_scene_to_session(
     let is_2d = engine.render.is_2d();
     engine.sim.streaming = if is_2d { None } else { applied.streaming };
     if is_2d {
+        let _ = ae_app::animator_pipeline::sync_mesh_skin_2d_rest_poses(
+            &mut engine.core.world,
+            &engine.sim.animator_pipeline.assets,
+        );
         ae_app::sync_world_transforms_and_physics(
             &mut engine.core.world,
             None,
@@ -283,6 +287,10 @@ pub(crate) fn apply_loaded_scene_to_session(
             true,
             None,
         );
+        engine
+            .sim
+            .physics_2d
+            .sync_dirty_edit(&mut engine.core.world);
     } else {
         engine
             .sim

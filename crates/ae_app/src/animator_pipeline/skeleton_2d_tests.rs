@@ -256,3 +256,92 @@ fn test_animator_pipeline_skips_unregistered_2d_skin_and_respects_cull_mode() {
     pipeline.reset_for_mode_transition();
     assert_eq!(pipeline.last_metrics().entities_evaluated, 0);
 }
+
+#[test]
+fn test_sync_mesh_skin_2d_rest_poses_overwrites_stale_cached_vertices_and_skips_missing() {
+    let mut assets = super::assets::AnimatorAssetStore::new();
+    let skeleton = Skeleton2D::new(vec![Bone2D {
+        name: "root".to_string(),
+        parent: None,
+        rest_pos: [0.0, -1.65],
+        rest_angle_rad: 0.0,
+        rest_scale: [1.24, 1.24],
+        length: 0.2,
+    }]);
+    let mesh = SpriteMesh2D::from_grid_auto_weights(1.0, 2.0, 1, 1, &skeleton);
+    let expected: Vec<[f32; 2]> = mesh.vertices.iter().map(|v| v.rest_pos).collect();
+    assets.register_skeleton_2d(101, skeleton);
+    assets.register_sprite_mesh_2d(202, mesh);
+
+    // Same vertex count (4), but corrupted by a stale -1.265 Y shift saved in Edit mode.
+    let stale_positions: Vec<[f32; 2]> = expected.iter().map(|&[x, y]| [x, y - 1.265]).collect();
+    let mut world = World::new();
+    let valid_ent = world.spawn((MeshSkin2D {
+        skeleton_guid: 101,
+        mesh_guid: 202,
+        deformed_positions: stale_positions,
+        ..Default::default()
+    },));
+    let missing_ent = world.spawn((MeshSkin2D {
+        skeleton_guid: 999,
+        mesh_guid: 888,
+        deformed_positions: vec![[3.0, -4.0]],
+        ..Default::default()
+    },));
+
+    let synced = super::skeleton_2d::sync_mesh_skin_2d_rest_poses(&mut world, &assets);
+    assert_eq!(synced, 1);
+
+    let valid_skin = world
+        .get_cloned::<MeshSkin2D>(valid_ent)
+        .expect("valid skin");
+    assert_eq!(valid_skin.deformed_positions.len(), expected.len());
+    for (actual, gold) in valid_skin.deformed_positions.iter().zip(expected.iter()) {
+        assert!(
+            (actual[0] - gold[0]).abs() < 1e-5 && (actual[1] - gold[1]).abs() < 1e-5,
+            "Rest pose mismatch: actual={actual:?} expected={gold:?}"
+        );
+    }
+
+    // Negative boundary: missing skeleton/mesh GUIDs leave entity buffers untouched.
+    let missing_skin = world
+        .get_cloned::<MeshSkin2D>(missing_ent)
+        .expect("missing skin");
+    assert_eq!(missing_skin.deformed_positions, vec![[3.0, -4.0]]);
+
+    // With an Animator entry clip bound, Edit-mode sync applies clip t=0 (e.g. hides prop via scale=0).
+    let ctrl_guid_raw = 0x2D_E001_u64;
+    let ctrl_guid = AssetGuid::from_raw(u128::from(ctrl_guid_raw));
+    let clip_guid = 0x2D_E010_u64;
+    let _ = assets.compile_and_register_controller(
+        ctrl_guid,
+        &make_single_clip_controller(ctrl_guid_raw, clip_guid),
+    );
+    let hidden_prop_clip = SkeletalClip2DAsset {
+        format_version: 1,
+        guid: StableClipId(clip_guid),
+        name: "IdleHide".to_string(),
+        duration_secs: 1.0,
+        looping: true,
+        tracks: vec![BoneTrack2D {
+            bone_index: 0,
+            pos_keys: Vec::new(),
+            angle_keys: Vec::new(),
+            scale_keys: vec![ae_2d::skeleton::Vec2Key2D {
+                time_norm: 0.0,
+                value: [0.0, 0.0],
+                tangent: TangentMode::Linear,
+            }],
+        }],
+    };
+    assets.register_skeletal_clips_2d(ctrl_guid, &[hidden_prop_clip], Vec::new());
+    let _ = world.insert_one(valid_ent, Animator::with_controller(ctrl_guid));
+    assert_eq!(
+        super::skeleton_2d::sync_mesh_skin_2d_rest_poses(&mut world, &assets),
+        1
+    );
+    let idle_skin = world
+        .get_cloned::<MeshSkin2D>(valid_ent)
+        .expect("idle skin");
+    assert_eq!(idle_skin.pose.local[0].scale, [0.0, 0.0]);
+}

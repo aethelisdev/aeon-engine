@@ -121,6 +121,16 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
     // Re-retain GPU handles deserialized by `restore_scene` BEFORE releasing Play-session pins,
     // keeping Edit-scene asset refcounts strictly balanced (net delta `0`).
     ae_scene::retain_world_entities(&engine.core.world, &mut engine.render.asset_manager);
+    if engine.render.is_2d() {
+        let _ = ae_app::animator_pipeline::sync_mesh_skin_2d_rest_poses(
+            &mut engine.core.world,
+            &engine.sim.animator_pipeline.assets,
+        );
+        engine
+            .sim
+            .physics_2d
+            .sync_dirty_edit(&mut engine.core.world);
+    }
     engine
         .sim
         .scene_manager

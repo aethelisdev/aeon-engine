@@ -44,4 +44,6 @@ pub use ik_cache::{
 pub use root_motion::{
     EntityWarpTargets, PendingRootMotion, RootMotionAccumulator, WarpTargetPose,
 };
+#[cfg(feature = "2d")]
+pub use skeleton_2d::sync_mesh_skin_2d_rest_poses;
 pub use step::{AnimatorPipeline, AnimatorStepMetrics};

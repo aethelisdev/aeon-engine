@@ -118,3 +118,55 @@ pub(crate) fn merge_mesh_skin_2d_job(
         }
     }
 }
+
+/// Rebuilds [`MeshSkin2D`] topology, pose buffers, and local `deformed_positions` directly from
+/// authoritative [`AnimatorAssetStore`] `Skeleton2D` and `SpriteMesh2D` data.
+///
+/// When the entity also carries an [`ae_animator::Animator`] bound to a registered 2D skeletal
+/// clip library, samples the controller entry state's clip at `t = 0.0` so prop visibility
+/// (`scale_keys`) and initial stance match Play mode identically; otherwise evaluates rest pose.
+/// Called after 2D scene loads and Play-to-Edit restores so stale serialized vertex caches can never
+/// desynchronize Edit-mode visual bounds from Play-mode evaluation or `Collider2D` wireframes.
+/// Entities referencing missing skeleton or mesh GUIDs are left untouched.
+pub fn sync_mesh_skin_2d_rest_poses(world: &mut World, assets: &AnimatorAssetStore) -> usize {
+    let mut updated = 0usize;
+    for (anim_opt, skin) in world.query_mut::<(Option<&ae_plugin_api::Animator>, &mut MeshSkin2D)>()
+    {
+        let (Some(skeleton), Some(mesh)) = (
+            assets.skeleton_2d(skin.skeleton_guid),
+            assets.sprite_mesh_2d(skin.mesh_guid),
+        ) else {
+            continue;
+        };
+        skin.sync_mesh_topology(mesh);
+        skin.pose.reset_to_rest(skeleton);
+
+        if let Some(anim) = anim_opt
+            && let Some(reg) = assets.controller(anim.controller_guid)
+            && let Some(lib) = assets.skeletal_library_2d(anim.controller_guid)
+            && let Some(clip) = entry_clip_for_controller(&reg.compiled, lib)
+        {
+            for (b_idx, dst) in skin.pose.local.iter_mut().enumerate() {
+                *dst = clip.sample_bone(b_idx, 0.0, *dst);
+            }
+        }
+
+        skeleton.evaluate_world_into(&mut skin.pose);
+        skin_mesh_2d_local_into(mesh, &skin.pose.skin_matrices, &mut skin.deformed_positions);
+        updated += 1;
+    }
+    updated
+}
+
+fn entry_clip_for_controller<'a>(
+    compiled: &ae_animator::CompiledAnimatorController,
+    lib: &'a ae_2d::skeleton::SkeletalClipLibrary2D,
+) -> Option<&'a ae_2d::skeleton::CompiledSkeletalClip2D> {
+    let layer = compiled.layers.first()?;
+    let sm = compiled.state_machines.get(layer.root_machine.index()?)?;
+    let state = sm.states.get(sm.entry_state?.index()?)?;
+    match state.motion {
+        ae_animator::CompiledStateMotion::Clip(slot) => lib.get(slot),
+        _ => None,
+    }
+}
