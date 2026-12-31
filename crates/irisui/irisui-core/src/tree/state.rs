@@ -52,13 +52,17 @@ impl UiTree {
     /// * `tag` - Optional 64-bit semantic tag of the opened menu, or `None` to close all dropdowns.
     #[inline]
     pub fn set_active_menu(&mut self, tag: Option<u64>) {
+        if tag != self.active_menu_bar_tag {
+            self.active_submenus.clear();
+        }
         self.active_menu_bar_tag = tag;
     }
 
-    /// Closes any currently opened menu bar dropdown popup.
+    /// Closes any currently opened menu bar dropdown popup and clears nested submenu state.
     #[inline]
     pub fn close_menu(&mut self) {
         self.active_menu_bar_tag = None;
+        self.active_submenus.clear();
     }
 
     /// Returns whether the modal dialog identified by semantic `tag` is currently opened.
