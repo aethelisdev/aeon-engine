@@ -38,6 +38,34 @@ impl ScriptManager {
         self.host.ext_commands.drain::<T>()
     }
 
+    /// Shared deterministic schedule-safe extension dispatch helper reusing `schedule_scratch`
+    /// without heap allocation in steady state.
+    pub(super) fn dispatch_scheduled_extension_hooks(
+        &mut self,
+        inputs: &mut ScriptTickInputs<'_>,
+        dt: f32,
+        flush_world_commands: bool,
+        mut visit: impl FnMut(&mut Self, &mut ScriptTickInputs<'_>, (u64, u64), f32),
+    ) {
+        if !inputs
+            .event_bus
+            .is_module_enabled(ae_plugin_api::EngineModule::Scripting)
+        {
+            return;
+        }
+        self.fill_schedule_scratch(false);
+        let schedule = std::mem::take(&mut self.schedule_scratch);
+        for &(_, key) in &schedule {
+            visit(self, inputs, key, dt);
+        }
+        self.schedule_scratch = schedule;
+        if flush_world_commands {
+            self.dispatch_pending_signals(inputs, dt);
+            self.dispatch_pending_custom_calls(inputs, dt);
+            self.flush_commands_to_world(inputs, dt);
+        }
+    }
+
     /// Dispatches arbitrary subsystem hook payloads onto matching entity script attachments in
     /// deterministic `(event_order, execution_order, stack_index)` order, flushing reactive script
     /// signals, custom calls, and world commands cleanly upon completion.
@@ -56,10 +84,10 @@ impl ScriptManager {
             return;
         }
         self.fill_schedule_scratch(false);
+        let schedule = std::mem::take(&mut self.schedule_scratch);
         for ev in events {
             let target_bits = entity_bits_of(ev);
-            for idx in 0..self.schedule_scratch.len() {
-                let key = self.schedule_scratch[idx].1;
+            for &(_, key) in &schedule {
                 if key.0 != target_bits {
                     continue;
                 }
@@ -68,6 +96,7 @@ impl ScriptManager {
                 });
             }
         }
+        self.schedule_scratch = schedule;
         self.dispatch_pending_signals(inputs, dt);
         self.dispatch_pending_custom_calls(inputs, dt);
         self.flush_commands_to_world(inputs, dt);

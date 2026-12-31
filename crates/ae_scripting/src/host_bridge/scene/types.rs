@@ -23,10 +23,7 @@ pub const MAX_SESSION_KEYS: usize = 4_096;
 /// Maximum byte length allowed for a single `Bytes` or `String` session value (`64 KiB`).
 pub const MAX_SESSION_VALUE_BYTES: usize = 65_536;
 
-/// Alias for the per-value byte limit (`64 KiB`) enforced on script session writes.
-pub const MAX_SESSION_BYTES: usize = MAX_SESSION_VALUE_BYTES;
-
-/// Maximum cumulative byte footprint permitted across all entries in [`super::SessionStore`] (`4 MiB`).
+/// Maximum cumulative byte footprint permitted across entries in [`super::SessionStore`] (`4 MiB`).
 pub const MAX_SESSION_STORE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Lifecycle state of an asynchronous or synchronous scene operation.
@@ -274,18 +271,19 @@ pub fn sanitize_scene_target(target: SceneTargetRef) -> Option<SceneTargetRef> {
     }
 }
 
-/// Validates a session or travel-parameter key against emptiness, control chars, and
-/// [`MAX_SESSION_KEY_LEN`].
+/// Validates a session or travel-parameter key against emptiness, whitespace-only input, control
+/// characters, and [`MAX_SESSION_KEY_LEN`], trimming leading and trailing whitespace consistently
+/// with [`sanitize_scene_alias`].
 #[must_use]
 pub fn sanitize_session_key(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.len() > MAX_SESSION_KEY_LEN || raw.chars().any(char::is_control) {
+    if raw.len() > MAX_SESSION_KEY_LEN || raw.chars().any(char::is_control) {
         return None;
     }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    Some(raw.to_owned())
+    Some(trimmed.to_owned())
 }
 
 /// Validates a [`SessionValue`] against byte limits ([`MAX_SESSION_VALUE_BYTES`]) and

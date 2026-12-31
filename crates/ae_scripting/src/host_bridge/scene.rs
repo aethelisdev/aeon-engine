@@ -13,14 +13,14 @@ pub mod session;
 mod tests;
 pub mod types;
 
-pub use cache::SceneReadCache;
+pub use cache::{MAX_TRACKED_SCENE_OPS, SceneReadCache};
 pub use commands::SceneScriptCommand;
 pub use events::{EntityAwakeEvent, EntityDestroyEvent, SceneScriptEvent};
 pub use session::SessionStore;
 pub use types::{
-    MAX_SCENE_PATH_LEN, MAX_SESSION_BYTES, MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS,
-    MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES, SceneErrorCode, SceneLoadRequest,
-    SceneOpSnapshot, SceneOpState, SceneSummary, SceneTargetRef, SessionValue, SessionValueRef,
-    sanitize_scene_alias, sanitize_scene_load_request, sanitize_scene_path, sanitize_scene_target,
-    sanitize_session_key, sanitize_session_value,
+    MAX_SCENE_PATH_LEN, MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES,
+    MAX_SESSION_VALUE_BYTES, SceneErrorCode, SceneLoadRequest, SceneOpSnapshot, SceneOpState,
+    SceneSummary, SceneTargetRef, SessionValue, SessionValueRef, sanitize_scene_alias,
+    sanitize_scene_load_request, sanitize_scene_path, sanitize_scene_target, sanitize_session_key,
+    sanitize_session_value,
 };

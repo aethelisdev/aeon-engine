@@ -106,6 +106,19 @@ pub trait ScriptInstance: Send {
         false
     }
 
+    /// Returns `true` when this script handles [`crate::EntityAwakeEvent`] (`on_awake`) hooks.
+    ///
+    /// Returning `false` skips per-instance timing and boxed instance swaps during scene spawns.
+    fn wants_awake_hook(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when this script subscribes to [`crate::EntityDestroyEvent`] extension hooks
+    /// in addition to standard [`ScriptLifecyclePhase::Destroy`] callbacks.
+    fn wants_destroy_event(&self) -> bool {
+        false
+    }
+
     /// Dispatches a physical collision contact event onto `self`.
     fn invoke_collision(
         &mut self,

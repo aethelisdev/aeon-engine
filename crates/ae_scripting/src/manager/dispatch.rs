@@ -296,7 +296,8 @@ impl ScriptManager {
         {
             return true;
         }
-        self.invoke_on_instance(inputs, key, dt, true, |instance, ctx| {
+        let sync_props_after = phase != ScriptLifecyclePhase::Destroy;
+        self.invoke_on_instance(inputs, key, dt, sync_props_after, |instance, ctx| {
             instance.invoke_lifecycle(phase, ctx)
         })
     }

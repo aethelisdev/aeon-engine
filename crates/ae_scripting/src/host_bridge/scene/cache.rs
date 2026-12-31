@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Lock-free `Sync` read cache mirroring active scene metadata, operation progress snapshots,
-//! read-only session/travel entries, and a monotonic lossless `1..=i64::MAX` operation ID counter.
+//! Lock-free `Sync` read cache mirroring active scene metadata, bounded operation progress
+//! snapshots, read-only session/travel entries, and a monotonic lossless `1..=i64::MAX` operation
+//! ID counter.
 
 use super::session::SessionStore;
 use super::types::{SceneOpSnapshot, SceneOpState, SceneSummary, SessionValue, SessionValueRef};
@@ -10,7 +11,31 @@ use crate::host_bridge::sorted_table::{sorted_get_ref, sorted_upsert};
 use ae_plugin_api::{MAX_SAFE_I64_SCENE_ID, SceneHandle, SceneOpId};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Maximum number of inactive (`Completed`/`Cancelled`/`Failed`) operation snapshots retained
+/// inside [`SceneReadCache`] alongside all active operations.
+pub const MAX_TRACKED_SCENE_OPS: usize = 64;
+
+/// Zero-allocation virtual path comparator normalizing slashes (`\` -> `/`), skipping leading and
+/// interior `./` segments, and collapsing repeated separators while preserving case sensitivity
+/// to match Linux `DiskVFS` semantics.
+fn eq_normalized_virtual_path(a: &str, b: &str) -> bool {
+    let mut ia = a
+        .split(['/', '\\'])
+        .filter(|seg| !seg.is_empty() && *seg != ".");
+    let mut ib = b
+        .split(['/', '\\'])
+        .filter(|seg| !seg.is_empty() && *seg != ".");
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(sa), Some(sb)) if sa == sb => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
 
 /// Read-only scene and session snapshot stored inside [`crate::ExtensionReadRegistry`].
 ///
@@ -24,7 +49,8 @@ pub struct SceneReadCache {
     ops: Vec<(SceneOpId, SceneOpSnapshot)>,
     session_entries: BTreeMap<String, SessionValue>,
     active_travel_params: BTreeMap<String, SessionValue>,
-    next_op_id: AtomicU64,
+    synced_revision: u64,
+    next_op_id: Arc<AtomicU64>,
 }
 
 impl Default for SceneReadCache {
@@ -42,6 +68,7 @@ impl fmt::Debug for SceneReadCache {
             .field("op_count", &self.ops.len())
             .field("session_key_count", &self.session_entries.len())
             .field("travel_param_count", &self.active_travel_params.len())
+            .field("synced_revision", &self.synced_revision)
             .field("next_op_id", &self.next_op_id.load(Ordering::Relaxed))
             .finish()
     }
@@ -51,6 +78,18 @@ impl SceneReadCache {
     /// Creates an empty [`SceneReadCache`] with its monotonic `op_id` counter initialized at `1`.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_shared_op_id_counter(Arc::new(AtomicU64::new(1)))
+    }
+
+    /// Creates an empty [`SceneReadCache`] sharing a host-owned monotonic `AtomicU64` counter so
+    /// script- and host-allocated [`SceneOpId`]s remain globally collision-free even across
+    /// `ExtensionReadRegistry::clear()`.
+    #[must_use]
+    pub fn with_shared_op_id_counter(counter: Arc<AtomicU64>) -> Self {
+        let cur = counter.load(Ordering::Relaxed);
+        if cur == 0 {
+            let _ = counter.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Relaxed);
+        }
         Self {
             active_scene: SceneHandle::INVALID,
             active_name: String::new(),
@@ -59,8 +98,21 @@ impl SceneReadCache {
             ops: Vec::new(),
             session_entries: BTreeMap::new(),
             active_travel_params: BTreeMap::new(),
-            next_op_id: AtomicU64::new(1),
+            synced_revision: 0,
+            next_op_id: counter,
         }
+    }
+
+    /// Returns a cloned handle to the shared monotonic `op_id` counter.
+    #[must_use]
+    pub fn shared_op_id_counter(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.next_op_id)
+    }
+
+    /// Returns the current candidate raw operation ID without consuming it.
+    #[must_use]
+    pub fn next_op_id_value(&self) -> u64 {
+        self.next_op_id.load(Ordering::Acquire)
     }
 
     /// Allocates the next strictly monotonic lossless [`SceneOpId`] (`1..=i64::MAX`) without locks.
@@ -107,6 +159,17 @@ impl SceneReadCache {
         }
     }
 
+    /// Returns the last host snapshot revision mirrored into this cache.
+    #[must_use]
+    pub const fn synced_revision(&self) -> u64 {
+        self.synced_revision
+    }
+
+    /// Records the host snapshot revision mirrored into this cache.
+    pub fn set_synced_revision(&mut self, revision: u64) {
+        self.synced_revision = revision;
+    }
+
     /// Clears mirrored scene, op, and session snapshots while preserving backing `Vec` capacity
     /// and leaving the monotonic `op_id` counter intact.
     pub fn clear_snapshot(&mut self) {
@@ -117,6 +180,7 @@ impl SceneReadCache {
         self.ops.clear();
         self.session_entries.clear();
         self.active_travel_params.clear();
+        self.synced_revision = 0;
     }
 
     /// Updates active scene identity fields.
@@ -137,13 +201,35 @@ impl SceneReadCache {
         self.loaded_scenes = scenes;
     }
 
-    /// Inserts or updates a single operation snapshot while keeping sorted lookup order.
+    /// Inserts or updates a single operation snapshot while keeping sorted lookup order and
+    /// bounding retained inactive operation snapshots to [`MAX_TRACKED_SCENE_OPS`].
     pub fn upsert_op(&mut self, snapshot: SceneOpSnapshot) {
         if snapshot.op_id.is_valid() {
             let next_floor = snapshot.op_id.0.saturating_add(1);
             self.raise_op_id_floor(next_floor);
             sorted_upsert(&mut self.ops, snapshot.op_id, snapshot);
+            self.prune_inactive_ops();
         }
+    }
+
+    fn prune_inactive_ops(&mut self) {
+        let inactive_count = self
+            .ops
+            .iter()
+            .filter(|(_, s)| !s.state.is_active())
+            .count();
+        if inactive_count <= MAX_TRACKED_SCENE_OPS {
+            return;
+        }
+        let mut to_drop = inactive_count - MAX_TRACKED_SCENE_OPS;
+        self.ops.retain(|(_, s)| {
+            if to_drop > 0 && !s.state.is_active() {
+                to_drop -= 1;
+                false
+            } else {
+                true
+            }
+        });
     }
 
     /// Replaces all tracked operation snapshots while preserving backing `Vec` capacity.
@@ -201,6 +287,12 @@ impl SceneReadCache {
         self.loaded_scenes.len()
     }
 
+    /// Returns the number of tracked operation snapshots (active + bounded inactive history).
+    #[must_use]
+    pub fn tracked_op_count(&self) -> usize {
+        self.ops.len()
+    }
+
     /// Looks up a loaded scene summary by handle.
     #[must_use]
     pub fn find_scene_by_handle(&self, handle: SceneHandle) -> Option<&SceneSummary> {
@@ -214,16 +306,15 @@ impl SceneReadCache {
     }
 
     /// Returns `true` when any loaded scene matches `name_or_path` (case-insensitive alias or
-    /// slash-normalized path).
+    /// zero-allocation normalized case-sensitive VFS path).
     #[must_use]
     pub fn is_scene_loaded(&self, name_or_path: &str) -> bool {
         let needle = name_or_path.trim();
         if needle.is_empty() {
             return false;
         }
-        let norm_needle = needle.replace('\\', "/");
         self.loaded_scenes.iter().any(|s| {
-            s.name.eq_ignore_ascii_case(needle) || s.path.eq_ignore_ascii_case(&norm_needle)
+            s.name.eq_ignore_ascii_case(needle) || eq_normalized_virtual_path(&s.path, needle)
         })
     }
 

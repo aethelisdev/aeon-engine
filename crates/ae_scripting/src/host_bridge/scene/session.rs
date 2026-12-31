@@ -5,7 +5,7 @@
 //! scene transitions without leaking stale parameters into subsequent levels.
 
 use super::types::{
-    MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, SceneErrorCode, SessionValue,
+    MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, SceneErrorCode, SessionValue, sanitize_session_key,
     sanitize_session_value,
 };
 use serde::{Deserialize, Serialize};
@@ -18,20 +18,28 @@ use std::collections::BTreeMap;
 /// `TransitionScene` so parameters set before `A -> Transition -> B` survive and merge with any
 /// parameters written by the transition screen before committing into `active_travel_params` when
 /// final target `B` activates.
+///
+/// Byte counters (`total_bytes`, `pending_travel_bytes`) are skipped during serialization so
+/// untrusted payloads cannot spoof quota usage; call [`Self::validate_and_recompute`] (or
+/// [`Self::recompute_byte_totals`]) immediately after deserializing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionStore {
     entries: BTreeMap<String, SessionValue>,
+    #[serde(skip)]
     total_bytes: usize,
     pending_travel_params: BTreeMap<String, SessionValue>,
+    #[serde(skip)]
     pending_travel_bytes: usize,
     active_travel_params: BTreeMap<String, SessionValue>,
 }
 
-fn validate_key_and_value(key: &str, value: SessionValue) -> Result<SessionValue, SceneErrorCode> {
-    if key.is_empty() || key.len() > MAX_SESSION_KEY_LEN || key.chars().any(char::is_control) {
-        return Err(SceneErrorCode::QuotaExceeded);
-    }
-    sanitize_session_value(value).ok_or(SceneErrorCode::QuotaExceeded)
+fn validate_key_and_value(
+    key: &str,
+    value: SessionValue,
+) -> Result<(String, SessionValue), SceneErrorCode> {
+    let clean_key = sanitize_session_key(key).ok_or(SceneErrorCode::QuotaExceeded)?;
+    let clean_val = sanitize_session_value(value).ok_or(SceneErrorCode::QuotaExceeded)?;
+    Ok((clean_key, clean_val))
 }
 
 fn insert_with_quota(
@@ -40,7 +48,7 @@ fn insert_with_quota(
     key: String,
     value: SessionValue,
 ) -> Result<(), SceneErrorCode> {
-    let value = validate_key_and_value(&key, value)?;
+    let (key, value) = validate_key_and_value(&key, value)?;
     let new_entry_bytes = key.len().saturating_add(value.byte_len());
     let (is_existing, old_entry_bytes) = match map.get(&key) {
         Some(existing) => (true, key.len().saturating_add(existing.byte_len())),
@@ -66,6 +74,27 @@ fn map_byte_total(map: &BTreeMap<String, SessionValue>) -> usize {
     })
 }
 
+fn validate_map(map: &BTreeMap<String, SessionValue>) -> Result<usize, SceneErrorCode> {
+    if map.len() > MAX_SESSION_KEYS {
+        return Err(SceneErrorCode::QuotaExceeded);
+    }
+    let mut total = 0usize;
+    for (k, v) in map {
+        let clean_key = sanitize_session_key(k).ok_or(SceneErrorCode::QuotaExceeded)?;
+        if clean_key != *k {
+            return Err(SceneErrorCode::QuotaExceeded);
+        }
+        if sanitize_session_value(v.clone()).is_none() {
+            return Err(SceneErrorCode::QuotaExceeded);
+        }
+        total = total.saturating_add(k.len()).saturating_add(v.byte_len());
+        if total > MAX_SESSION_STORE_BYTES {
+            return Err(SceneErrorCode::QuotaExceeded);
+        }
+    }
+    Ok(total)
+}
+
 impl SessionStore {
     /// Creates an empty session store.
     #[must_use]
@@ -73,12 +102,13 @@ impl SessionStore {
         Self::default()
     }
 
-    /// Inserts or replaces a persistent session key-value entry, enforcing key, finite-value,
-    /// and byte quotas.
+    /// Inserts or replaces a persistent session key-value entry, enforcing key trimming,
+    /// whitespace-only rejection, finite-value checks, and per-store quotas.
     ///
     /// # Errors
     /// Returns [`SceneErrorCode::QuotaExceeded`] when key length, key count, control chars,
-    /// non-finite floats, single value size, or total store byte budget would be violated.
+    /// whitespace-only keys, non-finite floats, single value size, or total store byte budget
+    /// would be violated.
     pub fn set(&mut self, key: String, value: SessionValue) -> Result<(), SceneErrorCode> {
         insert_with_quota(&mut self.entries, &mut self.total_bytes, key, value)
     }
@@ -103,7 +133,8 @@ impl SessionStore {
         Some(removed)
     }
 
-    /// Clears all persistent session entries (leaving committed travel parameters intact).
+    /// Clears all persistent session entries while preserving both `pending_travel_params` and
+    /// `active_travel_params`.
     pub fn clear(&mut self) {
         self.entries.clear();
         self.total_bytes = 0;
@@ -133,17 +164,33 @@ impl SessionStore {
         &self.entries
     }
 
-    /// Recomputes tracked byte totals from the stored maps (used after deserialization).
+    /// Recomputes tracked byte totals from the stored maps (used after trusted deserialization).
     pub fn recompute_byte_totals(&mut self) {
         self.total_bytes = map_byte_total(&self.entries);
         self.pending_travel_bytes = map_byte_total(&self.pending_travel_params);
+    }
+
+    /// Validates all keys, finite values, key counts, and byte budgets across `entries`,
+    /// `pending_travel_params`, and `active_travel_params`, updating cached byte totals on success.
+    ///
+    /// # Errors
+    /// Returns [`SceneErrorCode::QuotaExceeded`] if any stored map violates sanitization or quota
+    /// invariants.
+    pub fn validate_and_recompute(&mut self) -> Result<(), SceneErrorCode> {
+        let entries_bytes = validate_map(&self.entries)?;
+        let pending_bytes = validate_map(&self.pending_travel_params)?;
+        let _active_bytes = validate_map(&self.active_travel_params)?;
+        self.total_bytes = entries_bytes;
+        self.pending_travel_bytes = pending_bytes;
+        Ok(())
     }
 
     /// Stages a travel parameter for the next final `Single` scene transition.
     ///
     /// # Errors
     /// Returns [`SceneErrorCode::QuotaExceeded`] when key/value size, key count, control chars,
-    /// non-finite floats, or cumulative [`MAX_SESSION_STORE_BYTES`] limits would be violated.
+    /// whitespace-only keys, non-finite floats, or cumulative [`MAX_SESSION_STORE_BYTES`] limits
+    /// would be violated.
     pub fn set_travel_param(
         &mut self,
         key: String,
@@ -188,5 +235,10 @@ impl SessionStore {
     #[must_use]
     pub const fn active_travel_params(&self) -> &BTreeMap<String, SessionValue> {
         &self.active_travel_params
+    }
+
+    #[cfg(test)]
+    pub(super) fn inject_raw_entry_for_test(&mut self, key: String, value: SessionValue) {
+        self.entries.insert(key, value);
     }
 }
