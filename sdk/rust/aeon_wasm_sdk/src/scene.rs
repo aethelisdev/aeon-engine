@@ -48,7 +48,11 @@ pub fn load_async(target: &str, additive: bool, allow_activation: bool) -> i64 {
 #[inline]
 #[must_use]
 pub fn load_async_index(build_index: u32, additive: bool, allow_activation: bool) -> i64 {
-    ffi::ae_scene_load_async_index(build_index, i32::from(additive), i32::from(allow_activation))
+    ffi::ae_scene_load_async_index(
+        build_index,
+        i32::from(additive),
+        i32::from(allow_activation),
+    )
 }
 
 /// Routes `target` through the project's intermediate `TransitionScene` (`A -> Transition -> B`).
@@ -124,7 +128,10 @@ pub fn current_name_into(buf: &mut [u8]) -> i32 {
     ffi::scene_current_name_raw(buf)
 }
 
-/// Returns the active scene display alias as an owned UTF-8 `String`.
+/// Returns the active scene display alias as an owned UTF-8 `String` (up to `512` bytes).
+///
+/// Returns an empty string when no active scene is set or if the host reports an error (`< 0`);
+/// use [`current_name_into`] when callers need explicit truncation/error codes.
 #[must_use]
 pub fn current_name() -> String {
     let mut buf = [0u8; 512];
@@ -141,7 +148,10 @@ pub fn current_path_into(buf: &mut [u8]) -> i32 {
     ffi::scene_current_path_raw(buf)
 }
 
-/// Returns the active scene VFS path as an owned UTF-8 `String`.
+/// Returns the active scene VFS path as an owned UTF-8 `String` (up to `512` bytes).
+///
+/// Returns an empty string when no active scene is set or if the host reports an error (`< 0`);
+/// use [`current_path_into`] when callers need explicit truncation/error codes.
 #[must_use]
 pub fn current_path() -> String {
     let mut buf = [0u8; 512];
@@ -258,6 +268,17 @@ pub fn get_travel_vec3(key: &str) -> Option<[f32; 3]> {
 pub fn get_travel_string_into(key: &str, buf: &mut [u8]) -> i32 {
     ffi::kv_get_string_raw(key, buf, true)
 }
+/// Reads an active UTF-8 string travel parameter as an owned `String` (up to `max_cap` bytes).
+#[must_use]
+pub fn get_travel_string(key: &str, max_cap: usize) -> Option<String> {
+    let mut buf = vec![0u8; max_cap];
+    let n = ffi::kv_get_string_raw(key, &mut buf, true);
+    if n < 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    String::from_utf8(buf).ok()
+}
 /// Reads an active raw byte travel parameter.
 #[must_use]
 pub fn get_travel_bytes(key: &str, max_cap: usize) -> Option<Vec<u8>> {
@@ -268,4 +289,26 @@ pub fn get_travel_bytes(key: &str, max_cap: usize) -> Option<Vec<u8>> {
     }
     buf.truncate(n as usize);
     Some(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_stub_scene_wrappers_fail_safely() {
+        assert_eq!(load("Ep1"), 0);
+        assert_eq!(unload(1), 0);
+        assert!(!set_active(1));
+        assert_eq!(op_state(0), -1);
+        assert!(!op_is_ready(0));
+        assert_eq!(current_name(), "");
+        assert_eq!(current_path(), "");
+        assert_eq!(get_travel_string("spawn", 64), None);
+        assert_eq!(get_travel_bytes("blob", 64), None);
+        assert_eq!(get_travel_bool("flag"), None);
+        assert_eq!(get_travel_int("n"), None);
+        assert_eq!(get_travel_float("f"), None);
+        assert_eq!(get_travel_vec3("v"), None);
+    }
 }

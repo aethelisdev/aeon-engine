@@ -116,3 +116,22 @@ pub fn remove(key: &str) -> bool {
 pub fn clear() {
     ffi::ae_session_clear();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_stub_session_wrappers_fail_safely() {
+        assert!(!set_bool("flag", true));
+        assert!(!has("flag"));
+        assert!(!remove("flag"));
+        assert_eq!(get_bool("flag"), None);
+        assert_eq!(get_int("n"), None);
+        assert_eq!(get_float("f"), None);
+        assert_eq!(get_vec3("v"), None);
+        assert_eq!(get_string("s", 32), None);
+        assert_eq!(get_bytes("b", 32), None);
+        clear();
+    }
+}
