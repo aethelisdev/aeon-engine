@@ -17,6 +17,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Minimal `aeon_project.json` fields inspected and packaged during export.
+///
+/// Reuses [`ae_world::SceneManifestEntry`] directly so `ae_export` and runtime scene resolution
+/// share one authoritative manifest schema.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportProjectManifest {
     /// Human-readable project title.
@@ -25,6 +28,12 @@ pub struct ExportProjectManifest {
     /// Relative virtual path to the entry `.aeworld` launched on startup.
     #[serde(default = "default_entry_scene")]
     pub entry_scene: String,
+    /// Optional lightweight intermediate `.aeworld` scene used between heavy `Single` transitions.
+    #[serde(default)]
+    pub transition_scene: Option<String>,
+    /// Ordered list of registered project scenes included in the exported `.aepak`.
+    #[serde(default)]
+    pub scenes: Vec<ae_world::SceneManifestEntry>,
     /// Whether the project runs primarily in 2D mode.
     #[serde(default)]
     pub is_2d: bool,
@@ -112,6 +121,8 @@ pub fn collect_project_dependencies(
             ExportProjectManifest {
                 name: default_project_name(),
                 entry_scene: default_entry_scene(),
+                transition_scene: None,
+                scenes: Vec::new(),
                 is_2d: false,
             },
             None,
@@ -120,10 +131,44 @@ pub fn collect_project_dependencies(
 
     let mut entry_world = normalize_pak_path(&manifest.entry_scene);
     let mut world_candidates: Vec<PathBuf> = Vec::new();
+    let mut warnings = Vec::new();
     let entry_disk = resolve_world_disk_path(project_root, Path::new(&entry_world));
     let entry_exists_on_disk = entry_disk.is_file();
     if entry_exists_on_disk {
         world_candidates.push(entry_disk);
+    }
+    if let Some(ref transition) = manifest.transition_scene {
+        let transition_virt = normalize_pak_path(transition);
+        if !transition_virt.is_empty() {
+            let transition_disk =
+                resolve_world_disk_path(project_root, Path::new(&transition_virt));
+            if transition_disk.is_file() {
+                if !world_candidates.contains(&transition_disk) {
+                    world_candidates.push(transition_disk);
+                }
+            } else {
+                warnings.push(format!(
+                    "Registered transition_scene missing on disk and skipped: {transition_virt}"
+                ));
+            }
+        }
+    }
+    for entry in &manifest.scenes {
+        let scene_virt = normalize_pak_path(&entry.path);
+        if scene_virt.is_empty() {
+            continue;
+        }
+        let scene_disk = resolve_world_disk_path(project_root, Path::new(&scene_virt));
+        if scene_disk.is_file() {
+            if !world_candidates.contains(&scene_disk) {
+                world_candidates.push(scene_disk);
+            }
+        } else {
+            warnings.push(format!(
+                "Registered scene '{}' missing on disk and skipped: {scene_virt}",
+                entry.name
+            ));
+        }
     }
     for extra in selected_worlds {
         let resolved = resolve_world_disk_path(project_root, extra);
@@ -186,7 +231,6 @@ pub fn collect_project_dependencies(
     scan_project_ui_assets(project_root, &layout.content_dir(), &mut asset_map);
 
     let mut assets = Vec::new();
-    let mut warnings = Vec::new();
     let mut seen_paths = HashSet::new();
 
     for (virt_path, (kind, hinted_guid)) in asset_map {
@@ -666,6 +710,91 @@ mod tests {
             serde_json::from_slice(&graph.project_config_bytes).expect("valid synthesized json");
         assert_eq!(parsed.entry_scene, "assets/scenes/demo.aeworld");
         assert!(parsed.is_2d);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_collect_project_dependencies_includes_manifest_scenes_and_transition_scene() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("ae_export_multiworld_{nanos}"));
+        let layout = ProjectWorkspaceLayout::new(&root);
+        layout.ensure_directories().expect("create dirs");
+
+        let mut ids = GuidGenerator::from_seed(99);
+        let tex_ep2 = layout.content_dir().join("textures/ep2_wall.png");
+        std::fs::create_dir_all(tex_ep2.parent().expect("tex parent")).expect("mkdir tex");
+        std::fs::write(&tex_ep2, b"ep2_png").expect("write ep2 tex");
+        let tex_meta = AssetMeta::ensure_for_asset_file(
+            &tex_ep2,
+            AssetKind::Texture,
+            "Content/textures/ep2_wall.png",
+        )
+        .expect("write ep2 .aemeta");
+
+        let ep1_path = layout.worlds_dir().join("ep1.aeworld");
+        let ep2_path = layout.worlds_dir().join("ep2.aeworld");
+        let loading_path = layout.worlds_dir().join("loading.aeworld");
+        WorldDocument::new(ids.next_entity_guid(), true, 128.0)
+            .save_to_file(&ep1_path)
+            .expect("save ep1");
+        WorldDocument::new(ids.next_entity_guid(), false, 128.0)
+            .save_to_file(&loading_path)
+            .expect("save loading");
+
+        let mut ep2_doc = WorldDocument::new(ids.next_entity_guid(), false, 128.0);
+        ep2_doc
+            .register_asset_ref(
+                tex_meta.guid,
+                AssetKind::Texture,
+                "Content/textures/ep2_wall.png",
+            )
+            .expect("register ep2 asset");
+        ep2_doc.save_to_file(&ep2_path).expect("save ep2");
+
+        let proj_json = serde_json::json!({
+            "name": "MultiWorld",
+            "entry_scene": "Worlds/ep1.aeworld",
+            "transition_scene": "Worlds/loading.aeworld",
+            "is_2d": true,
+            "scenes": [
+                { "name": "Episode1", "path": "Worlds/ep1.aeworld", "build_index": 0 },
+                { "name": "Episode2", "path": "Worlds/ep2.aeworld", "build_index": 1 },
+                { "name": "Missing", "path": "Worlds/missing.aeworld", "build_index": 2 }
+            ]
+        });
+        std::fs::write(
+            root.join("aeon_project.json"),
+            serde_json::to_vec_pretty(&proj_json).expect("json"),
+        )
+        .expect("write project json");
+
+        let graph = collect_project_dependencies(&root, &[]).expect("collect multiworld deps");
+        let world_paths: Vec<&str> = graph
+            .worlds
+            .iter()
+            .map(|w| w.virtual_path.as_str())
+            .collect();
+        assert_eq!(
+            world_paths,
+            vec![
+                "Worlds/ep1.aeworld",
+                "Worlds/loading.aeworld",
+                "Worlds/ep2.aeworld",
+            ]
+        );
+        assert!(
+            graph
+                .assets
+                .iter()
+                .any(|a| a.virtual_path == "Content/textures/ep2_wall.png"
+                    && a.guid == tex_meta.guid),
+            "assets referenced only by non-entry manifest scenes must be packed"
+        );
+        assert_eq!(graph.warnings.len(), 1);
+        assert!(graph.warnings[0].contains("Missing"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
