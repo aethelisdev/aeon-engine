@@ -7,6 +7,7 @@
 use super::animator_stage::prepare_animator_query;
 use super::instance::WasmtimeStoreState;
 use super::physics_2d_stage::prepare_physics_2d_query;
+use super::scene_stage::prepare_scene_query;
 use super::ui_stage::prepare_ui_query;
 use crate::abi_contract::{EXPORT_MEMORY, read_guest_bytes, write_guest_bytes};
 use crate::host_dispatch::{HostQueryResult, HostSpriteQuery, HostStateBuffer, HostWorldQuery};
@@ -347,6 +348,7 @@ fn prepare_query_stage(
         HostWorldQuery::Ui(ui) => {
             prepare_ui_query(ui, guest_mem, staged_bytes, limits.max_string_bytes)
         }
+        HostWorldQuery::Scene(scene) => prepare_scene_query(scene, guest_mem, staged_bytes),
         other => PreparedQuery {
             relocated: other,
             write_back: StagedWriteBack::None,

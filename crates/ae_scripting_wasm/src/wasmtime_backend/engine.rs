@@ -240,6 +240,10 @@ impl ScriptInstance for WasmtimeInstance {
         Self::wants_joint_broken_2d(self)
     }
 
+    fn wants_awake_hook(&self) -> bool {
+        self.exports.scene.on_awake.is_some()
+    }
+
     fn invoke_collision(
         &mut self,
         other_bits: u64,

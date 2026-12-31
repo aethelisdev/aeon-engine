@@ -34,6 +34,14 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/line.rs"),
     ),
     (
+        "aeon_wasm_sdk/src/scene.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/scene.rs"),
+    ),
+    (
+        "aeon_wasm_sdk/src/session.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/session.rs"),
+    ),
+    (
         "aeon_wasm_sdk/src/ui.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ui.rs"),
     ),
@@ -70,6 +78,10 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_ui_host_stub.rs"),
     ),
     (
+        "aeon_wasm_sdk/src/ffi_scene_host_stub.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_scene_host_stub.rs"),
+    ),
+    (
         "aeon_wasm_sdk/src/ffi_wasm32.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_wasm32.rs"),
     ),
@@ -88,6 +100,10 @@ const EMBEDDED_RUST_SDK_FILES: &[(&str, &str)] = &[
     (
         "aeon_wasm_sdk/src/ffi_ui_wasm32.rs",
         include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_ui_wasm32.rs"),
+    ),
+    (
+        "aeon_wasm_sdk/src/ffi_scene_wasm32.rs",
+        include_str!("../../../../sdk/rust/aeon_wasm_sdk/src/ffi_scene_wasm32.rs"),
     ),
     (
         "aeon_wasm_sdk/src/gameplay.rs",

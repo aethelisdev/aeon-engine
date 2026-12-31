@@ -57,6 +57,15 @@ macro_rules! impl_wasm_animator_hooks {
                 if let Some(ui) = hook.downcast_ref::<ae_scripting::UiScriptEvent>() {
                     return self.dispatch_ui_extension_hook(ui, ctx);
                 }
+                if hook
+                    .downcast_ref::<ae_scripting::EntityAwakeEvent>()
+                    .is_some()
+                {
+                    return self.dispatch_scene_awake_hook(ctx);
+                }
+                if let Some(scene) = hook.downcast_ref::<ae_scripting::SceneScriptEvent>() {
+                    return self.dispatch_scene_extension_hook(scene, ctx);
+                }
                 let Some(ev) = hook.downcast_ref::<ae_scripting::AnimatorScriptEvent>() else {
                     return Ok(());
                 };

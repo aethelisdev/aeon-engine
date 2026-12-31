@@ -81,6 +81,19 @@ pub const EXPORT_ON_UI_ACTION: &str = "ae_on_ui_action";
 /// UI export: VirtualList slot bind (`(entity: u64, list: u64, item: u64, index: u32, key_ptr: i32, key_len: i32)`).
 pub const EXPORT_ON_UI_LIST_BIND: &str = "ae_on_ui_list_bind";
 
+/// Scene export: awake hook invoked after Gate 2 cache sync (`(entity: u64)`).
+pub const EXPORT_ON_AWAKE: &str = "ae_on_awake";
+/// Scene export: fired before despawning a scene (`(entity: u64, handle: i64, name_ptr: i32, name_len: i32)`).
+pub const EXPORT_ON_SCENE_UNLOADING: &str = "ae_on_scene_unloading";
+/// Scene export: fired after teardown and selective pruning (`(entity: u64, handle: i64, name_ptr: i32, name_len: i32)`).
+pub const EXPORT_ON_SCENE_UNLOADED: &str = "ae_on_scene_unloaded";
+/// Scene export: fired after Awake prior to Start (`(entity: u64, handle: i64, name_ptr: i32, name_len: i32, mode: u32)`).
+pub const EXPORT_ON_SCENE_LOADED: &str = "ae_on_scene_loaded";
+/// Scene export: fired when authoritative active scene changes (`(entity: u64, prev: i64, next: i64)`).
+pub const EXPORT_ON_ACTIVE_SCENE_CHANGED: &str = "ae_on_active_scene_changed";
+/// Scene export: fired when a scene operation fails safely (`(entity: u64, op_id: i64, target_ptr: i32, target_len: i32, error_code: u32)`).
+pub const EXPORT_ON_SCENE_LOAD_FAILED: &str = "ae_on_scene_load_failed";
+
 /// Reflection export: writes encoded property descriptors (`(out_ptr: i32, out_cap: i32) -> i32`).
 pub const EXPORT_DESCRIBE_PROPERTIES: &str = "ae_describe_properties";
 /// Snapshot export: writes encoded mutable fields (`(out_ptr: i32, out_cap: i32) -> i32`).
