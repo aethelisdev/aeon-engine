@@ -18,6 +18,14 @@ impl AssetHandle {
         use slotmap::Key;
         self.data().as_ffi() as u32
     }
+
+    /// Returns the full 64-bit `(index, version)` slot identifier for generation-safe caching.
+    #[inline]
+    #[must_use]
+    pub fn as_ffi_u64(self) -> u64 {
+        use slotmap::Key;
+        self.data().as_ffi()
+    }
 }
 
 /// Asset handle reference to a loaded 3D model.
