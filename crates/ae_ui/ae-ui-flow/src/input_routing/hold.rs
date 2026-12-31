@@ -68,6 +68,20 @@ impl HoldToConfirmTracker {
         Self::default()
     }
 
+    /// Resets hold progress for any player whose tracked target entity is no longer alive in `world`.
+    pub fn prune_despawned_entities(&mut self, world: &ae_ecs::World) -> usize {
+        let mut pruned = 0usize;
+        for state in self.players.values_mut() {
+            if let Some(target) = state.target
+                && !world.contains(target)
+            {
+                *state = PlayerHoldState::default();
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
     /// Returns normalized `[0.0..1.0]` hold progress currently stored for `player`.
     #[must_use]
     pub fn progress(&self, player: LocalPlayerId) -> f32 {

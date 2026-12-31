@@ -146,6 +146,14 @@ impl UiLayerStack {
         before.saturating_sub(self.entries.len())
     }
 
+    /// Removes all layer entries (including modal focus traps and input blockers) whose
+    /// `root_entity` is no longer alive in `world`.
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|e| world.contains(e.root_entity));
+        before.saturating_sub(self.entries.len())
+    }
+
     /// Returns the topmost layer entry relevant to `player` (matching `owner_player == Some(player)`
     /// or shared `owner_player == None`), if any.
     #[must_use]

@@ -173,10 +173,20 @@ impl UiDragDropController {
         Self::default()
     }
 
-    /// Clears `hovered_target` pointers referencing despawned entities while preserving active
-    /// drag sessions owned by surviving entities (such as persistent HUDs).
+    /// Returns `true` when `player` currently owns an active drag session.
+    #[must_use]
+    pub fn has_session(&self, player: LocalPlayerId) -> bool {
+        self.sessions.contains_key(&player)
+    }
+
+    /// Drops drag sessions whose `source_entity` is despawned and clears `hovered_target` pointers
+    /// referencing despawned entities, preserving sessions owned by surviving persistent HUDs.
     pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
         let mut pruned = 0usize;
+        let before_sessions = self.sessions.len();
+        self.sessions
+            .retain(|_, session| world.contains(session.payload.source_entity));
+        pruned += before_sessions - self.sessions.len();
         for session in self.sessions.values_mut() {
             if let Some(target) = session.hovered_target
                 && !world.contains(target)
