@@ -195,6 +195,34 @@ impl ScriptManager {
         });
     }
 
+    /// Dispatches [`ScriptLifecyclePhase::Start`] strictly once for newly spawned unstarted
+    /// script attachments owned by `entities` in deterministic order, setting `started = true` on
+    /// success so subsequent frames do not double-fire `on_start`.
+    pub fn dispatch_start_hooks_for_entities(
+        &mut self,
+        inputs: &mut ScriptTickInputs<'_>,
+        entities: &[Entity],
+        dt: f32,
+    ) {
+        if entities.is_empty() {
+            return;
+        }
+        let target_bits = collect_sorted_entity_bits(entities);
+        self.dispatch_scheduled_extension_hooks(inputs, dt, true, |mgr, inputs, key, dt| {
+            if target_bits.binary_search(&key.0).is_err() {
+                return;
+            }
+            if mgr.instances.get(&key).is_none_or(|inst| inst.started) {
+                return;
+            }
+            if mgr.call_lifecycle_instance(inputs, key, ScriptLifecyclePhase::Start, dt)
+                && let Some(inst) = mgr.instances.get_mut(&key)
+            {
+                inst.started = true;
+            }
+        });
+    }
+
     /// Broadcasts a type-erased extension hook payload (such as [`crate::SceneScriptEvent`]) to
     /// all active non-faulted script instances in deterministic
     /// `(execution_order, entity_bits, stack_index)` order, flushing signals, custom calls, and
