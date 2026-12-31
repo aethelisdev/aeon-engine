@@ -434,4 +434,23 @@ mod tests {
         assert_eq!(std::mem::size_of::<OutlineUniforms>(), 48);
         assert_eq!(std::mem::size_of::<OutlineUniforms>() % 16, 0);
     }
+
+    #[test]
+    fn test_outline_composite_fs_main_ends_with_return_for_fxc() {
+        let src = include_str!("shaders/outline_composite.wgsl");
+        let fs_start = src
+            .find("fn fs_main(")
+            .expect("outline_composite.wgsl must define fs_main");
+        let fs_body = &src[fs_start..];
+        let last_stmt = fs_body
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty() && *line != "}" && !line.starts_with("//"))
+            .expect("fs_main must contain a terminating statement");
+        assert!(
+            last_stmt.starts_with("return "),
+            "fs_main must end with an explicit return (not trailing discard) for HLSL FXC, got: {last_stmt}"
+        );
+    }
 }

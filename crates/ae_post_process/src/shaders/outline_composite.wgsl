@@ -85,12 +85,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     t = sample_tap(in.uv, texel_size, vec2<f32>(1.212, -0.70), center_id, 0.8);
     max_sel = max(max_sel, t.sel); has_primary = has_primary || t.sel > 0.75; edge_weight += t.edge;
 
-    if (edge_weight > 0.8 && max_sel > 0.05) {
-        let coverage = smoothstep(0.8, 6.5, edge_weight);
-        let alpha = clamp(coverage * 1.05, 0.0, 1.0);
-        let outline_color = select(uniforms.secondary_color, uniforms.primary_color, has_primary);
-        return vec4<f32>(outline_color.rgb, alpha * outline_color.a);
+    if (!(edge_weight > 0.8 && max_sel > 0.05)) {
+        discard;
     }
 
-    discard;
+    let coverage = smoothstep(0.8, 6.5, edge_weight);
+    let alpha = clamp(coverage * 1.05, 0.0, 1.0);
+    let outline_color = select(uniforms.secondary_color, uniforms.primary_color, has_primary);
+    return vec4<f32>(outline_color.rgb, alpha * outline_color.a);
 }
