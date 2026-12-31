@@ -175,21 +175,39 @@ pub fn ast_may_use_queries(script_src: &str) -> bool {
     !token.is_empty() && LIVE_QUERY_IDENTIFIERS.contains(&token.as_str())
 }
 
-/// Reusable bidirectional query channel endpoint wrapped inside [`RhaiCallTag`].
+/// Opaque reusable bidirectional query channel endpoint wrapped inside [`RhaiCallTag`].
+///
+/// Supports both single-shot `mpsc` scoped channels (`watch_repl`) and low-latency spin/park
+/// pooled rendezvous slots (`RhaiWorkerPool`).
 #[derive(Debug)]
-pub struct RhaiQueryClient {
-    req_tx: mpsc::Sender<RhaiHostQuery>,
-    resp_rx: mpsc::Receiver<RhaiHostQueryResult>,
+pub struct RhaiQueryClient(RhaiQueryClientInner);
+
+#[derive(Debug)]
+enum RhaiQueryClientInner {
+    Channel {
+        req_tx: mpsc::Sender<RhaiHostQuery>,
+        resp_rx: mpsc::Receiver<RhaiHostQueryResult>,
+    },
+    Pooled(Arc<super::worker::RhaiRendezvous>),
 }
 
 impl RhaiQueryClient {
+    pub(super) const fn from_rendezvous(rdv: Arc<super::worker::RhaiRendezvous>) -> Self {
+        Self(RhaiQueryClientInner::Pooled(rdv))
+    }
+
     fn query(&mut self, req: RhaiHostQuery) -> Result<RhaiHostQueryResult, String> {
-        self.req_tx
-            .send(req)
-            .map_err(|_| "Host query responder closed unexpectedly".to_owned())?;
-        self.resp_rx
-            .recv()
-            .map_err(|_| "Host query responder dropped response channel".to_owned())
+        match &mut self.0 {
+            RhaiQueryClientInner::Channel { req_tx, resp_rx } => {
+                req_tx
+                    .send(req)
+                    .map_err(|_| "Host query responder closed unexpectedly".to_owned())?;
+                resp_rx
+                    .recv()
+                    .map_err(|_| "Host query responder dropped response channel".to_owned())
+            }
+            RhaiQueryClientInner::Pooled(rdv) => rdv.query_from_worker(req),
+        }
     }
 }
 
@@ -339,7 +357,10 @@ where
 
     let (req_tx, req_rx) = mpsc::channel::<RhaiHostQuery>();
     let (resp_tx, resp_rx) = mpsc::channel::<RhaiHostQueryResult>();
-    let client = Arc::new(Mutex::new(RhaiQueryClient { req_tx, resp_rx }));
+    let client = Arc::new(Mutex::new(RhaiQueryClient(RhaiQueryClientInner::Channel {
+        req_tx,
+        resp_rx,
+    })));
     let worker_sink = Arc::clone(sink);
     let worker_timer_ids = Arc::clone(next_timer_id);
 
@@ -372,13 +393,16 @@ where
     outcome
 }
 
-fn finalize_sink_guard(sink: &Arc<Mutex<RhaiCommandSink>>, ctx: &mut ScriptHostContext<'_>) {
+pub(super) fn finalize_sink_guard(
+    sink: &Arc<Mutex<RhaiCommandSink>>,
+    ctx: &mut ScriptHostContext<'_>,
+) {
     if let Ok(mut guard) = sink.lock() {
         guard.flush_into(ctx);
     }
 }
 
-fn execute_host_query(
+pub(super) fn execute_host_query(
     query: RhaiHostQuery,
     ctx: &mut ScriptHostContext<'_>,
     sink: &Arc<Mutex<RhaiCommandSink>>,

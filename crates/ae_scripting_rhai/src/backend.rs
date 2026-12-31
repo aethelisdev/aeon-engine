@@ -6,7 +6,7 @@
 //! and reflected property descriptor extraction.
 
 use crate::api::register_aeon_api;
-use crate::bridge::ast_may_use_queries;
+use crate::bridge::{RhaiWorkerPool, ast_may_use_queries};
 use crate::instance::RhaiInstance;
 use crate::properties::{
     PropertyCommentMeta, describe_properties_from_ast, parse_property_metadata,
@@ -36,6 +36,7 @@ pub struct RhaiBackend {
     timer_trampoline: AST,
     limits: RhaiSandboxLimits,
     modules: HashMap<String, CachedRhaiModule>,
+    worker_pool: Arc<RhaiWorkerPool>,
 }
 
 impl Default for RhaiBackend {
@@ -71,6 +72,7 @@ impl RhaiBackend {
             timer_trampoline,
             limits,
             modules: HashMap::new(),
+            worker_pool: Arc::new(RhaiWorkerPool::new()),
         }
     }
 
@@ -128,6 +130,7 @@ impl ScriptBackend for RhaiBackend {
             script_path.to_owned(),
             entity_bits,
             cached.uses_live_queries,
+            Arc::clone(&self.worker_pool),
         )?;
         Ok(Box::new(instance))
     }

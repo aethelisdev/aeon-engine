@@ -4,7 +4,9 @@
 //! Isolated per-entity Rhai AST/Scope runtime instance (`ScriptInstance: Send`), callback
 //! arity resolution, persistent per-entity state, and fault-safe execution wrapper.
 
-use crate::bridge::{RhaiCommandSink, run_with_host_bridge};
+use crate::bridge::{
+    PooledHookParams, RhaiCommandSink, RhaiWorkerPool, run_pooled_hook, run_with_host_bridge,
+};
 use crate::hooks::{NamedHook, RhaiHookTable};
 use crate::properties::{
     apply_scope_overrides, export_scope_fields, import_scope_fields, read_scope_property,
@@ -40,6 +42,7 @@ pub struct RhaiInstance {
     sink: Arc<Mutex<RhaiCommandSink>>,
     timers: RhaiTimerRegistry,
     next_timer_id: Arc<AtomicU64>,
+    worker_pool: Arc<RhaiWorkerPool>,
 }
 
 impl RhaiInstance {
@@ -51,6 +54,7 @@ impl RhaiInstance {
         script_path: String,
         entity_bits: u64,
         uses_live_queries: bool,
+        worker_pool: Arc<RhaiWorkerPool>,
     ) -> Result<Self, String> {
         let mut scope = Scope::new();
         scope.push_constant("SELF_ENTITY", EntityHandle::new(entity_bits));
@@ -80,6 +84,7 @@ impl RhaiInstance {
             sink: Arc::new(Mutex::new(RhaiCommandSink::default())),
             timers: RhaiTimerRegistry::default(),
             next_timer_id: Arc::new(AtomicU64::new(0)),
+            worker_pool,
         })
     }
 
@@ -109,12 +114,24 @@ impl RhaiInstance {
         let scope = &mut self.scope;
         let script_path = &self.script_path;
 
-        let res = run_with_host_bridge(
-            ctx,
-            &self.sink,
-            &self.next_timer_id,
-            self.uses_live_queries,
-            move |tag| {
+        let res = if self.uses_live_queries {
+            run_pooled_hook(
+                ctx,
+                PooledHookParams {
+                    pool: &self.worker_pool,
+                    engine,
+                    ast,
+                    scope,
+                    fn_name,
+                    args,
+                    sink: &self.sink,
+                    next_timer_id: &self.next_timer_id,
+                    script_path,
+                    phase_label,
+                },
+            )
+        } else {
+            run_with_host_bridge(ctx, &self.sink, &self.next_timer_id, false, move |tag| {
                 let options = CallFnOptions::new()
                     .eval_ast(false)
                     .rewind_scope(true)
@@ -122,8 +139,8 @@ impl RhaiInstance {
                 engine
                     .call_fn_with_options::<Dynamic>(options, scope, ast, fn_name, args)
                     .map_err(|err| format_rhai_error(script_path, phase_label, &err))
-            },
-        );
+            })
+        };
         self.sync_timer_actions();
         res
     }

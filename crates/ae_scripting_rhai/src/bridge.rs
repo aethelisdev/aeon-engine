@@ -12,6 +12,7 @@ mod query_types;
 mod scene;
 mod sprite;
 mod ui;
+mod worker;
 
 pub use animator::RhaiAnimatorQuery;
 pub use ops::{RhaiCommandSink, RhaiDeferredOp};
@@ -20,3 +21,4 @@ pub use query_exec::{RhaiCallTag, RhaiQueryClient, ast_may_use_queries, run_with
 pub use query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult};
 pub use sprite::RhaiSpriteQuery;
 pub use ui::RhaiUiQuery;
+pub(crate) use worker::{PooledHookParams, RhaiWorkerPool, run_pooled_hook};
