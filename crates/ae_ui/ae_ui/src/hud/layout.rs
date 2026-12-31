@@ -76,10 +76,90 @@ impl UiDrawCommand {
     }
 }
 
+const MAX_UI_PARENT_DEPTH: usize = 64;
+
 /// Resolves active ECS UI components into depth-sorted [`UiDrawCommand`] batches.
 pub struct UiLayoutResolver;
 
 impl UiLayoutResolver {
+    /// Resolves the screen-space bounding rectangle of `entity`'s parent [`UiElement`],
+    /// treating any [`ae_plugin_api::UiCanvas`] ancestor as the full `(screen_w, screen_h)`
+    /// viewport regardless of its `size_delta`. Guards against cycles via [`MAX_UI_PARENT_DEPTH`].
+    #[must_use]
+    pub fn resolve_parent_rect(
+        world: &World,
+        entity: ae_ecs::Entity,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> UiRect {
+        let root = UiRect::new(0.0, 0.0, screen_w.max(0.0), screen_h.max(0.0));
+        let Ok(parent) = world.get_copied::<ae_plugin_api::Parent>(entity) else {
+            return root;
+        };
+        Self::resolve_entity_rect(world, parent.0, screen_w, screen_h).unwrap_or(root)
+    }
+
+    /// Resolves the screen-space bounding rectangle of `entity` by walking its [`ae_plugin_api::Parent`]
+    /// chain up to the nearest [`ae_plugin_api::UiCanvas`] or root entity.
+    #[must_use]
+    pub fn resolve_entity_rect(
+        world: &World,
+        entity: ae_ecs::Entity,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> Option<UiRect> {
+        if !screen_w.is_finite() || !screen_h.is_finite() || screen_w <= 0.0 || screen_h <= 0.0 {
+            return None;
+        }
+        let elem = world.get_copied::<UiElement>(entity).ok();
+        if world.has::<ae_plugin_api::UiCanvas>(entity) {
+            return Some(UiRect::new(0.0, 0.0, screen_w, screen_h));
+        }
+        let elem = elem?;
+        Some(Self::resolve_element_rect(
+            world, entity, &elem, screen_w, screen_h,
+        ))
+    }
+
+    /// Resolves `elem`'s bounding rectangle relative to `entity`'s ancestor chain.
+    #[must_use]
+    pub fn resolve_element_rect(
+        world: &World,
+        entity: ae_ecs::Entity,
+        elem: &UiElement,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> UiRect {
+        let root = UiRect::new(0.0, 0.0, screen_w.max(0.0), screen_h.max(0.0));
+        if world.has::<ae_plugin_api::UiCanvas>(entity) {
+            return root;
+        }
+        let mut chain: Vec<(ae_ecs::Entity, UiElement)> = Vec::new();
+        let mut cur_ent = entity;
+        let mut cur_elem = *elem;
+        for _ in 0..MAX_UI_PARENT_DEPTH {
+            if chain.iter().any(|(seen, _)| *seen == cur_ent) {
+                break;
+            }
+            chain.push((cur_ent, cur_elem));
+            let Ok(parent) = world.get_copied::<ae_plugin_api::Parent>(cur_ent) else {
+                break;
+            };
+            if world.has::<ae_plugin_api::UiCanvas>(parent.0) {
+                break;
+            }
+            let Ok(parent_elem) = world.get_copied::<UiElement>(parent.0) else {
+                break;
+            };
+            cur_ent = parent.0;
+            cur_elem = parent_elem;
+        }
+        let mut rect = root;
+        for (_, node_elem) in chain.iter().rev() {
+            rect = node_elem.compute_rect_in_parent(rect);
+        }
+        rect
+    }
     /// Resolves active UI components into ordered [`UiDrawCommand`] primitives for a viewport of
     /// size `(screen_w, screen_h)`.
     ///
@@ -191,7 +271,7 @@ impl UiLayoutResolver {
                 continue;
             }
             out.push(UiDrawCommand::Rect {
-                rect: elem.compute_rect(screen_w, screen_h),
+                rect: Self::resolve_element_rect(world, ent, elem, screen_w, screen_h),
                 fill_color: panel.background_color,
                 border_color: panel.border_color,
                 border_width: panel.border_width,
@@ -216,7 +296,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             let hovered = mouse_pos.is_some_and(|p| rect.contains(p));
             let color = if !btn.is_enabled {
                 btn.disabled_color
@@ -263,7 +343,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             out.push(UiDrawCommand::Rect {
                 rect,
                 fill_color: bar.background_color,
@@ -301,7 +381,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             let track_height = (rect.height() * 0.25).max(4.0);
             let track_y = rect.min_y + (rect.height() - track_height) * 0.5;
             out.push(UiDrawCommand::Rect {
@@ -351,7 +431,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             let box_size = rect.height().min(20.0);
             let box_rect = UiRect::new(
                 rect.min_x,
@@ -401,7 +481,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             let pos = match text.alignment {
                 UiTextAlignment::Left => [rect.min_x, rect.min_y + rect.height() * 0.5],
                 UiTextAlignment::Center => [
@@ -437,7 +517,7 @@ impl UiLayoutResolver {
                 continue;
             }
             out.push(UiDrawCommand::Image {
-                rect: elem.compute_rect(screen_w, screen_h),
+                rect: Self::resolve_element_rect(world, ent, elem, screen_w, screen_h),
                 sprite_id: img.sprite_id,
                 uv_rect: img.uv_rect,
                 tint: img.tint,
@@ -460,7 +540,7 @@ impl UiLayoutResolver {
             if !elem.visible || !predicate(ent) {
                 continue;
             }
-            let rect = elem.compute_rect(screen_w, screen_h);
+            let rect = Self::resolve_element_rect(world, ent, elem, screen_w, screen_h);
             let border_color = if input.is_focused {
                 [0.0, 0.75, 1.0, 1.0]
             } else {
@@ -581,5 +661,57 @@ mod tests {
             }
             _ => panic!("Expected Text command second"),
         }
+    }
+
+    #[test]
+    fn test_ui_layout_resolver_resolves_parent_chain_and_guards_cycles() {
+        let mut world = World::new();
+        let canvas = world.spawn((
+            ae_plugin_api::UiCanvas::default(),
+            UiElement {
+                anchor_min: [0.0, 1.0],
+                anchor_max: [0.0, 1.0],
+                size_delta: [0.0, 0.0],
+                ..Default::default()
+            },
+        ));
+        let button = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiElement {
+                anchor_min: [0.5, 0.5],
+                anchor_max: [0.5, 0.5],
+                anchored_position: [-800.0, 150.0],
+                pivot: [0.5, 0.5],
+                size_delta: [200.0, 100.0],
+                ..Default::default()
+            },
+            UiButton::default(),
+        ));
+        let label = world.spawn((
+            ae_plugin_api::Parent(button),
+            UiElement {
+                anchor_min: [0.0, 0.0],
+                anchor_max: [1.0, 1.0],
+                anchored_position: [0.0, 0.0],
+                pivot: [0.5, 0.5],
+                size_delta: [0.0, 0.0],
+                ..Default::default()
+            },
+            UiText::new("Left", 24.0),
+        ));
+
+        let rect = UiLayoutResolver::resolve_entity_rect(&world, label, 1920.0, 1080.0)
+            .expect("label rect");
+        assert!((rect.min_x - 60.0).abs() < 1e-3);
+        assert!((rect.max_x - 260.0).abs() < 1e-3);
+        assert!((rect.min_y - 640.0).abs() < 1e-3);
+        assert!((rect.max_y - 740.0).abs() < 1e-3);
+
+        // Negative case: cyclic Parent links terminate deterministically without hanging.
+        let a = world.spawn((UiElement::default(),));
+        let b = world.spawn((ae_plugin_api::Parent(a), UiElement::default()));
+        world.insert_one(a, ae_plugin_api::Parent(b)).ok();
+        assert!(UiLayoutResolver::resolve_entity_rect(&world, a, 1920.0, 1080.0).is_some());
+        assert!(UiLayoutResolver::resolve_entity_rect(&world, label, -1.0, 1080.0).is_none());
     }
 }
