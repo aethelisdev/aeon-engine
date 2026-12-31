@@ -34,10 +34,10 @@ mod stepper_bridge_tests;
 mod tests;
 
 pub use assets::{AnimatorAssetStore, RegisteredController, RootMotionClipMotion};
-#[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
-pub use disk_loader::load_pending_animator_textures;
 #[cfg(feature = "ui")]
 pub use disk_loader::{AnimationDirLoadReport, load_animations_from_dir};
+#[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+pub use disk_loader::{AnimatorTexturePreloader, load_pending_animator_textures};
 pub use ik_cache::{
     CachedGroundHit, EntityIkState, IkPassConfig, IkPassMetrics, TransformSnapshot,
 };

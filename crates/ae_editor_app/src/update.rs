@@ -47,7 +47,7 @@ impl EditorSession {
         let is_play = self.window.mode == EngineMode::Play;
         let fixed_timings = self
             .sim
-            .step_fixed_physics(&mut self.core, &self.render, is_play);
+            .step_fixed_physics(&mut self.core, &mut self.render, is_play);
         let mut physics_ms = fixed_timings.physics_ms;
         if !is_play {
             let sync_t0 = std::time::Instant::now();

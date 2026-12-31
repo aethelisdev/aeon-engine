@@ -140,6 +140,167 @@ fn assign_and_queue_clip_textures(store: &mut AnimatorAssetStore, clip: &mut Spr
     }
 }
 
+/// Decoded background payload for a single 2D sprite clip texture sheet.
+#[cfg(all(feature = "2d", feature = "rendering"))]
+pub struct PredecodedAnimTexture {
+    /// Deterministic 128-bit texture GUID matching `CompiledSpriteFrame2D::texture_guid`.
+    pub guid: u128,
+    /// Normalized virtual path used for `asset_manager.texture_path_map` deduplication.
+    pub path: String,
+    /// Decoded CPU texture data with mip chain pre-computed and clamped to GPU limits.
+    pub data: Option<ae_renderer::ae_texture::CpuTextureData>,
+}
+
+/// Parallel background pre-decoder for 2D sprite animation sheets queued by [`load_animations_from_dir`].
+///
+/// Decoding and mip-clamping run off the main thread on `rayon` right after project load so
+/// entering Play mode performs fast GPU uploads instead of stalling the UI thread for seconds.
+#[cfg(all(feature = "2d", feature = "rendering"))]
+pub struct AnimatorTexturePreloader {
+    rx: std::sync::mpsc::Receiver<PredecodedAnimTexture>,
+    pending_count: usize,
+}
+
+#[cfg(all(feature = "2d", feature = "rendering"))]
+impl AnimatorTexturePreloader {
+    /// Drains all currently queued animation texture paths from `store` and starts decoding them
+    /// in parallel on a background worker pool. Returns `None` when nothing is queued.
+    #[must_use]
+    pub fn start(store: &mut AnimatorAssetStore) -> Option<Self> {
+        if !store.has_pending_texture_paths() {
+            return None;
+        }
+        let pending = store.drain_pending_texture_paths();
+        let pending_count = pending.len();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("ae-anim-tex-predecode".to_owned())
+            .spawn(move || {
+                use rayon::prelude::*;
+                let max_dim = ae_renderer::render::resources::texture::MAX_UNCOOKED_TEXTURE_DIM;
+                pending.into_par_iter().for_each(|(guid, path)| {
+                    let data = std::path::Path::new(&path)
+                        .is_file()
+                        .then(|| {
+                            ae_renderer::ae_texture::parse_texture_file(
+                                &path,
+                                ae_renderer::ae_texture::ColorSpace::Srgb,
+                            )
+                            .ok()
+                        })
+                        .flatten()
+                        .map(|mut cpu| {
+                            if cpu.mipmaps.is_empty() {
+                                cpu.generate_mipmaps();
+                            }
+                            let start =
+                                ae_renderer::render::resources::texture::select_upload_mip_start(
+                                    &cpu.mipmaps,
+                                    max_dim,
+                                );
+                            if start > 0 {
+                                let clamped = cpu.mipmaps.split_off(start);
+                                cpu.width = clamped[0].width;
+                                cpu.height = clamped[0].height;
+                                cpu.bytes = clamped[0].bytes.clone();
+                                cpu.mipmaps = clamped;
+                            }
+                            cpu
+                        });
+                    let _ = tx.send(PredecodedAnimTexture { guid, path, data });
+                });
+            });
+        Some(Self { rx, pending_count })
+    }
+
+    /// Returns `true` when decoded textures may still be in flight.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.pending_count > 0
+    }
+
+    /// Uploads any finished background-decoded textures without blocking, returning how many
+    /// handles were newly registered on `store`.
+    pub fn pump_ready(
+        &mut self,
+        store: &mut AnimatorAssetStore,
+        render_state: &ae_renderer::render::RenderState,
+        asset_manager: &mut ae_renderer::asset::AssetManager,
+    ) -> usize {
+        let mut uploaded = 0_usize;
+        while let Ok(item) = self.rx.try_recv() {
+            self.pending_count = self.pending_count.saturating_sub(1);
+            if upload_predecoded_item(item, store, render_state, asset_manager) {
+                uploaded += 1;
+                if uploaded.is_multiple_of(4) {
+                    render_state.queue.submit(std::iter::empty());
+                }
+            }
+        }
+        uploaded
+    }
+
+    /// Finishes waiting for remaining in-flight decodes and uploads them before 2D Play evaluation.
+    pub fn flush_all(
+        &mut self,
+        store: &mut AnimatorAssetStore,
+        render_state: &ae_renderer::render::RenderState,
+        asset_manager: &mut ae_renderer::asset::AssetManager,
+    ) -> usize {
+        let mut uploaded = 0_usize;
+        while self.pending_count > 0 {
+            let Ok(item) = self.rx.recv() else {
+                self.pending_count = 0;
+                break;
+            };
+            self.pending_count = self.pending_count.saturating_sub(1);
+            if upload_predecoded_item(item, store, render_state, asset_manager) {
+                uploaded += 1;
+                if uploaded.is_multiple_of(4) {
+                    render_state.queue.submit(std::iter::empty());
+                }
+            }
+        }
+        if uploaded > 0 {
+            render_state.queue.submit(std::iter::empty());
+        }
+        uploaded
+    }
+}
+
+#[cfg(all(feature = "2d", feature = "rendering"))]
+fn upload_predecoded_item(
+    item: PredecodedAnimTexture,
+    store: &mut AnimatorAssetStore,
+    render_state: &ae_renderer::render::RenderState,
+    asset_manager: &mut ae_renderer::asset::AssetManager,
+) -> bool {
+    let key =
+        std::fs::canonicalize(&item.path).unwrap_or_else(|_| std::path::PathBuf::from(&item.path));
+    if let Some(&existing) = asset_manager.texture_path_map.get(&key)
+        && asset_manager.textures.get(existing).is_some()
+    {
+        asset_manager.retain_texture(existing);
+        store.register_texture_handle(item.guid, existing);
+        return true;
+    }
+    let Some(cpu) = item.data else {
+        log::warn!(
+            "Failed to pre-decode 2D animator clip texture '{}' (guid={:#x})",
+            item.path,
+            item.guid
+        );
+        return false;
+    };
+    let handle = render_state.upload_cpu_texture_data(asset_manager, key, cpu, &item.path);
+    if asset_manager.textures.get(handle).is_some() {
+        asset_manager.retain_texture(handle);
+        store.register_texture_handle(item.guid, handle);
+        return true;
+    }
+    false
+}
+
 /// Uploads and registers all pending 2D sprite clip textures queued on `store`, reusing
 /// already-cached handles from `asset_manager` when present.
 ///

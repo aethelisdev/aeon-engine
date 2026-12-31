@@ -445,7 +445,16 @@ impl SimulationHost {
                 .is_some()
         {
             #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
-            if self.animator_pipeline.assets.has_pending_texture_paths() {
+            if let Some(ref mut preloader) = self.anim_preloader {
+                let _ = preloader.flush_all(
+                    &mut self.animator_pipeline.assets,
+                    &render.render_state,
+                    &mut render.asset_manager,
+                );
+                if !preloader.is_active() {
+                    self.anim_preloader = None;
+                }
+            } else if self.animator_pipeline.assets.has_pending_texture_paths() {
                 let vfs_ref = self.active_vfs.as_deref();
                 let _ = crate::animator_pipeline::load_pending_animator_textures(
                     &mut self.animator_pipeline.assets,

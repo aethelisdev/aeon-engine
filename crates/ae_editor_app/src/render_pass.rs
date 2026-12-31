@@ -77,6 +77,7 @@ impl EditorSession {
         };
         let physics_active =
             self.window.mode == EngineMode::Play && !self.sim.is_simulation_paused();
+        self.sim.pump_anim_preloader(&mut self.render);
         let prepared = self.render.prepare_scene(ae_app::PrepareSceneParams {
             world: &mut self.core.world,
             resources: &mut self.core.resources,

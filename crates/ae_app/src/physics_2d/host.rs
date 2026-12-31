@@ -457,6 +457,43 @@ impl Physics2DRuntimeState {
         state_manager: &mut ae_state::StateManager,
         kcc_scratch: &mut ae_ecs::EntityCommandBuffer,
     ) -> (f32, f32) {
+        self.step_single_fixed_2d_with_scripts(
+            core,
+            settings,
+            script_manager,
+            state_manager,
+            kcc_scratch,
+            |mgr, world, input, event_bus, dt| {
+                let mut inputs = ae_scripting::ScriptTickInputs {
+                    world,
+                    physics: None,
+                    input,
+                    event_bus,
+                    platform: None,
+                };
+                mgr.step_fixed_update(&mut inputs, dt);
+            },
+        )
+    }
+
+    /// Executes one deterministic `Mode2D` fixed physics tick delegating the `FixedUpdate`
+    /// script wave to `run_scripts` so callers can attach runtime platform executors without
+    /// coupling `physics_2d` to rendering/audio hosts.
+    pub fn step_single_fixed_2d_with_scripts(
+        &mut self,
+        core: &mut CoreWorld,
+        settings: &Physics2DSettings,
+        script_manager: &mut ScriptManager,
+        state_manager: &mut ae_state::StateManager,
+        kcc_scratch: &mut ae_ecs::EntityCommandBuffer,
+        run_scripts: impl FnOnce(
+            &mut ScriptManager,
+            &mut ae_ecs::World,
+            Option<&ae_input::InputManager>,
+            &mut DynamicEventBus,
+            f32,
+        ),
+    ) -> (f32, f32) {
         let p_t0 = std::time::Instant::now();
         script_manager
             .collect_stay_subscriptions_2d(&mut self.stay_col_scratch, &mut self.stay_trig_scratch);
@@ -492,16 +529,13 @@ impl Physics2DRuntimeState {
 
         let fixed_dt = core.time.fixed_time_step;
         self.begin_script_scope(&core.world, settings, script_manager);
-        {
-            let mut inputs = ae_scripting::ScriptTickInputs {
-                world: &mut core.world,
-                physics: None,
-                input: Some(&core.input),
-                event_bus: &mut core.event_bus,
-                platform: None,
-            };
-            script_manager.step_fixed_update(&mut inputs, fixed_dt);
-        }
+        run_scripts(
+            script_manager,
+            &mut core.world,
+            Some(&core.input),
+            &mut core.event_bus,
+            fixed_dt,
+        );
         self.end_script_scope(
             &mut core.world,
             settings,

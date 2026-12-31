@@ -68,6 +68,9 @@ pub struct SimulationHost {
     pub scene_manager: super::scene::SceneRuntimeManager,
     /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
     pub animator_pipeline: AnimatorPipeline,
+    /// Background `rayon` pre-decoder feeding 2D sprite clip textures without stalling Play entry.
+    #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+    pub(crate) anim_preloader: Option<crate::animator_pipeline::AnimatorTexturePreloader>,
     /// Active VFS backend used to load script bytes and prefabs requested by scripts.
     pub(crate) active_vfs: Option<Arc<dyn VfsProvider>>,
     /// Zero-copy shared `.aedata` cache preloaded on demand across scripting runtimes.
@@ -131,7 +134,7 @@ impl SimulationHost {
         enable_3d_physics: bool,
     ) -> Self {
         let active_vfs = streaming.as_ref().map(|s| Arc::clone(s.vfs()));
-        Self {
+        let mut host = Self {
             physics_world: enable_3d_physics.then(PhysicsWorld::new),
             #[cfg(feature = "2d")]
             physics_2d: crate::physics_2d::Physics2DRuntimeState::new(),
@@ -165,6 +168,8 @@ impl SimulationHost {
                 }
                 pipeline
             },
+            #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+            anim_preloader: None,
             active_vfs,
             script_data_cache: ae_world::ScriptDataCache::new(),
             editor_paused: false,
@@ -173,6 +178,30 @@ impl SimulationHost {
             physics_sync_dirty: false,
             kcc_scratch: Vec::new(),
             transform_scratch: HierarchyTransformScratch::default(),
+        };
+        #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+        {
+            host.anim_preloader = crate::animator_pipeline::AnimatorTexturePreloader::start(
+                &mut host.animator_pipeline.assets,
+            );
+        }
+        host
+    }
+
+    /// Uploads any background-decoded 2D sprite clip textures without blocking the UI thread.
+    ///
+    /// Called during Edit-mode frames so clicking Play encounters zero decode stall.
+    #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+    pub fn pump_anim_preloader(&mut self, render: &mut RenderHost) {
+        if let Some(ref mut preloader) = self.anim_preloader {
+            let _ = preloader.pump_ready(
+                &mut self.animator_pipeline.assets,
+                &render.render_state,
+                &mut render.asset_manager,
+            );
+            if !preloader.is_active() {
+                self.anim_preloader = None;
+            }
         }
     }
 
@@ -280,7 +309,7 @@ impl SimulationHost {
     pub fn step_fixed_physics(
         &mut self,
         core: &mut CoreWorld,
-        render: &RenderHost,
+        render: &mut RenderHost,
         run_play_simulation: bool,
     ) -> FixedStepTimings {
         #[cfg(feature = "2d")]
@@ -375,7 +404,7 @@ impl SimulationHost {
     pub(super) fn run_single_fixed_physics_step(
         &mut self,
         core: &mut CoreWorld,
-        render: &RenderHost,
+        render: &mut RenderHost,
     ) -> FixedStepTimings {
         let default_gameplay = GameplayConfig::default();
         let is_2d = render.is_2d();
@@ -399,13 +428,37 @@ impl SimulationHost {
                 self.script_manager.extensions_mut(),
             );
             let mut cmd_scratch = EntityCommandBuffer::new();
-            let (physics_ms, fixed_script_ms) = self.physics_2d.step_single_fixed_2d(
-                core,
-                &settings,
-                &mut self.script_manager,
-                &mut self.state_manager,
-                &mut cmd_scratch,
-            );
+            let vfs_ref = self.active_vfs.as_deref();
+            let (physics_ms, fixed_script_ms) = {
+                let audio_manager = &mut self.audio_manager;
+                let asset_manager = &mut render.asset_manager;
+                let render_state = &render.render_state;
+                let pending_cursor_lock = &mut self.pending_cursor_lock;
+                self.physics_2d.step_single_fixed_2d_with_scripts(
+                    core,
+                    &settings,
+                    &mut self.script_manager,
+                    &mut self.state_manager,
+                    &mut cmd_scratch,
+                    |mgr, world, input, event_bus, dt| {
+                        let mut platform = super::platform::AppScriptPlatformExecutor {
+                            audio_manager,
+                            vfs: vfs_ref,
+                            asset_manager,
+                            render_state,
+                            cursor_lock_out: pending_cursor_lock,
+                        };
+                        let mut inputs = ae_scripting::ScriptTickInputs {
+                            world,
+                            physics: None,
+                            input,
+                            event_bus,
+                            platform: Some(&mut platform),
+                        };
+                        mgr.step_fixed_update(&mut inputs, dt);
+                    },
+                )
+            };
             self.audio_bridge.end_script_scope(
                 &mut self.audio_manager,
                 &mut self.script_manager,
@@ -503,16 +556,26 @@ impl SimulationHost {
             &self.ui_runtime,
             self.script_manager.extensions_mut(),
         );
-        self.script_manager.step_fixed_update(
-            &mut ScriptTickInputs {
-                world: &mut core.world,
-                physics: self.physics_world.as_mut(),
-                input: Some(&core.input),
-                event_bus: &mut core.event_bus,
-                platform: None,
-            },
-            core.time.fixed_time_step,
-        );
+        {
+            let vfs_ref = self.active_vfs.as_deref();
+            let mut platform = super::platform::AppScriptPlatformExecutor {
+                audio_manager: &mut self.audio_manager,
+                vfs: vfs_ref,
+                asset_manager: &mut render.asset_manager,
+                render_state: &render.render_state,
+                cursor_lock_out: &mut self.pending_cursor_lock,
+            };
+            self.script_manager.step_fixed_update(
+                &mut ScriptTickInputs {
+                    world: &mut core.world,
+                    physics: self.physics_world.as_mut(),
+                    input: Some(&core.input),
+                    event_bus: &mut core.event_bus,
+                    platform: Some(&mut platform),
+                },
+                core.time.fixed_time_step,
+            );
+        }
         self.audio_bridge.end_script_scope(
             &mut self.audio_manager,
             &mut self.script_manager,
