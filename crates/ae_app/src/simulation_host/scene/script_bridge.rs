@@ -15,6 +15,132 @@ use ae_plugin_api::{EntityGuid, SceneEnvironmentSettings, ScriptLanguageKind};
 use ae_scripting::{SceneReadCache, SceneScriptCommand, SceneScriptEvent, ScriptTickInputs};
 use ae_world::ProjectSceneManifest;
 
+/// Borrowed subsystem context passed to [`handle_scene_lifecycle_event`] (avoids >7 args).
+struct LifecycleDispatchCtx<'a> {
+    world: &'a mut ae_ecs::World,
+    ext: &'a mut ae_scripting::ExtensionReadRegistry,
+    input: &'a ae_input::InputManager,
+    event_bus: &'a mut ae_core::events::DynamicEventBus,
+    active_vfs: Option<&'a dyn ae_world::VfsProvider>,
+    dt: f32,
+}
+
+/// Routes a single canonical [`SceneLifecycleEvent`] onto `script_manager`, pruning despawned
+/// script instances on [`SceneLifecycleEvent::Unloaded`] and keeping `SceneReadCache` synced.
+///
+/// Extracted as a cohesive helper to keep `step_scene_transitions` compact and directly unit-testable
+/// without requiring a GPU `RenderHost`.
+fn handle_scene_lifecycle_event(
+    mgr: &mut super::manager::SceneRuntimeManager,
+    script_manager: &mut ae_scripting::ScriptManager,
+    ctx: LifecycleDispatchCtx<'_>,
+    event: SceneLifecycleEvent,
+) {
+    let LifecycleDispatchCtx {
+        world,
+        ext,
+        input,
+        event_bus,
+        active_vfs,
+        dt,
+    } = ctx;
+    // Prune despawned script instances immediately after teardown (before `on_scene_unloaded`
+    // hooks execute) so stale timers, signals, and property caches never leak.
+    if matches!(event, SceneLifecycleEvent::Unloaded { .. }) {
+        let _ = script_manager.prune_despawned_entities(world);
+    }
+    // Keep `SceneReadCache` synchronized before each hook phase so Gate 2 updates are
+    // immediately visible inside `on_awake`, `on_scene_loaded`, and `on_start`.
+    let cache = ext.get_or_default_mut::<SceneReadCache>();
+    mgr.sync_to_read_cache(cache);
+    std::mem::swap(script_manager.extensions_mut(), ext);
+
+    let mut inputs = ScriptTickInputs {
+        world,
+        physics: None,
+        input: Some(input),
+        event_bus,
+        platform: None,
+    };
+    match event {
+        SceneLifecycleEvent::Unloading { handle, name } => {
+            script_manager.dispatch_broadcast_extension_hook_with_flush(
+                &mut inputs,
+                &SceneScriptEvent::Unloading { handle, name },
+                dt,
+                false,
+            );
+        }
+        SceneLifecycleEvent::Destroy { entities } => {
+            script_manager.dispatch_destroy_hooks(&mut inputs, &entities, dt);
+        }
+        SceneLifecycleEvent::Unloaded { handle, name } => {
+            script_manager.dispatch_broadcast_extension_hook_with_flush(
+                &mut inputs,
+                &SceneScriptEvent::Unloaded { handle, name },
+                dt,
+                false,
+            );
+        }
+        SceneLifecycleEvent::Awake { entities } => {
+            let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
+                active_vfs
+                    .and_then(|v| v.read_bytes(path).ok())
+                    .or_else(|| std::fs::read(path).ok())
+            };
+            script_manager.sync_and_dispatch_awake_hooks(&mut inputs, &entities, dt, &mut loader);
+        }
+        SceneLifecycleEvent::Loaded { handle, name, mode } => {
+            script_manager.dispatch_broadcast_extension_hook_with_flush(
+                &mut inputs,
+                &SceneScriptEvent::Loaded { handle, name, mode },
+                dt,
+                true,
+            );
+        }
+        SceneLifecycleEvent::ActiveSceneChanged { prev, next } => {
+            script_manager.dispatch_broadcast_extension_hook_with_flush(
+                &mut inputs,
+                &SceneScriptEvent::ActiveSceneChanged { prev, next },
+                dt,
+                true,
+            );
+        }
+        SceneLifecycleEvent::Start { entities } => {
+            script_manager.dispatch_start_hooks_for_entities(&mut inputs, &entities, dt);
+        }
+        SceneLifecycleEvent::LoadFailed {
+            op_id,
+            target,
+            error_code,
+        } => {
+            script_manager.dispatch_broadcast_extension_hook_with_flush(
+                &mut inputs,
+                &SceneScriptEvent::LoadFailed {
+                    op_id,
+                    target,
+                    error_code,
+                },
+                dt,
+                true,
+            );
+        }
+    }
+
+    // Route any `SceneScriptCommand` emitted by hooks straight back into `mgr`
+    // (session mutations apply at Gate 1; structural commands defer to next frame).
+    let cache_ref = script_manager
+        .extensions_mut()
+        .get_or_default_mut::<SceneReadCache>();
+    mgr.absorb_script_op_id_floor(cache_ref);
+    for raw in script_manager.drain_extension_commands::<SceneScriptCommand>() {
+        if let Some(cmd) = SceneCommand::from_script_command(raw) {
+            mgr.enqueue_command(cmd);
+        }
+    }
+    std::mem::swap(script_manager.extensions_mut(), ext);
+}
+
 impl SimulationHost {
     /// Initializes [`Self::scene_manager`] from the currently loaded active world and optional
     /// `aeon_project.json` inside [`Self::active_vfs`], then synchronizes [`SceneReadCache`].
@@ -133,107 +259,19 @@ impl SimulationHost {
                             world: &mut ae_ecs::World,
                             ext: &mut ae_scripting::ExtensionReadRegistry,
                             event: SceneLifecycleEvent| {
-            // Prune despawned script instances immediately after teardown (before `on_scene_unloaded`
-            // hooks execute) so stale timers, signals, and property caches never leak.
-            if matches!(event, SceneLifecycleEvent::Unloaded { .. }) {
-                let _ = script_manager.prune_despawned_entities(world);
-            }
-            // Keep `SceneReadCache` synchronized before each hook phase so Gate 2 updates are
-            // immediately visible inside `on_awake`, `on_scene_loaded`, and `on_start`.
-            let cache = ext.get_or_default_mut::<SceneReadCache>();
-            mgr.sync_to_read_cache(cache);
-            std::mem::swap(script_manager.extensions_mut(), ext);
-
-            let mut inputs = ScriptTickInputs {
-                world,
-                physics: None,
-                input: Some(&core.input),
-                event_bus: &mut core.event_bus,
-                platform: None,
-            };
-            match event {
-                SceneLifecycleEvent::Unloading { handle, name } => {
-                    script_manager.dispatch_broadcast_extension_hook_with_flush(
-                        &mut inputs,
-                        &SceneScriptEvent::Unloading { handle, name },
-                        dt,
-                        false,
-                    );
-                }
-                SceneLifecycleEvent::Destroy { entities } => {
-                    script_manager.dispatch_destroy_hooks(&mut inputs, &entities, dt);
-                }
-                SceneLifecycleEvent::Unloaded { handle, name } => {
-                    script_manager.dispatch_broadcast_extension_hook_with_flush(
-                        &mut inputs,
-                        &SceneScriptEvent::Unloaded { handle, name },
-                        dt,
-                        false,
-                    );
-                }
-                SceneLifecycleEvent::Awake { entities } => {
-                    let vfs_ref = active_vfs.as_deref();
-                    let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
-                        vfs_ref
-                            .and_then(|v| v.read_bytes(path).ok())
-                            .or_else(|| std::fs::read(path).ok())
-                    };
-                    script_manager.sync_and_dispatch_awake_hooks(
-                        &mut inputs,
-                        &entities,
-                        dt,
-                        &mut loader,
-                    );
-                }
-                SceneLifecycleEvent::Loaded { handle, name, mode } => {
-                    script_manager.dispatch_broadcast_extension_hook_with_flush(
-                        &mut inputs,
-                        &SceneScriptEvent::Loaded { handle, name, mode },
-                        dt,
-                        true,
-                    );
-                }
-                SceneLifecycleEvent::ActiveSceneChanged { prev, next } => {
-                    script_manager.dispatch_broadcast_extension_hook_with_flush(
-                        &mut inputs,
-                        &SceneScriptEvent::ActiveSceneChanged { prev, next },
-                        dt,
-                        true,
-                    );
-                }
-                SceneLifecycleEvent::Start { entities } => {
-                    script_manager.dispatch_start_hooks_for_entities(&mut inputs, &entities, dt);
-                }
-                SceneLifecycleEvent::LoadFailed {
-                    op_id,
-                    target,
-                    error_code,
-                } => {
-                    script_manager.dispatch_broadcast_extension_hook_with_flush(
-                        &mut inputs,
-                        &SceneScriptEvent::LoadFailed {
-                            op_id,
-                            target,
-                            error_code,
-                        },
-                        dt,
-                        true,
-                    );
-                }
-            }
-
-            // Route any `SceneScriptCommand` emitted by hooks straight back into `mgr`
-            // (session mutations apply at Gate 1; structural commands defer to next frame).
-            let cache_ref = script_manager
-                .extensions_mut()
-                .get_or_default_mut::<SceneReadCache>();
-            mgr.absorb_script_op_id_floor(cache_ref);
-            for raw in script_manager.drain_extension_commands::<SceneScriptCommand>() {
-                if let Some(cmd) = SceneCommand::from_script_command(raw) {
-                    mgr.enqueue_command(cmd);
-                }
-            }
-            std::mem::swap(script_manager.extensions_mut(), ext);
+            handle_scene_lifecycle_event(
+                mgr,
+                &mut script_manager,
+                LifecycleDispatchCtx {
+                    world,
+                    ext,
+                    input: &core.input,
+                    event_bus: &mut core.event_bus,
+                    active_vfs: active_vfs.as_deref(),
+                    dt,
+                },
+                event,
+            );
         };
 
         let mut physics_world = self.physics_world.take();
@@ -379,5 +417,118 @@ mod tests {
             SceneCommand::SetPersistAcrossScenes { .. }
         ));
         assert!(matches!(converted[2], SceneCommand::SessionSet { .. }));
+    }
+
+    #[test]
+    fn test_unloaded_event_prunes_despawned_script_and_preserves_persistent_script() {
+        use ae_plugin_api::{ScriptAttachment, ScriptStack};
+        use ae_scripting::{
+            ScriptBackend, ScriptHostContext, ScriptInstance, ScriptLifecyclePhase,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct DummyInstance(Arc<AtomicUsize>);
+        impl ScriptInstance for DummyInstance {
+            fn invoke_lifecycle(
+                &mut self,
+                _phase: ScriptLifecyclePhase,
+                _ctx: &mut ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                Ok(())
+            }
+            fn invoke_extension_hook(
+                &mut self,
+                _event: &dyn std::any::Any,
+                _ctx: &mut ScriptHostContext<'_>,
+            ) -> Result<(), String> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+        }
+
+        struct DummyBackend(Arc<AtomicUsize>);
+        impl ScriptBackend for DummyBackend {
+            fn language(&self) -> ScriptLanguageKind {
+                ScriptLanguageKind::Rhai
+            }
+            fn load_module(&mut self, _path: &str, _bytes: &[u8]) -> Result<(), String> {
+                Ok(())
+            }
+            fn instantiate(
+                &mut self,
+                _path: &str,
+                _entity_bits: u64,
+                _attachment_id: u64,
+            ) -> Result<Box<dyn ScriptInstance>, String> {
+                Ok(Box::new(DummyInstance(Arc::clone(&self.0))))
+            }
+        }
+
+        let hook_hits = Arc::new(AtomicUsize::new(0));
+        let mut manager = super::super::manager::SceneRuntimeManager::new();
+        let mut script_manager = ae_scripting::ScriptManager::new();
+        script_manager.register_backend(Box::new(DummyBackend(Arc::clone(&hook_hits))));
+
+        let mut world = ae_ecs::World::new();
+        let stack = ScriptStack {
+            entries: vec![ScriptAttachment::new(
+                1,
+                "dummy.rhai",
+                ScriptLanguageKind::Rhai,
+            )],
+        };
+        let persistent = world.spawn((stack.clone(),));
+        let transient = world.spawn((stack,));
+        let mut loader = |_p: &str, _l: ScriptLanguageKind| Some(b"// ok".to_vec());
+        script_manager.sync_instances(&world, &mut loader);
+        assert!(
+            script_manager
+                .status_of(persistent.to_bits().get(), 1)
+                .is_some()
+        );
+        assert!(
+            script_manager
+                .status_of(transient.to_bits().get(), 1)
+                .is_some()
+        );
+
+        let _ = world.despawn(transient);
+        let mut ext = ae_scripting::ExtensionReadRegistry::new();
+        let input = ae_input::InputManager::new();
+        let mut bus = ae_core::events::DynamicEventBus::new();
+
+        handle_scene_lifecycle_event(
+            &mut manager,
+            &mut script_manager,
+            LifecycleDispatchCtx {
+                world: &mut world,
+                ext: &mut ext,
+                input: &input,
+                event_bus: &mut bus,
+                active_vfs: None,
+                dt: 1.0 / 60.0,
+            },
+            SceneLifecycleEvent::Unloaded {
+                handle: SceneHandle(2),
+                name: "Episode1".to_owned(),
+            },
+        );
+
+        assert!(
+            script_manager
+                .status_of(transient.to_bits().get(), 1)
+                .is_none(),
+            "despawned entity script must be pruned on SceneLifecycleEvent::Unloaded"
+        );
+        assert!(
+            script_manager
+                .status_of(persistent.to_bits().get(), 1)
+                .is_some(),
+            "surviving persistent entity script must remain active"
+        );
+        assert_eq!(hook_hits.load(Ordering::Relaxed), 1);
     }
 }
