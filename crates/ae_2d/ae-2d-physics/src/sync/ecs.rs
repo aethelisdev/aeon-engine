@@ -453,6 +453,21 @@ impl Physics2DWorld {
                 .mass_override
                 .filter(|m| m.is_finite() && *m > 0.0)
                 .unwrap_or(0.0);
+            let only_mass_override = rb_comp.mass_override.is_some()
+                && rb_comp.center_of_mass_override.is_none()
+                && rb_comp.inertia_override.is_none();
+            if only_mass_override && mass > 0.0 {
+                // Delegate mass-only overrides to `set_additional_mass` so Rapier derives
+                // rotational inertia from attached shapes when colliders contribute zero mass.
+                sorted_map_remove(&mut self.ecs_sync.authored_additional_mprops, entity_bits);
+                if sorted_map_get(&self.ecs_sync.disabled_mass_guards, entity_bits).is_some() {
+                    continue;
+                }
+                if let Some(body) = self.rigid_body_set.get_mut(handle) {
+                    body.set_additional_mass(mass, false);
+                }
+                continue;
+            }
             let com = rb_comp
                 .center_of_mass_override
                 .filter(|c| c[0].is_finite() && c[1].is_finite())

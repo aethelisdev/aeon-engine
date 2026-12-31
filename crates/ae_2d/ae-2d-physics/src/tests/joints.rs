@@ -539,3 +539,109 @@ fn test_dynamic_revolute_auto_anchor_center_of_mass_impulse_breaks() {
         "floor collision on a slack Distance rope must not trigger false-positive joint break"
     );
 }
+
+#[test]
+fn test_mass_only_override_pendulum_swings_with_zero_density_collider() {
+    let mut ecs = World::new();
+    let mut phys = Physics2DWorld::new(Vec2::new(0.0, -9.81));
+    let mut settings = Physics2DSettings::default();
+    settings.default_material.density = 0.0;
+
+    let anchor_guid = EntityGuid::from_le_bytes([0x41; 16]);
+    ecs.spawn((
+        anchor_guid,
+        Position {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        RigidBody2D {
+            body_type: RigidBodyType2D::Fixed,
+            ..RigidBody2D::default()
+        },
+    ));
+
+    let bob = ecs.spawn((
+        EntityGuid::from_le_bytes([0x42; 16]),
+        Position {
+            x: 2.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            mass_override: Some(1.0),
+            inertia_override: None,
+            center_of_mass_override: None,
+            sleep_enabled: false,
+            ..RigidBody2D::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Circle {
+                radius: 0.5,
+                edge_radius: 0.0,
+            },
+            ..Collider2D::default()
+        },
+        Joint2D {
+            connected_entity: Some(anchor_guid),
+            auto_configure_connected_anchor: false,
+            kind: JointKind2D::Revolute {
+                local_anchor_a: [-2.0, 0.0],
+                local_anchor_b: [0.0, 0.0],
+                reference_angle_rad: 0.0,
+                enable_limits: false,
+                lower_angle_rad: 0.0,
+                upper_angle_rad: 0.0,
+                enable_motor: false,
+                motor_speed_rad_s: 0.0,
+                max_motor_torque: 0.0,
+            },
+            ..Joint2D::default()
+        },
+    ));
+
+    // Negative boundary case: NaN mass_override must remain safe and never panic.
+    let bad = ecs.spawn((
+        EntityGuid::from_le_bytes([0x43; 16]),
+        Position {
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            mass_override: Some(f32::NAN),
+            ..RigidBody2D::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Circle {
+                radius: 0.5,
+                edge_radius: 0.0,
+            },
+            ..Collider2D::default()
+        },
+    ));
+
+    phys.sync_ecs(&mut ecs, &settings);
+    for _ in 0..30 {
+        phys.step_ecs(&mut ecs, &settings, 1.0 / 60.0);
+    }
+    phys.sync_physics_to_ecs(&mut ecs, 1.0, 0.0);
+
+    let bob_pos = ecs.get_copied::<Position>(bob).unwrap();
+    let bob_joint = ecs
+        .inspect::<Joint2D, _>(bob, |j| j.current_angle_rad)
+        .unwrap();
+    assert!(
+        bob_pos.y < -0.5 && bob_joint.abs() > 0.2,
+        "mass-only override pendulum must rotate and swing under gravity: y={}, ang={}",
+        bob_pos.y,
+        bob_joint
+    );
+    let bad_pos = ecs.get_copied::<Position>(bad).unwrap();
+    assert!(
+        bad_pos.x.is_finite() && bad_pos.y.is_finite(),
+        "NaN mass_override body must stay finite"
+    );
+}
