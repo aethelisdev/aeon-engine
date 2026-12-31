@@ -57,7 +57,8 @@ pub fn is_safe_path(path: &str) -> bool {
     {
         return false;
     }
-    Path::new(trimmed)
+    let normalized = trimmed.replace('\\', "/");
+    Path::new(&normalized)
         .components()
         .all(|component| component != std::path::Component::ParentDir)
 }
