@@ -517,6 +517,7 @@ impl EngineUi {
                 ),
                 camera: host.camera,
                 world: host.world,
+                loaded_scenes: &[],
                 editor_state: host.editor_state,
                 graphics_settings: host.graphics_settings,
                 snapping_settings: host.snapping,

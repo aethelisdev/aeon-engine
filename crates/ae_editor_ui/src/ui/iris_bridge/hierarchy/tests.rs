@@ -491,6 +491,7 @@ fn test_hierarchy_panel_rebuilds_cleanly_after_world_replacement_same_len() {
                 viewport_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
                 camera: &camera,
                 world,
+                loaded_scenes: &[],
                 editor_state,
                 graphics_settings: &graphics,
                 snapping_settings: &snapping,

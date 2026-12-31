@@ -78,6 +78,7 @@ fn render_pref_panel(
         viewport_rect: Rect::ZERO,
         camera: &camera,
         world: &world,
+        loaded_scenes: &[],
         editor_state: &editor_state,
         graphics_settings: &gs,
         snapping_settings: &snap,

@@ -69,16 +69,34 @@ impl DomainRevisionTracker {
 impl HierarchyPanelState {
     /// Entrypoint invoked directly by [`irisui::workbench::ScopedPanelRegistry`].
     pub(crate) fn draw_panel(&mut self, scope: &mut UiScope<'_>, ctx: &mut EditorPanelContext<'_>) {
-        build_hierarchy_panel(
+        build_hierarchy_panel_with_scenes(
             scope,
             ctx.data.world,
-            scene_domain_revision(ctx.data.world, ctx.data.editor_state),
-            ctx.data.editor_state.primary_selected(),
-            ctx.data.is_2d_mode,
+            HierarchyPanelSceneParams {
+                revision: scene_domain_revision(ctx.data.world, ctx.data.editor_state),
+                selected_entity: ctx.data.editor_state.primary_selected(),
+                is_2d: ctx.data.is_2d_mode,
+                is_editing: ctx.data.is_editing,
+                loaded_scenes: ctx.data.loaded_scenes,
+            },
             self,
             ctx.action_bus,
         );
     }
+}
+
+/// View parameters configuring [`build_hierarchy_panel_with_scenes`].
+pub struct HierarchyPanelSceneParams<'a> {
+    /// Domain revision hash for cached tree flattening.
+    pub revision: u64,
+    /// Currently selected entity, if any.
+    pub selected_entity: Option<ae_ecs::Entity>,
+    /// Whether the editor is in 2D authoring mode.
+    pub is_2d: bool,
+    /// Whether the editor is currently in Edit mode (disabling Play-mode grouping).
+    pub is_editing: bool,
+    /// Loaded runtime scene summaries for Play-mode multi-scene grouping.
+    pub loaded_scenes: &'a [ae_scripting::SceneSummary],
 }
 
 /// Builds the complete Scene Hierarchy panel tree purely using declarative [`UiScope`].
@@ -91,25 +109,65 @@ pub fn build_hierarchy_panel(
     state: &mut HierarchyPanelState,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
+    build_hierarchy_panel_with_scenes(
+        scope,
+        world,
+        HierarchyPanelSceneParams {
+            revision,
+            selected_entity,
+            is_2d,
+            is_editing: true,
+            loaded_scenes: &[],
+        },
+        state,
+        action_bus,
+    );
+}
+
+/// Builds the Scene Hierarchy panel, switching to collapsible `Active` / `Persistent` scene
+/// groups during Play mode when multiple scenes or persistent entities are present.
+pub fn build_hierarchy_panel_with_scenes(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    params: HierarchyPanelSceneParams<'_>,
+    state: &mut HierarchyPanelState,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
     build_hierarchy_header(
         scope,
         &mut state.search_input,
         &mut state.filter,
-        selected_entity,
+        params.selected_entity,
         action_bus,
     );
     build_hierarchy_footer(
-        build_hierarchy_rows(
-            scope,
+        if super::scene_groups::should_group_by_scene(
+            params.is_editing,
             world,
-            revision ^ (state.filter as u64).wrapping_mul(0x517C_C1B7_2722_0A95),
-            state.search_input.text(),
-            state.filter,
-            selected_entity,
-            action_bus,
-        ),
-        selected_entity.is_some(),
+            params.loaded_scenes,
+        ) {
+            super::scene_groups::build_grouped_hierarchy_rows(
+                scope,
+                world,
+                params.loaded_scenes,
+                state.search_input.text(),
+                state.filter,
+                params.selected_entity,
+                action_bus,
+            )
+        } else {
+            build_hierarchy_rows(
+                scope,
+                world,
+                params.revision ^ (state.filter as u64).wrapping_mul(0x517C_C1B7_2722_0A95),
+                state.search_input.text(),
+                state.filter,
+                params.selected_entity,
+                action_bus,
+            )
+        },
+        params.selected_entity.is_some(),
         scope,
     );
-    draw_hierarchy_add_menu(scope, is_2d, action_bus);
+    draw_hierarchy_add_menu(scope, params.is_2d, action_bus);
 }

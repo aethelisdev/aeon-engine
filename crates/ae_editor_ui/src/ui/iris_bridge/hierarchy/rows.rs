@@ -343,7 +343,7 @@ fn render_row_context_menu(
     });
 }
 
-fn render_hierarchy_row_contents(
+pub(super) fn render_hierarchy_row_contents(
     row_s: &mut UiScope<'_>,
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,

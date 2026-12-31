@@ -11,6 +11,7 @@ pub mod footer;
 pub mod header;
 pub mod panel;
 pub mod rows;
+pub mod scene_groups;
 #[cfg(test)]
 pub mod tests;
 #[cfg(test)]

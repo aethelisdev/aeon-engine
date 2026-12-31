@@ -359,6 +359,8 @@ pub struct EditorUiRenderParams<'a> {
     pub scripting: EditorScriptingContext<'a>,
     /// Borrowed 2D physics settings, debugger flags, and live telemetry snapshot.
     pub physics_2d: crate::ui::physics_2d_types::EditorPhysics2DContext<'a>,
+    /// Loaded Play-mode scene summaries used by Hierarchy multi-scene grouping.
+    pub loaded_scenes: &'a [ae_scripting::SceneSummary],
     /// Output queue collecting UI-triggered engine actions for this frame.
     pub ui_actions: &'a mut Vec<EngineUiAction>,
 }
@@ -373,6 +375,8 @@ pub struct EditorFrameData<'frame> {
     pub scripting: EditorScriptingContext<'frame>,
     /// Borrowed 2D physics settings, debugger flags, and live telemetry snapshot.
     pub physics_2d: crate::ui::physics_2d_types::EditorPhysics2DContext<'frame>,
+    /// Loaded Play-mode scene summaries used by Hierarchy multi-scene grouping.
+    pub loaded_scenes: &'frame [ae_scripting::SceneSummary],
     /// Bitmask tracking open panels for `View` / `Window` menu checkmarks.
     pub view_panel_mask: u64,
     /// Whether undo is currently available.

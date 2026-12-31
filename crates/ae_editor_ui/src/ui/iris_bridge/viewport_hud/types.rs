@@ -318,6 +318,7 @@ pub(super) fn with_test_frame_data<R>(
         viewport_rect,
         camera,
         world,
+        loaded_scenes: &[],
         editor_state,
         graphics_settings: &gs,
         snapping_settings,

@@ -9,15 +9,16 @@ use crate::ui::iris_bridge::{
     inspector::state::sync_inspector_live_changes, menubar::VIEW_PANEL_IDS,
     preferences::PreferencesDialogState, theme::ThemePreset, viewport_hud::sync_viewport_play_hud,
 };
-use crate::ui::panel_layout::PanelId;
-use crate::ui::panel_registry::{EditorPanelApp, build_editor_workbench_host};
-use crate::ui::types::{
-    EditorFrameData, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
-    ExportDialogState,
+use crate::ui::{
+    panel_layout::PanelId,
+    panel_registry::{EditorPanelApp, build_editor_workbench_host},
+    types::{
+        EditorFrameData, EditorTelemetrySnapshot, EditorUiRenderParams, EngineUiAction,
+        ExportDialogState,
+    },
 };
 use irisui::prelude::{Color, UiIcon};
 use irisui::workbench::{ProgressModalDescriptor, WorkbenchHost, WorkbenchHostFrameParams};
-use winit::window::Window;
 
 /// Engine-facing editor UI coordinator wrapping [`WorkbenchHost<EditorPanelApp>`].
 pub struct EngineUi {
@@ -187,6 +188,7 @@ impl EngineUi {
                 is_2d_mode: params.is_2d_mode,
                 scripting: params.scripting,
                 physics_2d: params.physics_2d,
+                loaded_scenes: params.loaded_scenes,
                 view_panel_mask,
                 can_undo: !params.undo_stack.is_empty(),
                 can_redo: !params.redo_stack.is_empty(),
@@ -212,7 +214,12 @@ impl EngineUi {
         );
         self.host
             .dispatch_actions(|_, action| params.ui_actions.push(action));
-        Self::to_camera_viewport_rect(self.host.last_viewport_rect())
+        ae_camera::ViewportRect {
+            min_x: self.host.last_viewport_rect().x,
+            min_y: self.host.last_viewport_rect().y,
+            max_x: self.host.last_viewport_rect().right(),
+            max_y: self.host.last_viewport_rect().bottom(),
+        }
     }
 
     fn run_pass<W: irisui::winit::WindowInterface>(
@@ -229,35 +236,23 @@ impl EngineUi {
     }
 
     #[inline]
-    fn to_camera_viewport_rect(rect: irisui::core::Rect) -> ae_camera::ViewportRect {
-        ae_camera::ViewportRect {
-            min_x: rect.x,
-            min_y: rect.y,
-            max_x: rect.right(),
-            max_y: rect.bottom(),
-        }
-    }
-
     /// Routes an input event through [`WorkbenchHost::handle_event`] and applies host outcomes.
-    pub fn handle_ui_event(&mut self, window: &Window, ui_event: &irisui::core::UiEvent) -> bool {
-        Self::apply_host_event(
-            self.host.handle_event(
-                &mut { window },
-                (window.inner_size().width, window.inner_size().height),
-                ui_event,
-            ),
-            self,
-        )
-    }
-
-    fn apply_host_event(
-        result: irisui::workbench::WorkbenchHostEventResult,
-        ui: &mut Self,
+    pub fn handle_ui_event(
+        &mut self,
+        window: &winit::window::Window,
+        ui_event: &irisui::core::UiEvent,
     ) -> bool {
-        if result.close_requested {
-            ui.host.emit_action(EngineUiAction::Exit);
+        match self.host.handle_event(
+            &mut { window },
+            (window.inner_size().width, window.inner_size().height),
+            ui_event,
+        ) {
+            res if res.close_requested => {
+                self.host.emit_action(EngineUiAction::Exit);
+                res.consumed
+            }
+            res => res.consumed,
         }
-        result.consumed
     }
 
     /// Renders the retained UI tree into an offscreen target texture view (e.g. MCP screenshots).
