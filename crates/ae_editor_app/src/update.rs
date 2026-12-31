@@ -214,12 +214,7 @@ impl EditorSession {
             },
         );
         self.flush_script_logs_to_logger();
-        let scene_report = self
-            .sim
-            .step_scene_transitions(&mut self.core, &mut self.render);
-        if scene_report.scenes_activated > 0 || scene_report.scenes_unloaded > 0 {
-            crate::actions::play_session::sync_session_after_scene_transition(self);
-        }
+        self.flush_play_scene_transitions();
         if let Some(locked) = self.sim.take_script_cursor_lock_request() {
             self.scripting.script_cursor_lock_override = Some(locked);
             if !pause_transition.is_paused() {
@@ -261,11 +256,21 @@ impl EditorSession {
         );
         if stepped {
             self.flush_script_logs_to_logger();
+            self.flush_play_scene_transitions();
             if let Some(locked) = self.sim.take_script_cursor_lock_request() {
                 self.scripting.script_cursor_lock_override = Some(locked);
             }
         }
         stepped
+    }
+
+    fn flush_play_scene_transitions(&mut self) {
+        let scene_report = self
+            .sim
+            .step_scene_transitions(&mut self.core, &mut self.render);
+        if scene_report.scenes_activated > 0 || scene_report.scenes_unloaded > 0 {
+            crate::actions::play_session::sync_session_after_scene_transition(self);
+        }
     }
 
     pub(crate) fn flush_script_logs_to_logger(&mut self) {

@@ -433,6 +433,8 @@ mod tests {
                 active_world_guid: ae_plugin_api::EntityGuid::from_raw(1),
                 active_scene_path: None,
                 saved_world_dir: None,
+                cell_size: ae_scene::DEFAULT_WORLD_CELL_SIZE,
+                environment: ae_plugin_api::SceneEnvironmentSettings::default(),
             },
         );
 

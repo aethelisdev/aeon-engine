@@ -11,11 +11,19 @@ use ae_scene::SceneDespawnTarget;
 /// Backs up Edit-mode entities, camera, metadata, and pins all referenced GPU assets before
 /// entering Play mode, then initializes `sim.scene_manager` from the active world and VFS.
 pub(crate) fn enter_play_mode(engine: &mut EditorSession) {
+    let raw_cell_size = engine.render.spatial_grid_cell_size();
+    let cell_size = if raw_cell_size.is_finite() && raw_cell_size > 0.0 {
+        raw_cell_size
+    } else {
+        ae_scene::DEFAULT_WORLD_CELL_SIZE
+    };
     let meta = PlaySessionBackupMeta {
         dimension_is_2d: engine.render.is_2d(),
         active_world_guid: engine.core.active_world_guid,
         active_scene_path: engine.editor.active_scene_path.clone(),
         saved_world_dir: engine.host_io.saved_world_dir.clone(),
+        cell_size,
+        environment: engine.render.active_environment.clone(),
     };
     ae_editor::actions::begin_play_session(
         &mut engine.editor,
@@ -49,7 +57,7 @@ pub(crate) fn enter_play_mode(engine: &mut EditorSession) {
         &engine.render,
         &world_path,
         engine.core.active_world_guid,
-        ae_scene::DEFAULT_WORLD_CELL_SIZE,
+        cell_size,
         is_partitioned,
     );
 }
@@ -82,9 +90,32 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
         if engine.render.is_2d() != meta.dimension_is_2d {
             let _ = engine
                 .render
-                .set_dimension_mode(meta.dimension_is_2d, ae_scene::DEFAULT_WORLD_CELL_SIZE);
+                .set_dimension_mode(meta.dimension_is_2d, meta.cell_size);
+        }
+        engine.render.apply_scene_environment(&meta.environment);
+        if engine.sim.streaming.is_none()
+            && let Some(ref world_dir) = engine.host_io.saved_world_dir
+        {
+            let cells: std::collections::HashSet<ae_world::SpatialCellCoord> = engine
+                .host_io
+                .last_saved_cell_crcs
+                .keys()
+                .copied()
+                .collect();
+            engine.sim.streaming = Some(ae_scene::RuntimeStreamingManager::from_world_dir(
+                world_dir,
+                meta.cell_size,
+                2,
+                3,
+                cells.clone(),
+                cells,
+                &engine.core.world,
+            ));
         }
     }
+    // Re-retain GPU handles deserialized by `restore_scene` BEFORE releasing Play-session pins,
+    // keeping Edit-scene asset refcounts strictly balanced (net delta `0`).
+    ae_scene::retain_world_entities(&engine.core.world, &mut engine.render.asset_manager);
     engine
         .sim
         .scene_manager
@@ -92,6 +123,7 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
     engine
         .play_session_pins
         .release_all(&mut engine.render.asset_manager);
+    engine.scripting.script_cursor_lock_override = None;
 }
 
 /// Mounts runtime UI alpha hit masks, VFS UI bundle, atlas textures, subtitles, and
@@ -142,6 +174,7 @@ pub(crate) fn load_play_ui_vfs_bundle(engine: &mut EditorSession) {
 /// immediately after a Play-mode runtime scene transition activates or unloads a scene.
 pub(crate) fn sync_session_after_scene_transition(engine: &mut EditorSession) {
     engine.editor.is_2d = engine.render.is_2d();
+    engine.scripting.script_cursor_lock_override = None;
     engine.editor.selected_entities.clear();
     engine.editor.selected_entities_set.clear();
     engine.editor.selection_anchor = None;
