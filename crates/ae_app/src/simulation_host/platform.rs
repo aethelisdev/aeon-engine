@@ -10,7 +10,7 @@ use ae_physics::PhysicsWorld;
 use ae_plugin_api::Position;
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
-use ae_scene::{Prefab, bind_entity_assets_from_binding};
+use ae_scene::{Prefab, bind_subtree_assets};
 use ae_scripting::ScriptPlatformExecutor;
 use ae_transform::{SpatialGrid, clear_transform_dirty, update_hierarchy_transforms};
 use ae_world::VfsProvider;
@@ -42,19 +42,13 @@ impl ScriptPlatformExecutor for AppScriptPlatformExecutor<'_> {
             Some(Position::new(position[0], position[1], position[2])),
             Some(reserved_root),
         );
-        let binding = world
-            .get_cloned::<ae_world::SceneAssetBinding>(root_ent)
-            .ok();
-        if let Some(ref b) = binding {
-            bind_entity_assets_from_binding(
-                world,
-                self.render_state,
-                self.asset_manager,
-                self.vfs,
-                root_ent,
-                b,
-            );
-        }
+        bind_subtree_assets(
+            world,
+            self.render_state,
+            self.asset_manager,
+            self.vfs,
+            root_ent,
+        );
         update_hierarchy_transforms(world);
         Ok(())
     }

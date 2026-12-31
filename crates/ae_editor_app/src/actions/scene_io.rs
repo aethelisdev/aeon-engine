@@ -426,6 +426,13 @@ pub fn handle_instantiate_prefab(engine: &mut EditorSession, path: std::path::Pa
     match ae_scene::Prefab::load_from_file(&path) {
         Ok(prefab) => {
             let new_entity = prefab.instantiate(&mut engine.core.world, None);
+            ae_scene::bind_subtree_assets(
+                &mut engine.core.world,
+                &engine.render.render_state,
+                &mut engine.render.asset_manager,
+                None,
+                new_entity,
+            );
             engine.editor.select_single(Some(new_entity));
             log::info!("✨ Instantiated prefab from {:?}", path);
             let label = ae_scene::resolve_asset_display_name(&path, "Prefab");

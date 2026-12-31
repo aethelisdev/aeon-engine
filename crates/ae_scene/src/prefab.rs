@@ -6,7 +6,8 @@
 use ae_ecs::{Entity, World};
 use ae_plugin_api::{Children, EntityGuid, Name, Parent, Position, TransformDirty};
 use ae_world::{
-    ComponentRecord, EntityRecord, GuidGenerator, decode_checksummed_envelope,
+    ComponentRecord, EntityRecord, GuidGenerator, SCENE_ASSET_BINDING_SCHEMA_VERSION,
+    SCENE_ASSET_BINDING_TYPE, SceneAssetBinding, decode_checksummed_envelope,
     encode_checksummed_envelope,
 };
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,15 @@ impl Prefab {
                     });
                 }
             }
+            if let Ok(binding) = world.get_cloned::<SceneAssetBinding>(ent)
+                && let Ok(binding_rec) = ComponentRecord::from_value(
+                    SCENE_ASSET_BINDING_TYPE,
+                    SCENE_ASSET_BINDING_SCHEMA_VERSION,
+                    &binding,
+                )
+            {
+                record.components.push(binding_rec);
+            }
             records.push(record);
         }
 
@@ -131,6 +141,7 @@ impl Prefab {
         mut root_override: Option<Entity>,
     ) -> Entity {
         let registry = crate::scene_component_registry();
+        let binding_hash = ae_ecs::component_type_hash(SCENE_ASSET_BINDING_TYPE);
         let mut guid_gen = GuidGenerator::new();
         let mut old_to_new_ent: HashMap<EntityGuid, Entity> =
             HashMap::with_capacity(self.entities.len());
@@ -150,6 +161,12 @@ impl Prefab {
             let _ = world.insert_one(ent, fresh_guid);
 
             for comp in &rec.components {
+                if comp.type_hash == binding_hash {
+                    if let Ok(binding) = SceneAssetBinding::decode_record(comp) {
+                        let _ = world.insert_one(ent, binding);
+                    }
+                    continue;
+                }
                 if let Some(handler) = registry.get_by_type_hash(comp.type_hash) {
                     let _ = handler.apply_versioned(world, ent, comp.schema_ver, &comp.payload);
                 }
@@ -433,6 +450,43 @@ mod tests {
         assert_eq!(
             stack_a.entries[0].overrides.get("boss"),
             Some(&ScriptPropertyValue::EntityGuid(external_guid))
+        );
+    }
+
+    #[test]
+    fn test_prefab_preserves_scene_asset_binding_on_root_and_children() {
+        let mut world = World::new();
+        let child_binding = SceneAssetBinding {
+            sprite_path: Some("Content/Sprites/arrow.png".to_string()),
+            ..Default::default()
+        };
+        let root_binding = SceneAssetBinding {
+            model_path: Some("Content/Models/bow.glb".to_string()),
+            ..Default::default()
+        };
+        let child = world.spawn((Name("Tip".to_string()), child_binding.clone()));
+        let root = world.spawn((
+            Name("Bow".to_string()),
+            root_binding.clone(),
+            Children(vec![child]),
+        ));
+
+        let bytes = Prefab::create_from_entity(&world, root)
+            .to_bytes()
+            .expect("encode prefab");
+        let loaded = Prefab::from_bytes(&bytes).expect("decode prefab");
+        let inst = loaded.instantiate(&mut world, Some(Position::new(1.0, 2.0, 3.0)));
+
+        assert_eq!(
+            world.get_cloned::<SceneAssetBinding>(inst).ok(),
+            Some(root_binding)
+        );
+        let inst_children = world.get_cloned::<Children>(inst).expect("children");
+        assert_eq!(
+            world
+                .get_cloned::<SceneAssetBinding>(inst_children.0[0])
+                .ok(),
+            Some(child_binding)
         );
     }
 }

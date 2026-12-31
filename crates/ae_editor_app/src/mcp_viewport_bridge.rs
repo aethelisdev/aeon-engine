@@ -363,6 +363,13 @@ pub fn spawn_session_asset(
             let prefab = Prefab::load_from_file(path)
                 .map_err(|e| format!("Failed loading prefab '{}': {e}", path.display()))?;
             let ent = prefab.instantiate(&mut engine.core.world, None);
+            ae_scene::bind_subtree_assets(
+                &mut engine.core.world,
+                &engine.render.render_state,
+                &mut engine.render.asset_manager,
+                None,
+                ent,
+            );
             let _ = engine.core.world.insert_one(
                 ent,
                 ae_plugin_api::Position::new(position[0], position[1], position[2]),

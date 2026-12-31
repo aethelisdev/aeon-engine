@@ -62,7 +62,7 @@ pub use spawning::{
 };
 pub use streaming::{
     RuntimeStreamingManager, StreamingStepReport, bind_entity_assets_from_binding,
-    release_entity_assets, retain_world_entities,
+    bind_subtree_assets, release_entity_assets, retain_world_entities,
 };
 pub use ui_migration::{UiAssetMigrationError, UiAssetMigrator};
 pub use upload_budget::{

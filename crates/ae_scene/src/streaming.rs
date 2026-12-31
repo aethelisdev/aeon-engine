@@ -578,6 +578,42 @@ fn collect_effective_cell_records(
     effective
 }
 
+/// Walks `root` and all descendants (cycle-safe, max depth `64`) and binds every attached
+/// [`SceneAssetBinding`] via [`bind_entity_assets_from_binding`].
+pub fn bind_subtree_assets(
+    world: &mut World,
+    render_state: &RenderState,
+    asset_manager: &mut AssetManager,
+    vfs: Option<&dyn VfsProvider>,
+    root: Entity,
+) {
+    let mut visited = std::collections::HashSet::new();
+    let mut stack = vec![(root, 0usize)];
+    while let Some((entity, depth)) = stack.pop() {
+        if depth > crate::MAX_SCENE_HIERARCHY_DEPTH
+            || !world.contains(entity)
+            || !visited.insert(entity)
+        {
+            continue;
+        }
+        if let Ok(binding) = world.get_cloned::<SceneAssetBinding>(entity) {
+            bind_entity_assets_from_binding(
+                world,
+                render_state,
+                asset_manager,
+                vfs,
+                entity,
+                &binding,
+            );
+        }
+        let _ = world.inspect::<ae_plugin_api::Children, _>(entity, |children| {
+            for &child in &children.0 {
+                stack.push((child, depth + 1));
+            }
+        });
+    }
+}
+
 /// Applies `SceneAssetBinding` onto a newly spawned or streamed entity, resolving handles
 /// via canonical cache or `VfsProvider` and incrementing asset reference counts.
 pub fn bind_entity_assets_from_binding(
