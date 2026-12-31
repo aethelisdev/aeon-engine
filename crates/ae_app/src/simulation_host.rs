@@ -11,6 +11,7 @@ pub mod host;
 pub mod line;
 pub mod platform;
 pub mod play_step;
+pub mod scene;
 pub mod sprite;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,13 @@ pub use audio_bridge::AudioScriptBridge;
 pub use host::SimulationHost;
 pub use line::{LineScriptBridge, PendingLineBake};
 pub use platform::sync_world_transforms_and_physics;
+pub use scene::{
+    InFlightSceneOp, InitialActiveWorldDesc, LoadedSceneInfo, MAX_SESSION_BYTES, MAX_SESSION_KEYS,
+    POST_TRANSITION_MAX_DT, SceneCommand, SceneErrorCode, SceneFlushContext, SceneFlushReport,
+    SceneLifecycleEvent, SceneOpRecord, SceneOpState, SceneReadSnapshot, SceneRuntimeManager,
+    SceneSummarySnapshot, SessionStore, SessionValue, flush_scene_transitions,
+    flush_scene_transitions_headless,
+};
 pub use sprite::SpriteScriptBridge;
 pub use types::{FixedStepTimings, PauseTransition, PlayFrameParams};
 #[cfg(feature = "ui")]

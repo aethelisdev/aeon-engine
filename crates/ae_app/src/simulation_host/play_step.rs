@@ -36,6 +36,17 @@ impl SimulationHost {
         render: &mut RenderHost,
         params: &PlayFrameParams<'_>,
     ) -> PauseTransition {
+        if self.scene_manager.take_post_transition_dt_clamp() {
+            if core.time.delta_time.is_finite() {
+                core.time.delta_time = core
+                    .time
+                    .delta_time
+                    .min(super::scene::POST_TRANSITION_MAX_DT);
+            } else {
+                core.time.delta_time = super::scene::POST_TRANSITION_MAX_DT;
+            }
+            core.time.accumulator = 0.0;
+        }
         let pause_action = core
             .resources
             .get::<GameplayConfig>()

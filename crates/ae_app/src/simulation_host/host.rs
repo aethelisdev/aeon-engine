@@ -64,6 +64,8 @@ pub struct SimulationHost {
     pub ui_bridge: UiScriptBridge,
     /// Runtime spatial chunk streamer (populated when a partitioned world is mounted).
     pub streaming: Option<RuntimeStreamingManager>,
+    /// Multi-scene runtime lifecycle manager, session store, and transition executor.
+    pub scene_manager: super::scene::SceneRuntimeManager,
     /// Strict 6-step animation simulation pipeline (eval, `rayon` merge, root motion, IK, hooks).
     pub animator_pipeline: AnimatorPipeline,
     /// Active VFS backend used to load script bytes and prefabs requested by scripts.
@@ -144,6 +146,7 @@ impl SimulationHost {
             #[cfg(all(feature = "scripting", feature = "ui"))]
             ui_bridge: UiScriptBridge::new(),
             streaming,
+            scene_manager: super::scene::SceneRuntimeManager::new(),
             animator_pipeline: AnimatorPipeline::new(),
             active_vfs,
             script_data_cache: ae_world::ScriptDataCache::new(),
@@ -564,6 +567,50 @@ impl SimulationHost {
         let cam_right = ae_audio::Vec3::new(right.x, right.y, right.z);
         self.audio_manager
             .update(world, cam_pos, cam_right, is_audio_enabled);
+    }
+
+    /// Flushes queued scene transition commands and advances in-flight async preloads/uploads
+    /// using the canonical end-of-frame lifecycle order.
+    ///
+    /// Takes an O(1), zero-allocation early exit when no scene work is pending.
+    pub fn flush_scene_transitions<F>(
+        &mut self,
+        world: &mut World,
+        render: &mut RenderHost,
+        on_event: &mut F,
+    ) -> super::scene::SceneFlushReport
+    where
+        F: FnMut(
+            &mut super::scene::SceneRuntimeManager,
+            &mut World,
+            super::scene::SceneLifecycleEvent,
+        ),
+    {
+        if !self.scene_manager.has_pending_work() {
+            return super::scene::SceneFlushReport::default();
+        }
+        let mut ctx = super::scene::SceneFlushContext {
+            world,
+            render,
+            physics_world: self.physics_world.as_mut(),
+            #[cfg(feature = "2d")]
+            physics_2d: Some(&mut self.physics_2d),
+            audio_manager: &mut self.audio_manager,
+            audio_bridge: &mut self.audio_bridge,
+            line_bridge: &mut self.line_bridge,
+            #[cfg(feature = "ui")]
+            ui_runtime: &mut self.ui_runtime,
+        };
+        let report = super::scene::flush_scene_transitions(
+            &mut self.scene_manager,
+            &mut ctx,
+            self.script_manager.extensions_mut(),
+            on_event,
+        );
+        if report.scenes_activated > 0 || report.scenes_unloaded > 0 {
+            self.physics_sync_dirty = true;
+        }
+        report
     }
 
     /// Resets transient HUD, state machine, and Rapier poses when switching Edit ↔ Play modes.

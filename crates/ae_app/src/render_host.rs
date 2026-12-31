@@ -17,7 +17,7 @@ use ae_core::events::DynamicEventBus;
 use ae_core::modules::EngineModule;
 use ae_ecs::{Entity, World};
 use ae_light::{Light, LightUniform};
-use ae_plugin_api::{Position, VisibleEntities};
+use ae_plugin_api::{Position, SceneEnvironmentSettings, VisibleEntities};
 use ae_renderer::asset::AssetManager;
 use ae_renderer::render::RenderState;
 use ae_renderer::render::gpu_scene::GpuSceneSyncParams;
@@ -63,6 +63,8 @@ pub struct RenderHost {
     /// Optional 2D instanced sprite renderer pair allocated exclusively in `Mode2D`.
     #[cfg(feature = "2d")]
     pub sprite_2d: Option<Sprite2DSystem>,
+    /// Latest sanitized environment snapshot applied by the active scene.
+    pub active_environment: SceneEnvironmentSettings,
     /// Pre-allocated scene extraction output recycled across frames without reallocating `Vec`s.
     pub reusable_scene: RenderScene,
     scene_scratch: RenderSceneScratch,
@@ -215,6 +217,7 @@ impl RenderHost {
             spatial_grid_cell_size: cell_size,
             dimension_mode,
             sprite_2d,
+            active_environment: SceneEnvironmentSettings::default(),
             reusable_scene: RenderScene::default(),
             scene_scratch: RenderSceneScratch::default(),
             transform_scratch: HierarchyTransformScratch::default(),
@@ -237,6 +240,7 @@ impl RenderHost {
             camera,
             spatial_grid: Some(SpatialGrid::new(cell_size)),
             spatial_grid_cell_size: cell_size,
+            active_environment: SceneEnvironmentSettings::default(),
             reusable_scene: RenderScene::default(),
             scene_scratch: RenderSceneScratch::default(),
             transform_scratch: HierarchyTransformScratch::default(),
@@ -286,6 +290,66 @@ impl RenderHost {
                 self.render_state.config.format,
             );
         }
+    }
+
+    /// Switches rendering between `Mode2D` and `Mode3D`, lazily provisioning/releasing
+    /// dimension-specific GPU subsystems and resetting camera projection defaults cleanly.
+    ///
+    /// Returns `true` when the active dimension changed.
+    pub fn set_dimension_mode(&mut self, is_2d: bool, cell_size: f32) -> bool {
+        if cell_size.is_finite() && cell_size > 0.0 {
+            self.spatial_grid_cell_size = cell_size.max(128.0);
+        }
+        let changed = self.is_2d() != is_2d;
+        #[cfg(feature = "2d")]
+        if is_2d {
+            self.dimension_mode = ActiveDimensionMode::Mode2D;
+            if self.sprite_2d.is_none() {
+                self.sprite_2d = Some(Sprite2DSystem::new(
+                    &self.render_state.device,
+                    &self.render_state.queue,
+                    self.render_state.config.format,
+                ));
+            }
+            if changed {
+                configure_2d_camera(&mut self.camera);
+                self.spatial_grid = None;
+                self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
+            }
+            return changed;
+        }
+        #[cfg(feature = "2d")]
+        {
+            self.dimension_mode = ActiveDimensionMode::Mode3D;
+        }
+        if changed {
+            if matches!(self.camera.mode, ae_camera::ProjectionMode::Orthographic) {
+                self.camera.mode = ae_camera::ProjectionMode::Perspective;
+            }
+            self.camera.znear = 0.1;
+            self.camera.zfar = 10_000.0;
+            self.render_state.ensure_3d(&self.camera);
+            let _ = self.ensure_spatial_grid();
+            self.reusable_scene.clear_for_reuse(&mut self.scene_scratch);
+        }
+        changed
+    }
+
+    /// Synchronizes sanitized active-scene atmosphere, lighting, fog, and post-processing settings
+    /// onto [`RenderHost::active_environment`] and [`RenderState::graphics_settings`].
+    pub fn apply_scene_environment(&mut self, env: &SceneEnvironmentSettings) {
+        let clean = env.sanitized();
+        let gs = &mut self.render_state.graphics_settings;
+        gs.exposure = clean.exposure;
+        gs.bloom_enabled = clean.bloom_enabled;
+        gs.bloom_intensity = clean.bloom_intensity;
+        gs.fog_enabled = clean.fog_enabled;
+        gs.fog_distance = clean.fog_end.max(1.0);
+        gs.environment_color = clean.fog_color;
+        let dir = clean.sun_direction;
+        gs.sun_pitch = dir[1].clamp(-1.0, 1.0).asin();
+        gs.sun_yaw = dir[2].atan2(dir[0]);
+        self.active_environment = clean;
     }
 
     /// Drops the bound swapchain surface during mobile lifecycle suspension (`Suspended`).

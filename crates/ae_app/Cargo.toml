@@ -43,7 +43,7 @@ rendering = [
     "dep:glam",
     "dep:wgpu",
 ]
-scene = ["dep:ae_scene", "rendering"]
+scene = ["dep:ae_scene", "dep:ae_assets", "rendering"]
 
 [lints]
 workspace = true
@@ -59,6 +59,7 @@ log = { workspace = true }
 
 ae_2d = { workspace = true, optional = true }
 ae_animation = { path = "../ae_animation", optional = true }
+ae_assets = { workspace = true, optional = true }
 ae_animator = { workspace = true, optional = true }
 ae_audio = { path = "../ae_audio", optional = true }
 ae_camera = { workspace = true, optional = true }

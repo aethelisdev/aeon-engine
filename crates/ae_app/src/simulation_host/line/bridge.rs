@@ -81,6 +81,14 @@ impl LineScriptBridge {
         self.pending_model_bakes.len()
     }
 
+    /// Removes pending `BakeToModel` jobs whose source or target entity is no longer alive.
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let before = self.pending_model_bakes.len();
+        self.pending_model_bakes
+            .retain(|job| world.contains(job.source_entity) && world.contains(job.target_entity));
+        before - self.pending_model_bakes.len()
+    }
+
     /// Clears pending bakes and cached snapshots upon Edit ↔ Play mode transitions.
     pub fn reset(&mut self, extensions: &mut ExtensionReadRegistry) {
         self.pending_model_bakes.clear();

@@ -104,4 +104,43 @@ impl UiRuntimeState {
     pub fn drain_recorded_anim_events(&mut self) -> Vec<(u64, String, String)> {
         std::mem::take(&mut self.recorded_anim_events)
     }
+
+    /// Selectively removes entity-bound UI runtime references (screen roots, focus, hover, drag,
+    /// active animations, template node maps, and interaction pointers) for despawned entities
+    /// while preserving persistent HUDs, loading screens, bindings, themes, and localization.
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let mut pruned = 0usize;
+        let before_roots = self.screen_roots.len();
+        self.screen_roots.retain(|_, &mut ent| world.contains(ent));
+        pruned += before_roots - self.screen_roots.len();
+
+        pruned += self.focus.prune_despawned_entities(world);
+        pruned += self.interaction.prune_despawned_entities(world);
+
+        let before_anims = self.active_anims.len();
+        self.active_anims.retain(|&(bits, _), _| {
+            ae_ecs::Entity::from_bits(bits).is_some_and(|e| world.contains(e))
+        });
+        pruned += before_anims - self.active_anims.len();
+
+        let before_maps = self.template_node_maps.len();
+        self.template_node_maps.retain(|&root, inner| {
+            if !world.contains(root) {
+                return false;
+            }
+            inner.retain(|_, &mut node| world.contains(node));
+            true
+        });
+        pruned += before_maps - self.template_node_maps.len();
+
+        let before_digests = self.template_link_digests.len();
+        self.template_link_digests
+            .retain(|&ent, _| world.contains(ent));
+        pruned += before_digests - self.template_link_digests.len();
+
+        if pruned > 0 {
+            self.layout_dirty = true;
+        }
+        pruned
+    }
 }

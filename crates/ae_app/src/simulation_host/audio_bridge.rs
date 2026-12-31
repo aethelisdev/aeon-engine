@@ -58,6 +58,21 @@ impl AudioScriptBridge {
         }
     }
 
+    /// Stops entity-bound sinks for despawned entities while preserving persistent entities and
+    /// entity-independent channels (such as background music across scene transitions).
+    pub fn prune_despawned_entities(
+        &mut self,
+        audio_manager: &mut AudioManager,
+        world: &ae_ecs::World,
+        extensions: &mut ExtensionReadRegistry,
+    ) -> usize {
+        let stopped = audio_manager.stop_despawned_entities(world);
+        audio_manager.collect_active_channel_ids(&mut self.scratch_active_channels);
+        let cache = extensions.get_or_default_mut::<AudioReadCache>();
+        cache.replace_sorted(&self.scratch_active_channels);
+        stopped
+    }
+
     /// Stops all runtime audio channels and clears cached playback state on Edit/Play transitions.
     pub fn reset(
         &mut self,

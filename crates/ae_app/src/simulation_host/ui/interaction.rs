@@ -175,6 +175,34 @@ impl UiInteractionHost {
         )
     }
 
+    /// Clears transient interaction pointers and prompt templates targeting entities no longer alive
+    /// in `world` while preserving surviving persistent UI interaction state.
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let mut pruned = 0usize;
+        if let Some(active_text) = self.active_text_entity
+            && !world.contains(active_text)
+        {
+            self.active_text_entity = None;
+            pruned += 1;
+        }
+        for cursor in &mut self.virtual_cursors {
+            if let Some(hovered) = cursor.hovered_target
+                && !world.contains(hovered)
+            {
+                cursor.hovered_target = None;
+                pruned += 1;
+            }
+        }
+        pruned += self.drag_drop.prune_despawned_entities(world);
+        let before_submits = self.pending_text_submits.len();
+        self.pending_text_submits.retain(|&e| world.contains(e));
+        pruned += before_submits - self.pending_text_submits.len();
+        let before_prompts = self.prompt_templates.len();
+        self.prompt_templates.retain(|&e, _| world.contains(e));
+        pruned += before_prompts - self.prompt_templates.len();
+        pruned
+    }
+
     /// Updates active input hardware family, marks `[action:...]` prompts dirty on transition,
     /// and returns whether pointer cursor should remain visible.
     pub fn set_active_device(&mut self, device: UiInputDeviceFamily) -> bool {

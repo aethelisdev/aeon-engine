@@ -107,6 +107,12 @@ impl Physics2DRuntimeState {
         cache.set_query_backend(None);
     }
 
+    /// Incrementally removes rigid bodies, colliders, joints, and caches belonging to `despawned`
+    /// entities across the primary 2D world without disturbing other loaded additive scenes.
+    pub fn remove_despawned_entities(&mut self, despawned: &[Entity]) -> usize {
+        self.worlds.main_mut().remove_despawned_entities(despawned)
+    }
+
     /// Synchronizes Edit-mode structural or transform edits onto Rapier2D + BVH caches.
     pub fn sync_dirty_edit(&mut self, world: &mut ae_ecs::World) {
         let settings = &self.last_settings;
