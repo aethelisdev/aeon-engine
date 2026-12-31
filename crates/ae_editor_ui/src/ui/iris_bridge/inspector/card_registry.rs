@@ -89,6 +89,10 @@ const BUILTIN_COMPONENT_CARDS: &[BuiltinComponentCard] = &[
         draw: components::draw_script_tag_card,
     },
     BuiltinComponentCard {
+        name: "PersistAcrossScenes",
+        draw: components::draw_persist_across_scenes_card,
+    },
+    BuiltinComponentCard {
         name: "CameraRig",
         draw: components::draw_camera_rig_card,
     },
@@ -184,6 +188,7 @@ fn render_registry_card_for_mode(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     is_2d_mode: bool,
+    is_editing: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     match card.name {
@@ -192,6 +197,9 @@ fn render_registry_card_for_mode(
         ),
         "AudioSource" => components::draw_audio_source_card_for_mode(
             card_scope, world, entity, is_2d_mode, action_bus,
+        ),
+        "PersistAcrossScenes" => components::draw_persist_across_scenes_card_for_mode(
+            card_scope, world, entity, is_editing, action_bus,
         ),
         _ => (card.draw)(card_scope, world, entity, action_bus),
     }
@@ -214,15 +222,35 @@ fn render_one_registry_card(
     world: &ae_ecs::World,
     entity: ae_ecs::Entity,
     is_2d_mode: bool,
+    is_editing: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
     scope.with_id(card.name, |s| {
-        render_registry_card_for_mode(card, s, world, entity, is_2d_mode, action_bus)
+        render_registry_card_for_mode(card, s, world, entity, is_2d_mode, is_editing, action_bus)
     });
     emit_action_opt(
         action_bus,
         header::component_delete_action(scope, entity, card.name),
     );
+}
+
+/// Renders all non-hierarchy component inspector cards for the active editor dimension and mode.
+pub fn render_registry_cards_for_mode_and_edit(
+    scope: &mut UiScope<'_>,
+    world: &ae_ecs::World,
+    entity: ae_ecs::Entity,
+    is_2d_mode: bool,
+    is_editing: bool,
+    action_bus: &mut ActionBus<EngineUiAction>,
+) {
+    BUILTIN_COMPONENT_CARDS
+        .iter()
+        .filter(|card| card_visible_in_mode(card, world, entity, is_2d_mode))
+        .for_each(|card| {
+            render_one_registry_card(
+                scope, card, world, entity, is_2d_mode, is_editing, action_bus,
+            )
+        });
 }
 
 /// Renders all non-hierarchy component inspector cards for the active editor dimension (`is_2d_mode`).
@@ -233,12 +261,7 @@ pub fn render_registry_cards_for_mode(
     is_2d_mode: bool,
     action_bus: &mut ActionBus<EngineUiAction>,
 ) {
-    BUILTIN_COMPONENT_CARDS
-        .iter()
-        .filter(|card| card_visible_in_mode(card, world, entity, is_2d_mode))
-        .for_each(|card| {
-            render_one_registry_card(scope, card, world, entity, is_2d_mode, action_bus)
-        });
+    render_registry_cards_for_mode_and_edit(scope, world, entity, is_2d_mode, true, action_bus);
 }
 
 /// Renders all non-hierarchy component inspector cards in 3D mode.

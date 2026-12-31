@@ -241,11 +241,12 @@ fn render_inspector_cards(
         action_bus,
         header::component_delete_action(scope, entity, "LineRenderer"),
     );
-    render_registry_cards_for_mode(
+    super::card_registry::render_registry_cards_for_mode_and_edit(
         scope,
         world,
         entity,
         script_ctx.as_deref().is_some_and(|c| c.is_2d_mode),
+        script_ctx.as_deref().is_none_or(|c| c.is_editing),
         action_bus,
     );
     scope.when_some(
