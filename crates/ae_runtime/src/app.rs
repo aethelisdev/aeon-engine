@@ -221,7 +221,7 @@ impl RuntimeSession {
 
         let _ = self
             .sim
-            .step_fixed_physics(&mut self.core, &self.render, true);
+            .step_fixed_physics(&mut self.core, &mut self.render, true);
         self.sim
             .sync_dirty_physics(&mut self.core.world, &mut self.render);
 

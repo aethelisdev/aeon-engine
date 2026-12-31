@@ -495,7 +495,6 @@ mod tests {
             assert!(!store.has_pending_texture_paths());
 
             let _ = std::fs::remove_dir_all(&dir);
-            return;
         }
 
         #[cfg(not(feature = "2d"))]
