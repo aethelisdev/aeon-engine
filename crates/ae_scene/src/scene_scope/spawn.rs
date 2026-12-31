@@ -117,7 +117,7 @@ pub(crate) fn decode_persist_marker_reused(
         .ok()
 }
 
-fn compute_skipped_duplicate_indices(
+pub(crate) fn compute_skipped_duplicate_indices(
     records: &[EntityRecord],
     registry: &ComponentRegistry,
     persist_hash: u64,
@@ -162,6 +162,63 @@ fn compute_skipped_duplicate_indices(
         }
     }
     skipped
+}
+
+/// Computes `(skipped_by_unique_policy, inherits_persistent)` per record for chunk streaming.
+///
+/// Reuses [`compute_skipped_duplicate_indices`] so `UniqueBySourceGuid` subtree skipping shares a
+/// single source of truth across scoped spawns and partitioned chunk streaming.
+pub(crate) fn compute_streaming_persistent_plan(
+    records: &[EntityRecord],
+    registry: &ComponentRegistry,
+    persist_hash: u64,
+    existing_persistent_sources: &HashSet<EntityGuid>,
+    existing_persistent_guids: &HashSet<EntityGuid>,
+) -> (Vec<bool>, Vec<bool>) {
+    let skipped = compute_skipped_duplicate_indices(
+        records,
+        registry,
+        persist_hash,
+        existing_persistent_sources,
+    );
+    let mut persistent_guids = existing_persistent_guids.clone();
+    let mut inherits_persistent = vec![false; records.len()];
+    let mut scratch = World::new();
+    let scratch_ent = scratch.spawn(());
+    for (idx, rec) in records.iter().enumerate() {
+        if skipped[idx] {
+            continue;
+        }
+        if decode_persist_marker_reused(registry, persist_hash, rec, &mut scratch, scratch_ent)
+            .is_some()
+        {
+            inherits_persistent[idx] = true;
+            if !rec.guid.is_nil() {
+                persistent_guids.insert(rec.guid);
+            }
+        }
+    }
+    loop {
+        let mut changed = false;
+        for (idx, rec) in records.iter().enumerate() {
+            if skipped[idx] || inherits_persistent[idx] {
+                continue;
+            }
+            if let Some(pg) = rec.parent_guid
+                && persistent_guids.contains(&pg)
+            {
+                inherits_persistent[idx] = true;
+                if !rec.guid.is_nil() {
+                    persistent_guids.insert(rec.guid);
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (skipped, inherits_persistent)
 }
 
 fn allocate_unique_guid(

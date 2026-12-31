@@ -151,6 +151,10 @@ pub fn clear_dangling_entity_guids(
             let before_slots = link.slot_bindings.len();
             link.slot_bindings.retain(|(_, g)| !removed.contains(g));
             cleared += before_slots - link.slot_bindings.len();
+            let before_ov = link.overrides.len();
+            link.overrides
+                .retain(|ov| !removed.contains(&ov.target_node_guid));
+            cleared += before_ov - link.overrides.len();
         }
     }
     cleared

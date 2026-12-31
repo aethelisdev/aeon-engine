@@ -351,31 +351,32 @@ impl RuntimeStreamingManager {
         let mut guid_gen = GuidGenerator::new();
         let mut spawned_guids = Vec::with_capacity(records.len());
         let mut existing_persistent_sources: HashSet<EntityGuid> = HashSet::new();
+        let mut existing_persistent_guids: HashSet<EntityGuid> = HashSet::new();
         for er in world.iter() {
-            if let Some(marker) = er.get_copied::<ae_plugin_api::PersistAcrossScenes>()
-                && let Some(guid) = er.get_copied::<EntityGuid>()
-                && !guid.is_nil()
-            {
+            let Some(guid) = er.get_copied::<EntityGuid>().filter(|g| !g.is_nil()) else {
+                continue;
+            };
+            if let Some(marker) = er.get_copied::<ae_plugin_api::PersistAcrossScenes>() {
                 existing_persistent_sources.insert(marker.effective_source_guid(guid));
+                existing_persistent_guids.insert(guid);
+            } else if er
+                .get_copied::<ae_plugin_api::SceneMembership>()
+                .is_some_and(|m| m.scene == ae_plugin_api::SceneHandle::PERSISTENT)
+            {
+                existing_persistent_guids.insert(guid);
             }
         }
-        let mut scratch = World::new();
-        let scratch_ent = scratch.spawn(());
-
-        for rec in records {
-            if !rec.guid.is_nil() && self.guid_to_entity.contains_key(&rec.guid) {
-                continue;
-            }
-            if let Some(marker) = crate::scene_scope::decode_persist_marker_reused(
+        let (skipped, inherits_persistent) =
+            crate::scene_scope::spawn::compute_streaming_persistent_plan(
+                &records,
                 registry,
                 persist_hash,
-                &rec,
-                &mut scratch,
-                scratch_ent,
-            ) && marker.policy == ae_plugin_api::PersistPolicy::UniqueBySourceGuid
-                && !rec.guid.is_nil()
-                && !existing_persistent_sources.insert(rec.guid)
-            {
+                &existing_persistent_sources,
+                &existing_persistent_guids,
+            );
+
+        for (idx, rec) in records.into_iter().enumerate() {
+            if skipped[idx] || (!rec.guid.is_nil() && self.guid_to_entity.contains_key(&rec.guid)) {
                 continue;
             }
             let entity_guid = if rec.guid.is_nil() {
@@ -397,8 +398,13 @@ impl RuntimeStreamingManager {
                 entity,
                 on_asset_binding,
             );
-            if let Ok(marker) = world.get_mut::<ae_plugin_api::PersistAcrossScenes>(entity) {
-                marker.ensure_source_guid(entity_guid);
+            if let Ok(m) = world.get_mut::<ae_plugin_api::PersistAcrossScenes>(entity) {
+                m.ensure_source_guid(entity_guid);
+                let _ = world.insert_one(
+                    entity,
+                    ae_plugin_api::SceneMembership::new(ae_plugin_api::SceneHandle::PERSISTENT),
+                );
+            } else if inherits_persistent[idx] {
                 let _ = world.insert_one(
                     entity,
                     ae_plugin_api::SceneMembership::new(ae_plugin_api::SceneHandle::PERSISTENT),
@@ -504,6 +510,11 @@ pub(crate) fn visit_entity_asset_handles(
         }
         if let Some(shader) = line.custom_shader {
             on_handle(EntityAssetSlot::Shader, shader);
+        }
+    }
+    if let Ok(mat) = world.get_cloned::<ae_plugin_api::PbrMaterial>(entity) {
+        for slot in mat.texture_slots().into_iter().flatten() {
+            on_handle(EntityAssetSlot::Texture, slot);
         }
     }
 }

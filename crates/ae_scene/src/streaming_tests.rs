@@ -321,4 +321,69 @@ fn test_visit_entity_asset_handles_deduplicates_sprite_id_and_covers_standalone_
         seen_sr,
         vec![(super::EntityAssetSlot::Texture, tex_only_sr)]
     );
+
+    // PbrMaterial texture slots must also be visited so streaming pin/release stays balanced.
+    let pbr_albedo = pool.insert(());
+    let pbr_normal = pool.insert(());
+    let pbr_ent = world.spawn((ae_plugin_api::PbrMaterial {
+        albedo_texture: Some(pbr_albedo),
+        normal_texture: Some(pbr_normal),
+        ..Default::default()
+    },));
+    let mut seen_pbr = Vec::new();
+    super::visit_entity_asset_handles(&world, pbr_ent, |slot, h| seen_pbr.push((slot, h)));
+    assert_eq!(
+        seen_pbr,
+        vec![
+            (super::EntityAssetSlot::Texture, pbr_albedo),
+            (super::EntityAssetSlot::Texture, pbr_normal),
+        ]
+    );
+}
+
+#[test]
+fn test_streaming_persistent_plan_skips_duplicate_subtree_and_inherits_persistent() {
+    let registry = crate::scene_component_registry();
+    let persist_hash = ae_world::component_type_hash("PersistAcrossScenes");
+    let dup_root_guid = EntityGuid::from_raw(100);
+    let dup_child_guid = EntityGuid::from_raw(101);
+    let new_root_guid = EntityGuid::from_raw(200);
+    let new_child_guid = EntityGuid::from_raw(201);
+
+    let mut dup_root = ae_world::EntityRecord::new(dup_root_guid, None);
+    dup_root.components.push(
+        ae_world::ComponentRecord::from_value(
+            "PersistAcrossScenes",
+            1,
+            &ae_plugin_api::PersistAcrossScenes::unique(),
+        )
+        .expect("encode dup root"),
+    );
+    // Deliberately put child BEFORE parent to verify order-independent fixed-point propagation.
+    let dup_child = ae_world::EntityRecord::new(dup_child_guid, Some(dup_root_guid));
+
+    let mut new_root = ae_world::EntityRecord::new(new_root_guid, None);
+    new_root.components.push(
+        ae_world::ComponentRecord::from_value(
+            "PersistAcrossScenes",
+            1,
+            &ae_plugin_api::PersistAcrossScenes::unique(),
+        )
+        .expect("encode new root"),
+    );
+    let new_child = ae_world::EntityRecord::new(new_child_guid, Some(new_root_guid));
+
+    let existing_sources: std::collections::HashSet<EntityGuid> =
+        [dup_root_guid].into_iter().collect();
+    let existing_guids: std::collections::HashSet<EntityGuid> = std::collections::HashSet::new();
+    let (skipped, inherits_persistent) =
+        crate::scene_scope::spawn::compute_streaming_persistent_plan(
+            &[dup_child, dup_root, new_child, new_root],
+            registry,
+            persist_hash,
+            &existing_sources,
+            &existing_guids,
+        );
+    assert_eq!(skipped, vec![true, true, false, false]);
+    assert_eq!(inherits_persistent, vec![false, false, true, true]);
 }
