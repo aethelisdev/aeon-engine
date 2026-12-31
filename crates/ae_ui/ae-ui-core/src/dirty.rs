@@ -198,6 +198,17 @@ impl UiDirtyTracker {
             || self.records.values().any(|r| r.flags.is_any_dirty())
     }
 
+    /// Removes dirty records and relayout root references for entities no longer alive in `world`.
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let before_records = self.records.len();
+        self.records
+            .retain(|&bits, _| Entity::from_bits(bits).is_some_and(|e| world.contains(e)));
+        let before_roots = self.dirty_relayout_roots.len();
+        self.dirty_relayout_roots
+            .retain(|&bits| Entity::from_bits(bits).is_some_and(|e| world.contains(e)));
+        (before_records - self.records.len()) + (before_roots - self.dirty_relayout_roots.len())
+    }
+
     /// Clears in-memory dirty records after a clean render pass without requiring `&mut World`.
     pub fn clear_records_only(&mut self) {
         self.records.clear();
