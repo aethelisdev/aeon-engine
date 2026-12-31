@@ -4,7 +4,9 @@
 //! Rhai bindings for scene lifecycle transitions, async preload gating, persistence policies,
 //! cross-scene `SessionStore`, and double-buffered travel parameters using lossless `i64` IDs.
 
-use super::helpers::{push_deferred, query_host, runtime_err};
+use super::helpers::{
+    expect_bool, expect_i64, expect_string, push_deferred, query_host, runtime_err,
+};
 use crate::bridge::{RhaiDeferredOp, RhaiHostQuery, RhaiHostQueryResult};
 use crate::types::{EntityHandle, RhaiVec3};
 use ae_plugin_api::{PersistPolicy, SceneHandle, SceneLoadMode, SceneOpId};
@@ -77,36 +79,21 @@ fn scene_query_i64(
     ctx: &NativeCallContext<'_>,
     q: RhaiSceneQuery,
 ) -> Result<i64, Box<EvalAltResult>> {
-    match query_host(ctx, RhaiHostQuery::Scene(q))? {
-        RhaiHostQueryResult::Int(v) => Ok(v),
-        _ => Err(runtime_err(
-            "Unexpected host query response type (expected Int)",
-        )),
-    }
+    expect_i64(query_host(ctx, RhaiHostQuery::Scene(q))?)
 }
 
 fn scene_query_bool(
     ctx: &NativeCallContext<'_>,
     q: RhaiSceneQuery,
 ) -> Result<bool, Box<EvalAltResult>> {
-    match query_host(ctx, RhaiHostQuery::Scene(q))? {
-        RhaiHostQueryResult::Bool(v) => Ok(v),
-        _ => Err(runtime_err(
-            "Unexpected host query response type (expected Bool)",
-        )),
-    }
+    expect_bool(query_host(ctx, RhaiHostQuery::Scene(q))?)
 }
 
 fn scene_query_text(
     ctx: &NativeCallContext<'_>,
     q: RhaiSceneQuery,
 ) -> Result<String, Box<EvalAltResult>> {
-    match query_host(ctx, RhaiHostQuery::Scene(q))? {
-        RhaiHostQueryResult::Text(s) => Ok(s),
-        _ => Err(runtime_err(
-            "Unexpected host query response type (expected Text)",
-        )),
-    }
+    expect_string(query_host(ctx, RhaiHostQuery::Scene(q))?)
 }
 
 fn scene_query_session_or_default(
@@ -293,7 +280,8 @@ fn register_scene_loads(engine: &mut Engine) {
 
 fn register_scene_ops_and_queries(engine: &mut Engine) {
     engine.register_fn("scene_unload", |ctx: NativeCallContext, handle: i64| {
-        let Some(scene_handle) = SceneHandle::from_i64_lossless(handle).filter(|h| h.is_valid())
+        let Some(scene_handle) =
+            SceneHandle::from_i64_lossless(handle).filter(|h| h.is_valid() && !h.is_persistent())
         else {
             return Ok(0);
         };
@@ -376,6 +364,9 @@ fn register_scene_persistence(engine: &mut Engine) {
     engine.register_fn(
         "scene_dont_destroy_on_load",
         |ctx: NativeCallContext, entity: EntityHandle| {
+            if ae_ecs::Entity::from_bits(entity.bits).is_none() {
+                return Ok(false);
+            }
             let Some(cmd) = SceneScriptCommand::set_persist(
                 entity.bits,
                 true,
@@ -389,6 +380,9 @@ fn register_scene_persistence(engine: &mut Engine) {
     engine.register_fn(
         "scene_set_persistent",
         |ctx: NativeCallContext, entity: EntityHandle, persist: bool, unique_by_guid: bool| {
+            if ae_ecs::Entity::from_bits(entity.bits).is_none() {
+                return Ok(false);
+            }
             let policy = if unique_by_guid {
                 PersistPolicy::UniqueBySourceGuid
             } else {
@@ -403,6 +397,9 @@ fn register_scene_persistence(engine: &mut Engine) {
     engine.register_fn(
         "scene_move_entity",
         |ctx: NativeCallContext, entity: EntityHandle, handle: i64| {
+            if ae_ecs::Entity::from_bits(entity.bits).is_none() {
+                return Ok(false);
+            }
             let Some(cmd) = SceneHandle::from_i64_lossless(handle)
                 .and_then(|h| SceneScriptCommand::move_entity(entity.bits, h))
             else {

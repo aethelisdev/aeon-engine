@@ -454,8 +454,11 @@ fn scene_get_travel_param(key, default) {}
 // fn on_scene_unloading(self_ent, scene_handle, name) {}
 // fn on_scene_unloaded(self_ent, scene_handle, name) {}
 // fn on_awake(self_ent) {}
+/// `mode` is `"single"` or `"additive"` (WASM ABI passes `0`/`1`).
 // fn on_scene_loaded(self_ent, scene_handle, name, mode) {}
 // fn on_active_scene_changed(self_ent, prev_handle, new_handle) {}
+/// `error_code`: `"not_found"`, `"invalid_path"`, `"decode_failed"`, `"dimension_mismatch"`,
+/// `"cannot_unload_last_scene"`, `"scene_not_loaded"`, `"cancelled"`, `"quota_exceeded"` (WASM ABI passes `0..=7`).
 // fn on_scene_load_failed(self_ent, op_id, target, error_code) {}
 "#
 }

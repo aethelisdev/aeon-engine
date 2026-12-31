@@ -423,3 +423,172 @@ fn rhai_scene_hooks_preserve_i64_max_and_stubs_expose_all_symbols() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn rhai_scene_covers_aliases_arities_kv_types_persistent_reject_and_bounds() {
+    let mut world = World::new();
+    let entity = world.spawn(());
+    let ent_bits = entity.to_bits().get();
+
+    let script = r#"
+        fn ae_on_awake() {
+            log_info("ae_awake_0");
+        }
+        fn ae_on_destroy() {
+            log_info("ae_destroy_0");
+        }
+        fn ae_on_scene_loaded(self_ent, h, name, mode) {
+            log_info(`ae_loaded_4:${h}:${name}:${mode}`);
+        }
+        fn on_start(self_ent) {
+            let prog = scene_op_progress(1);
+            if prog < 0.89 || prog > 0.91 {
+                throw `unexpected progress: ${prog}`;
+            }
+            if scene_op_progress(-1) != 0.0 || scene_op_progress(999) != 0.0 {
+                throw "invalid op progress must return 0.0";
+            }
+            // Persistent handle (1) must be rejected on unload and set_active.
+            if scene_unload(1) != 0 || scene_set_active(1) {
+                throw "PERSISTENT handle must be rejected";
+            }
+            // Negative and huge build indices must fail safely.
+            if scene_load(-1) != 0 || scene_load(9223372036854775807) != 0 {
+                throw "out-of-range build_index must return 0";
+            }
+            // Oversized key (> 128 B) must be rejected (value > 65_536 B is already blocked by
+            // Rhai's own `max_string_bytes` sandbox quota and tested at the core sanitizer layer).
+            let long_key = "k";
+            for i in 0..8 { long_key += long_key; } // 256 bytes
+            if session_set(long_key, 1) || session_set("bad\nkey", 1) {
+                throw "oversized/control key must be rejected";
+            }
+            // Invalid entity bits (0) must be rejected cleanly.
+            let null_ent = entity_invalid();
+            if scene_dont_destroy_on_load(null_ent) || scene_set_persistent(null_ent, true, true) || scene_move_entity(null_ent, 2) {
+                throw "invalid entity handle must be rejected";
+            }
+            // Round-trip all supported dynamic value types and disable persist flag.
+            scene_set_persistent(self_ent, false, true);
+            session_set("b_flag", true);
+            session_set("f_val", 2.5);
+            session_set("v_pos", vec3(1.0, 2.0, 3.0));
+            let raw = blob(0);
+            raw.push(1); raw.push(2); raw.push(3);
+            session_set("raw_blob", raw);
+            scene_set_travel_param("tb", true);
+            scene_set_travel_param("tf", 3.5);
+            scene_set_travel_param("tv", vec3(4.0, 5.0, 6.0));
+            let tr = blob(0);
+            tr.push(7); tr.push(8);
+            scene_set_travel_param("tr", tr);
+        }
+    "#;
+
+    let mut backend = RhaiBackend::new();
+    backend
+        .load_module("scene_edges.rhai", script.as_bytes())
+        .expect("compile edge script");
+    let mut inst = backend
+        .instantiate("scene_edges.rhai", ent_bits, 1)
+        .expect("instantiate edge script");
+    assert!(inst.wants_awake_hook());
+
+    let mut host = TestHostBuffers::new(seeded_extensions());
+    {
+        let mut ctx = host.context(&world, ent_bits);
+        inst.invoke_extension_hook(
+            &EntityAwakeEvent {
+                entity_bits: ent_bits,
+            },
+            &mut ctx,
+        )
+        .expect("ae_on_awake 0-arg");
+        inst.invoke_lifecycle(ScriptLifecyclePhase::Destroy, &mut ctx)
+            .expect("ae_on_destroy 0-arg");
+        inst.invoke_extension_hook(
+            &SceneScriptEvent::Loaded {
+                handle: SceneHandle(5),
+                name: "Boss".to_owned(),
+                mode: SceneLoadMode::Single,
+            },
+            &mut ctx,
+        )
+        .expect("ae_on_scene_loaded 4-arg");
+        inst.invoke_lifecycle(ScriptLifecyclePhase::Start, &mut ctx)
+            .expect("on_start edges");
+    }
+
+    let logs: Vec<&str> = host.logs.iter().map(|l| l.message.as_str()).collect();
+    assert_eq!(
+        logs,
+        vec!["ae_awake_0", "ae_destroy_0", "ae_loaded_4:5:Boss:single"]
+    );
+
+    let cmds = host.ext_commands.drain::<SceneScriptCommand>();
+    assert_eq!(cmds.len(), 9);
+    assert_eq!(
+        cmds[0],
+        SceneScriptCommand::SetPersistAcrossScenes {
+            entity_bits: ent_bits,
+            persist: false,
+            policy: PersistPolicy::UniqueBySourceGuid,
+        }
+    );
+    assert_eq!(
+        cmds[1],
+        SceneScriptCommand::SessionSet {
+            key: "b_flag".to_owned(),
+            value: SessionValue::Bool(true),
+        }
+    );
+    assert_eq!(
+        cmds[2],
+        SceneScriptCommand::SessionSet {
+            key: "f_val".to_owned(),
+            value: SessionValue::Float(2.5),
+        }
+    );
+    assert_eq!(
+        cmds[3],
+        SceneScriptCommand::SessionSet {
+            key: "v_pos".to_owned(),
+            value: SessionValue::Vec3([1.0, 2.0, 3.0]),
+        }
+    );
+    assert_eq!(
+        cmds[4],
+        SceneScriptCommand::SessionSet {
+            key: "raw_blob".to_owned(),
+            value: SessionValue::Bytes(vec![1, 2, 3]),
+        }
+    );
+    assert_eq!(
+        cmds[5],
+        SceneScriptCommand::SetTravelParam {
+            key: "tb".to_owned(),
+            value: SessionValue::Bool(true),
+        }
+    );
+    assert_eq!(
+        cmds[6],
+        SceneScriptCommand::SetTravelParam {
+            key: "tf".to_owned(),
+            value: SessionValue::Float(3.5),
+        }
+    );
+    assert_eq!(
+        cmds[7],
+        SceneScriptCommand::SetTravelParam {
+            key: "tv".to_owned(),
+            value: SessionValue::Vec3([4.0, 5.0, 6.0]),
+        }
+    );
+    assert_eq!(
+        cmds[8],
+        SceneScriptCommand::SetTravelParam {
+            key: "tr".to_owned(),
+            value: SessionValue::Bytes(vec![7, 8]),
+        }
+    );
+}
