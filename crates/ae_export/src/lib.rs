@@ -11,6 +11,7 @@ pub mod dependency_graph;
 pub mod error;
 pub mod pipeline;
 pub mod preset;
+pub mod scene_manifest_state;
 pub mod targets;
 pub mod ui_bake;
 pub mod ui_font_subset;
@@ -33,6 +34,7 @@ pub use preset::{
     ExportAppMetadata, ExportBuildProfile, ExportPreset, clean_intermediate_cache,
     load_export_preset, save_export_preset,
 };
+pub use scene_manifest_state::{ProjectSceneManifestState, SceneManifestEntryDraft};
 pub use targets::android_signing::{
     ENV_KEY_ALIAS, ENV_KEY_PASSWORD, ENV_KEYSTORE_PATH, ENV_STORE_PASSWORD, KeystoreGenRequest,
     generate_android_keystore,
