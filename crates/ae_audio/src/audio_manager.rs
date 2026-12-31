@@ -344,6 +344,21 @@ impl AudioManager {
         }
     }
 
+    /// Stops and removes entity-bound sinks for entities no longer alive in `world`, preserving
+    /// persistent entity sinks and entity-independent channels (such as background music).
+    pub fn stop_despawned_entities(&mut self, world: &World) -> usize {
+        let before = self.sinks.len();
+        self.sinks.retain(|&entity, (sink, _)| {
+            if world.contains(entity) {
+                true
+            } else {
+                sink.stop();
+                false
+            }
+        });
+        before - self.sinks.len()
+    }
+
     /// Stops and removes all runtime channel sinks (called on Edit/Play mode transitions).
     pub fn clear_channels(&mut self) {
         let drained = std::mem::take(&mut self.channels);
