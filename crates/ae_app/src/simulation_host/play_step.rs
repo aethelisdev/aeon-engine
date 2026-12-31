@@ -444,6 +444,16 @@ impl SimulationHost {
                 .next()
                 .is_some()
         {
+            #[cfg(all(feature = "2d", feature = "ui", feature = "rendering"))]
+            if self.animator_pipeline.assets.has_pending_texture_paths() {
+                let vfs_ref = self.active_vfs.as_deref();
+                let _ = crate::animator_pipeline::load_pending_animator_textures(
+                    &mut self.animator_pipeline.assets,
+                    &render.render_state,
+                    &mut render.asset_manager,
+                    vfs_ref,
+                );
+            }
             let anim_cmds = self
                 .script_manager
                 .drain_extension_commands::<AnimatorScriptCommand>();

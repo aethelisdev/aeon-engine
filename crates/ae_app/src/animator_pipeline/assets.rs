@@ -83,6 +83,8 @@ pub struct AnimatorAssetStore {
     #[cfg(feature = "2d")]
     texture_handles: HashMap<u128, ae_plugin_api::AssetHandle>,
     #[cfg(feature = "2d")]
+    pending_texture_paths: HashMap<u128, String>,
+    #[cfg(feature = "2d")]
     skeletons_2d: HashMap<u128, Arc<Skeleton2D>>,
     #[cfg(feature = "2d")]
     skeletal_clips_2d: HashMap<AssetGuid, SkeletalClipLibrary2D>,
@@ -355,7 +357,35 @@ impl AnimatorAssetStore {
         texture_guid: u128,
         handle: ae_plugin_api::AssetHandle,
     ) {
+        self.pending_texture_paths.remove(&texture_guid);
         self.texture_handles.insert(texture_guid, handle);
+    }
+
+    /// Queues a texture virtual path to be lazily uploaded into GPU memory and bound under
+    /// `texture_guid` before the next 2D animator evaluation.
+    ///
+    /// Already-registered GUIDs and empty paths are ignored.
+    #[cfg(feature = "2d")]
+    pub fn queue_texture_path(&mut self, texture_guid: u128, path: String) {
+        if path.trim().is_empty() || self.texture_handles.contains_key(&texture_guid) {
+            return;
+        }
+        self.pending_texture_paths
+            .entry(texture_guid)
+            .or_insert(path);
+    }
+
+    /// Returns `true` when at least one 2D sprite clip texture awaits GPU upload and binding.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub fn has_pending_texture_paths(&self) -> bool {
+        !self.pending_texture_paths.is_empty()
+    }
+
+    /// Drains all queued `(texture_guid, virtual_path)` entries awaiting GPU upload.
+    #[cfg(feature = "2d")]
+    pub fn drain_pending_texture_paths(&mut self) -> Vec<(u128, String)> {
+        self.pending_texture_paths.drain().collect()
     }
 
     /// Registers a reusable [`Skeleton2D`] hierarchy under its persistent `u128` asset GUID.
@@ -465,6 +495,7 @@ impl AnimatorAssetStore {
         {
             self.sprite_libraries.clear();
             self.texture_handles.clear();
+            self.pending_texture_paths.clear();
             self.skeletons_2d.clear();
             self.skeletal_clips_2d.clear();
             self.meshes_2d.clear();

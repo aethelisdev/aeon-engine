@@ -95,7 +95,7 @@ pub fn load_animations_from_dir(
             report.failed += 1;
             continue;
         };
-        let Ok(clip) = serde_json::from_slice::<SpriteClip2D>(&bytes) else {
+        let Ok(mut clip) = serde_json::from_slice::<SpriteClip2D>(&bytes) else {
             log::warn!("Failed to parse 2D sprite clip {:?}", clip_path);
             report.failed += 1;
             continue;
@@ -103,6 +103,7 @@ pub fn load_animations_from_dir(
         let Some(targets) = clip_to_controllers.get(&clip.guid) else {
             continue;
         };
+        assign_and_queue_clip_textures(store, &mut clip);
         for &ctrl_guid in targets {
             let diags = store.upsert_sprite_clip(ctrl_guid, &clip);
             for d in diags {
@@ -116,6 +117,82 @@ pub fn load_animations_from_dir(
     let _ = (clip_to_controllers, pending_clips);
 
     report
+}
+
+/// Ensures every frame in `clip` referencing a `texture_path` has a deterministic
+/// `texture_guid` (derived via [`ae_world::asset_guid_from_virtual_path`] when absent) and
+/// queues the unique `(guid, path)` pair onto `store` for lazy GPU texture binding.
+#[cfg(feature = "2d")]
+fn assign_and_queue_clip_textures(store: &mut AnimatorAssetStore, clip: &mut SpriteClip2D) {
+    for frame in &mut clip.frames {
+        let Some(raw_path) = frame.texture_path.as_deref() else {
+            continue;
+        };
+        let norm = raw_path.replace('\\', "/");
+        if norm.trim().is_empty() {
+            continue;
+        }
+        let guid = frame
+            .texture_guid
+            .unwrap_or_else(|| ae_world::asset_guid_from_virtual_path(&norm).as_u128());
+        frame.texture_guid = Some(guid);
+        store.queue_texture_path(guid, norm);
+    }
+}
+
+/// Uploads and registers all pending 2D sprite clip textures queued on `store`, reusing
+/// already-cached handles from `asset_manager` when present.
+///
+/// Returns the number of newly registered texture handles. Once drained, callers should guard
+/// with [`AnimatorAssetStore::has_pending_texture_paths`] to keep per-frame cost O(1).
+#[cfg(all(feature = "2d", feature = "rendering"))]
+pub fn load_pending_animator_textures(
+    store: &mut AnimatorAssetStore,
+    render_state: &ae_renderer::render::RenderState,
+    asset_manager: &mut ae_renderer::asset::AssetManager,
+    vfs: Option<&dyn ae_world::VfsProvider>,
+) -> usize {
+    if !store.has_pending_texture_paths() {
+        return 0;
+    }
+    let pending = store.drain_pending_texture_paths();
+    let mut loaded = 0_usize;
+    for (guid, path) in pending {
+        let resolved = std::fs::canonicalize(&path)
+            .ok()
+            .and_then(|c| asset_manager.texture_path_map.get(&c).copied())
+            .or_else(|| {
+                ae_world::sanitize_virtual_path(&path)
+                    .ok()
+                    .and_then(|clean| asset_manager.texture_path_map.get(&clean).copied())
+            })
+            .or_else(|| {
+                vfs.map(|provider| {
+                    render_state.load_texture_from_vfs(asset_manager, provider, &path)
+                })
+                .filter(|&h| asset_manager.textures.get(h).is_some())
+            })
+            .or_else(|| {
+                std::path::Path::new(&path)
+                    .is_file()
+                    .then(|| render_state.load_texture(asset_manager, &path))
+                    .filter(|&h| asset_manager.textures.get(h).is_some())
+            });
+        if let Some(handle) = resolved {
+            asset_manager.retain_texture(handle);
+            store.register_texture_handle(guid, handle);
+            loaded += 1;
+            if loaded.is_multiple_of(4) {
+                render_state.queue.submit(std::iter::empty());
+            }
+        } else {
+            log::warn!(
+                "Failed to resolve 2D animator clip texture '{}' (guid={guid:#x})",
+                path
+            );
+        }
+    }
+    loaded
 }
 
 #[cfg(test)]
@@ -201,11 +278,33 @@ mod tests {
 
         #[cfg(feature = "2d")]
         {
+            let run_path = "Content/Sprites/Character/run.png";
+            let expected_guid = ae_world::asset_guid_from_virtual_path(run_path).as_u128();
             let clip = SpriteClip2D {
                 guid: clip_guid,
                 name: "Idle".to_owned(),
                 default_fps: 10.0,
                 looping: true,
+                frames: vec![
+                    ae_2d::animation::SpriteFrame2D {
+                        texture_path: Some("Content\\Sprites\\Character\\run.png".to_owned()),
+                        texture_guid: None,
+                        uv_rect: [0.0, 0.0, 0.2, 0.25],
+                        ..Default::default()
+                    },
+                    ae_2d::animation::SpriteFrame2D {
+                        texture_path: Some("   ".to_owned()),
+                        texture_guid: None,
+                        uv_rect: [0.2, 0.0, 0.4, 0.25],
+                        ..Default::default()
+                    },
+                    ae_2d::animation::SpriteFrame2D {
+                        texture_path: Some(run_path.to_owned()),
+                        texture_guid: None,
+                        uv_rect: [0.4, 0.0, 0.6, 0.25],
+                        ..Default::default()
+                    },
+                ],
                 ..SpriteClip2D::default()
             };
             std::fs::write(
@@ -213,15 +312,39 @@ mod tests {
                 serde_json::to_vec(&clip).expect("serialize clip"),
             )
             .expect("write clip");
+
+            let report = load_animations_from_dir(&mut store, &dir);
+            assert_eq!(report.controllers_loaded, 1);
+            assert_eq!(report.failed, 1);
+            assert_eq!(report.clips_loaded, 1);
+            assert!(store.controller(AssetGuid::from_raw(12345)).is_some());
+
+            let lib = store
+                .sprite_library(AssetGuid::from_raw(12345))
+                .expect("sprite library registered");
+            let compiled = lib.get(ae_animator::ClipSlotId(0)).expect("compiled clip");
+            assert_eq!(compiled.frames[0].texture_guid, Some(expected_guid));
+            assert_eq!(compiled.frames[1].texture_guid, None);
+            assert_eq!(compiled.frames[2].texture_guid, Some(expected_guid));
+            assert!(store.has_pending_texture_paths());
+            let drained = store.drain_pending_texture_paths();
+            assert_eq!(drained.len(), 1);
+            assert_eq!(drained[0].0, expected_guid);
+            assert_eq!(drained[0].1, run_path);
+            assert!(!store.has_pending_texture_paths());
+
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
         }
 
-        let report = load_animations_from_dir(&mut store, &dir);
-        assert_eq!(report.controllers_loaded, 1);
-        assert_eq!(report.failed, 1);
-        #[cfg(feature = "2d")]
-        assert_eq!(report.clips_loaded, 1);
-        assert!(store.controller(AssetGuid::from_raw(12345)).is_some());
+        #[cfg(not(feature = "2d"))]
+        {
+            let report = load_animations_from_dir(&mut store, &dir);
+            assert_eq!(report.controllers_loaded, 1);
+            assert_eq!(report.failed, 1);
+            assert!(store.controller(AssetGuid::from_raw(12345)).is_some());
 
-        let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
