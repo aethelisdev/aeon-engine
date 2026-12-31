@@ -129,7 +129,7 @@ impl RuntimeStreamingManager {
         let persistent = crate::scene_scope::collect_persistent_subtree_entities(world);
         for entity_ref in world.iter() {
             let ent = entity_ref.entity();
-            if persistent.contains(&ent) {
+            if persistent.contains(&ent) || entity_ref.has::<ae_plugin_api::Parent>() {
                 continue;
             }
             if let Some(expected_scene) = self.scene_handle
