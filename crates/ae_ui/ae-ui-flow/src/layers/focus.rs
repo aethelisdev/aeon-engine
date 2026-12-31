@@ -212,6 +212,28 @@ impl UiFocusManager {
         });
         fallback
     }
+
+    /// Clears focus and modal restoration references targeting entities no longer alive in `world`,
+    /// preserving focus owned by surviving entities (such as persistent HUD or loading screens).
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let mut pruned = 0usize;
+        for state in self.players.values_mut() {
+            if let Some(focused) = state.focused_entity
+                && !world.contains(focused)
+            {
+                state.focused_entity = None;
+                state.last_focus_center = None;
+                state.last_reason = Some(UiFocusChangeReason::Cleared);
+                pruned += 1;
+            }
+            let before = state.modal_restore_stack.len();
+            state
+                .modal_restore_stack
+                .retain(|&(trap, prev)| world.contains(trap) && world.contains(prev));
+            pruned += before - state.modal_restore_stack.len();
+        }
+        pruned
+    }
 }
 
 /// Returns `true` when `entity` equals `ancestor` or reaches `ancestor` via [`Parent`] links.

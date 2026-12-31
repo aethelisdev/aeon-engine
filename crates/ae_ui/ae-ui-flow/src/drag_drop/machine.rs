@@ -173,6 +173,22 @@ impl UiDragDropController {
         Self::default()
     }
 
+    /// Clears `hovered_target` pointers referencing despawned entities while preserving active
+    /// drag sessions owned by surviving entities (such as persistent HUDs).
+    pub fn prune_despawned_entities(&mut self, world: &World) -> usize {
+        let mut pruned = 0usize;
+        for session in self.sessions.values_mut() {
+            if let Some(target) = session.hovered_target
+                && !world.contains(target)
+            {
+                session.hovered_target = None;
+                session.target_accepted = false;
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
     /// Borrows the live session (pending threshold or active ghost) for `player`.
     #[must_use]
     pub fn session(&self, player: LocalPlayerId) -> Option<&UiDragSession> {
