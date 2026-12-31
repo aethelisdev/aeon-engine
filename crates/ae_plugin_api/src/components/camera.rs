@@ -62,7 +62,7 @@ pub struct CameraRig {
     pub projection: CameraProjectionMode,
     /// Vertical field of view in degrees when using Perspective projection.
     pub fov_y: f32,
-    /// Vertical orthographic half-extent when using Orthographic projection.
+    /// Full vertical orthographic viewport height when using Orthographic projection.
     pub ortho_scale: f32,
     /// Near clipping plane distance.
     pub z_near: f32,
