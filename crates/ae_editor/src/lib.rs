@@ -8,6 +8,7 @@ pub mod history;
 pub mod interactions;
 pub mod line_tools;
 pub mod picking;
+pub mod recent_scenes;
 pub mod shortcuts;
 pub mod snapping;
 /// AE Editor — Editor logic, transform gizmo, snapping, selection, and undo history.

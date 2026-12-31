@@ -134,6 +134,8 @@ pub struct EditorState {
     pub focus_rename: bool,
     /// Currently loaded/saved scene file path for quick Ctrl+S saving.
     pub active_scene_path: Option<std::path::PathBuf>,
+    /// Most-recently-used scene history shown under `File -> Open Recent Scene`.
+    pub recent_scenes: crate::recent_scenes::RecentScenesState,
     /// Whether the editor is currently running in 2D mode.
     pub is_2d: bool,
     /// Monotonic transaction revision counter incremented on every undo/redo or command execution.
@@ -191,6 +193,7 @@ impl Default for EditorState {
             clipboard: Vec::new(),
             focus_rename: false,
             active_scene_path: None,
+            recent_scenes: crate::recent_scenes::RecentScenesState::default(),
             is_2d: false,
             history_revision: 0,
             wireframe_enabled: false,
