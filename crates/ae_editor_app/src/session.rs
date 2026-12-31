@@ -308,6 +308,9 @@ impl EditorSession {
             },
         };
 
+        if let Ok(cwd) = std::env::current_dir() {
+            crate::actions::scene_io::sync_recent_scenes_for_project_root(&mut session, &cwd);
+        }
         if cli_args.project_path.is_some()
             && let Some(entry_world) = resolve_project_entry_world(std::path::Path::new("."))
             && let Ok(rx) = ae_scene::begin_async_scene_load(&entry_world, cli_args.mode.is_2d())

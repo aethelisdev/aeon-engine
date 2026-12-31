@@ -672,6 +672,7 @@ fn dispatch_single_action(engine: &mut EditorSession, action: EngineUiAction) ->
         | EngineUiAction::RenameAssetOrFolder { .. }
         | EngineUiAction::CreateScriptAsset { .. }
         | EngineUiAction::CreateScriptDataAsset { .. }
+        | EngineUiAction::ClearRecentScenes
         | EngineUiAction::EvalScriptWatch { .. } => {
             super::io_dispatch::try_dispatch_io_action(engine, action).unwrap_or((false, false))
         }

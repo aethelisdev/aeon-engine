@@ -49,6 +49,7 @@ pub(crate) fn save_session_world_to_path(
     engine.host_io.saved_world_dir = Some(saved.saved_world_dir.clone());
     engine.host_io.last_saved_cell_crcs = saved.cell_crcs.clone();
     engine.editor.active_scene_path = Some(saved.manifest_path.clone());
+    record_recent_scene(engine, &saved.manifest_path);
     engine.host_io.autosave.reset_timer();
     Ok(saved)
 }
@@ -174,8 +175,52 @@ fn activate_project_root_if_changed(
     modal.scene_manifest = ae_export::ProjectSceneManifestState::default();
     modal.preset_autoloaded = false;
     modal.needs_env_refresh = true;
+    sync_recent_scenes_for_project_root(engine, &target);
     log::info!("📂 Project root activated from world: {:?}", target);
     true
+}
+
+/// Reloads `Saved/recent_scenes.json` and appends registered `aeon_project.json::scenes[]`
+/// entries so `File -> Open Recent Scene` is populated immediately for `project_root`.
+pub(crate) fn sync_recent_scenes_for_project_root(
+    engine: &mut EditorSession,
+    project_root: &std::path::Path,
+) {
+    let manifest_entries: Vec<(String, String)> =
+        std::fs::read(project_root.join("aeon_project.json"))
+            .ok()
+            .and_then(|bytes| ae_world::ProjectSceneManifest::from_json_bytes(&bytes).ok())
+            .map(|m| m.scenes.into_iter().map(|s| (s.name, s.path)).collect())
+            .unwrap_or_default();
+    let borrowed: Vec<(&str, &str)> = manifest_entries
+        .iter()
+        .map(|(n, p)| (n.as_str(), p.as_str()))
+        .collect();
+    engine
+        .editor
+        .recent_scenes
+        .load_for_project(project_root, &borrowed);
+}
+
+/// Records `scene_path` at the top of `File -> Open Recent Scene` and persists it under the
+/// active project's `Saved/recent_scenes.json`.
+pub(crate) fn record_recent_scene(engine: &mut EditorSession, scene_path: &std::path::Path) {
+    engine.editor.recent_scenes.record_path(scene_path, None);
+    if let Ok(cwd) = std::env::current_dir()
+        && let Err(err) = engine.editor.recent_scenes.save_for_project(&cwd)
+    {
+        log::warn!("Could not persist Saved/recent_scenes.json: {err}");
+    }
+}
+
+/// Clears all entries from `File -> Open Recent Scene` and updates `Saved/recent_scenes.json`.
+pub(crate) fn handle_clear_recent_scenes(engine: &mut EditorSession) {
+    engine.editor.recent_scenes.clear();
+    if let Ok(cwd) = std::env::current_dir()
+        && let Err(err) = engine.editor.recent_scenes.save_for_project(&cwd)
+    {
+        log::warn!("Could not clear Saved/recent_scenes.json: {err}");
+    }
 }
 
 /// Applies decoded [`ae_assets::PendingSceneData`] onto `engine`, activating the owning project
@@ -222,6 +267,9 @@ pub(crate) fn apply_loaded_scene_to_session(
         .as_ref()
         .map(|dir| dir.join("world.aeworld"))
         .or(canonical_requested);
+    if let Some(scene_path) = engine.editor.active_scene_path.clone() {
+        record_recent_scene(engine, &scene_path);
+    }
     engine.host_io.saved_world_dir = applied.saved_world_dir;
     engine.core.active_world_guid = applied.world_guid;
     engine.host_io.last_saved_cell_crcs = applied.cell_crcs;

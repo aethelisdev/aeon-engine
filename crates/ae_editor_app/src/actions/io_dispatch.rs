@@ -101,6 +101,10 @@ pub(super) fn try_dispatch_io_action(
             scene_io::handle_load_scene_from_path(engine, path);
             Some((true, true))
         }
+        EngineUiAction::ClearRecentScenes => {
+            scene_io::handle_clear_recent_scenes(engine);
+            Some((false, false))
+        }
         EngineUiAction::SaveEntityAsPrefab(ent, path) => {
             scene_io::handle_save_entity_as_prefab(engine, ent, path);
             Some((false, false))
