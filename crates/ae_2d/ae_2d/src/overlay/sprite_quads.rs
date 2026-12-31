@@ -47,6 +47,7 @@ struct SlicedQuadRequest {
     rot: Option<Rotation>,
     total_w: f32,
     total_h: f32,
+    pivot: [f32; 2],
     borders: [f32; 4],
     uvs: [f32; 4],
     tint: [f32; 4],
@@ -112,12 +113,26 @@ where
 
     let key = build_sprite_sort_key(sprite);
     let uvs = sprite.effective_uvs();
+    let px = if sprite.pivot[0].is_finite() {
+        sprite.pivot[0]
+    } else {
+        0.5
+    };
+    let py = if sprite.pivot[1].is_finite() {
+        sprite.pivot[1]
+    } else {
+        0.5
+    };
+    let pivot_ox = (0.5 - px) * raw_size[0];
+    let pivot_oy = (0.5 - py) * raw_size[1];
     let world_matrix = resolve_world_matrix(
         tf.global_transform.as_ref(),
         Some(&tf.pos),
         tf.rot.as_ref(),
         Some(&tf.scale),
-    ) * cgmath::Matrix4::from_nonuniform_scale(raw_size[0], raw_size[1], 1.0);
+    ) * cgmath::Matrix4::from_translation(cgmath::Vector3::new(
+        pivot_ox, pivot_oy, 0.0,
+    )) * cgmath::Matrix4::from_nonuniform_scale(raw_size[0], raw_size[1], 1.0);
 
     match sprite.draw_mode {
         SpriteDrawMode::Simple => {
@@ -150,6 +165,7 @@ where
                 rot: world_rot,
                 total_w,
                 total_h,
+                pivot: [px, py],
                 borders,
                 uvs,
                 tint: sprite.tint,
@@ -178,16 +194,18 @@ where
     // collapsed targets (size < borders) still display unclipped proportional corner art.
     let [uv_l, uv_b, uv_r, uv_t] = SpriteDrawMode::resolve_sliced_borders([1.0, 1.0], req.borders);
 
+    let piv_ox = (0.5 - req.pivot[0]) * abs_w;
+    let piv_oy = (0.5 - req.pivot[1]) * abs_h;
     let cols: [(f32, f32, f32, f32); 3] = [
-        (-0.5 * abs_w + 0.5 * bl, bl, 0.0, uv_l),
-        (-0.5 * abs_w + bl + 0.5 * cw, cw, uv_l, 1.0 - uv_r),
-        (0.5 * abs_w - 0.5 * br, br, 1.0 - uv_r, 1.0),
+        (-0.5 * abs_w + 0.5 * bl + piv_ox, bl, 0.0, uv_l),
+        (-0.5 * abs_w + bl + 0.5 * cw + piv_ox, cw, uv_l, 1.0 - uv_r),
+        (0.5 * abs_w - 0.5 * br + piv_ox, br, 1.0 - uv_r, 1.0),
     ];
     // Vertex UV.y = 0 maps to top (+Y) and vertex UV.y = 1 maps to bottom (-Y).
     let rows: [(f32, f32, f32, f32); 3] = [
-        (0.5 * abs_h - 0.5 * bt, bt, 0.0, uv_t),
-        (-0.5 * abs_h + bb + 0.5 * ch, ch, uv_t, 1.0 - uv_b),
-        (-0.5 * abs_h + 0.5 * bb, bb, 1.0 - uv_b, 1.0),
+        (0.5 * abs_h - 0.5 * bt + piv_oy, bt, 0.0, uv_t),
+        (-0.5 * abs_h + bb + 0.5 * ch + piv_oy, ch, uv_t, 1.0 - uv_b),
+        (-0.5 * abs_h + 0.5 * bb + piv_oy, bb, 1.0 - uv_b, 1.0),
     ];
 
     let parent_tr = compose_2d_model_matrix(req.pos, req.rot, 1.0, 1.0);
@@ -415,5 +433,79 @@ mod tests {
             })
             .sum();
         assert!((shrunk_area - 0.06).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_pivot_offsets_simple_flipped_and_sliced_quads_and_sanitizes_nan() {
+        let mut out = Vec::new();
+        let bottom_center = SpriteRenderer {
+            size: [4.0, 2.0],
+            pivot: [0.5, 0.0],
+            ..Default::default()
+        };
+        assert_eq!(
+            emit_sprite_draw_items(
+                SpriteTransform2D::from_local(Position::default(), None, Scale::one()),
+                &bottom_center,
+                |k, i| out.push((k, i)),
+            ),
+            1
+        );
+        // Bottom-center pivot shifts center +Y by half height (+1.0) so bottom sits at y=0.
+        assert!((out[0].1.model_matrix[3][1] - 1.0).abs() < 1e-5);
+
+        out.clear();
+        let top_right = SpriteRenderer {
+            size: [4.0, 2.0],
+            pivot: [1.0, 1.0],
+            ..Default::default()
+        };
+        emit_sprite_draw_items(
+            SpriteTransform2D::from_local(Position::default(), None, Scale::new(-1.0, 1.0, 1.0)),
+            &top_right,
+            |k, i| out.push((k, i)),
+        );
+        // Local offset (-2.0, -1.0) under scale.x = -1.0 becomes world (+2.0, -1.0).
+        assert!((out[0].1.model_matrix[3][0] - 2.0).abs() < 1e-5);
+        assert!((out[0].1.model_matrix[3][1] + 1.0).abs() < 1e-5);
+
+        out.clear();
+        let sliced_bottom = SpriteRenderer {
+            size: [4.0, 2.0],
+            pivot: [0.5, 0.0],
+            draw_mode: SpriteDrawMode::sliced(0.2, 0.2, 0.2, 0.2),
+            ..Default::default()
+        };
+        assert_eq!(
+            emit_sprite_draw_items(
+                SpriteTransform2D::from_local(Position::default(), None, Scale::one()),
+                &sliced_bottom,
+                |k, i| out.push((k, i)),
+            ),
+            9
+        );
+        let min_y = out
+            .iter()
+            .map(|(_, i)| i.model_matrix[3][1] - 0.5 * i.model_matrix[1][1])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            min_y.abs() < 1e-4,
+            "sliced bottom must sit at y=0, got {min_y}"
+        );
+
+        // Non-finite pivot falls back safely to center [0.5, 0.5].
+        out.clear();
+        let nan_pivot = SpriteRenderer {
+            size: [4.0, 2.0],
+            pivot: [f32::NAN, f32::INFINITY],
+            ..Default::default()
+        };
+        emit_sprite_draw_items(
+            SpriteTransform2D::from_local(Position::default(), None, Scale::one()),
+            &nan_pivot,
+            |k, i| out.push((k, i)),
+        );
+        assert!(out[0].1.model_matrix[3][0].abs() < 1e-5);
+        assert!(out[0].1.model_matrix[3][1].abs() < 1e-5);
     }
 }
