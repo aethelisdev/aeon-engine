@@ -377,6 +377,12 @@ impl EditorSession {
             .ui_runtime
             .sync_text_animators_to_pass(runtime_ui_pass);
         let gizmos_2d = self.gizmos.as_2d();
+        let loaded_scenes = self
+            .sim
+            .scene_manager
+            .read_snapshot()
+            .loaded_scenes
+            .as_slice();
         let ui_style_engine = &self.sim.ui_runtime.style_engine;
         let ui_binding_diags = self.sim.ui_runtime.bindings.diagnostics();
         let ui_phase_timings = (
@@ -463,6 +469,7 @@ impl EditorSession {
                 viewport_texture_view: frame.viewport_target.map(|vt| &vt.view),
                 fps,
                 world,
+                loaded_scenes,
                 mode,
                 undo_stack: &editor.undo_stack,
                 redo_stack: &editor.redo_stack,

@@ -26,6 +26,30 @@ pub fn dispatch_export_action(engine: &mut EditorSession, action: ExportUiAction
         ExportUiAction::GenerateKeystore => generate_android_keystore_action(engine),
         ExportUiAction::OpenOutputDir => open_export_output_dir(engine),
         ExportUiAction::RefreshEnvironment => refresh_export_environment(engine),
+        ExportUiAction::SaveSceneManifest => {
+            let root = engine.ui.export_modal_mut().project_root.clone();
+            match engine
+                .ui
+                .export_modal_mut()
+                .scene_manifest
+                .save_atomic(&root)
+            {
+                Ok(()) => {
+                    engine.ui.export_modal_mut().needs_env_refresh = true;
+                }
+                Err(err) => {
+                    engine.ui.export_modal_mut().scene_manifest.status_message = err;
+                }
+            }
+        }
+        ExportUiAction::ReloadSceneManifest => {
+            let root = engine.ui.export_modal_mut().project_root.clone();
+            engine
+                .ui
+                .export_modal_mut()
+                .scene_manifest
+                .load_from_project_root(&root);
+        }
     }
 }
 
@@ -125,6 +149,11 @@ pub fn refresh_export_environment(engine: &mut EditorSession) {
         android_gradle_ready: gradle,
     });
     modal.set_discovered_worlds(worlds);
+    if !modal.scene_manifest.loaded {
+        modal.scene_manifest.load_from_project_root(&project_root);
+    } else {
+        modal.scene_manifest.refresh_disk_checks(&project_root);
+    }
     if !modal.preset_autoloaded {
         modal.preset_autoloaded = true;
         if let Ok(Some(preset)) = ae_export::load_export_preset(&project_root) {
