@@ -43,6 +43,7 @@ impl ProjectSceneManifestState {
     pub fn load_from_project_root(&mut self, project_root: &Path) {
         let proj_path = project_root.join("aeon_project.json");
         self.loaded = true;
+        self.status_message.clear();
         let Ok(raw) = std::fs::read(&proj_path) else {
             self.entry_scene = String::new();
             self.transition_scene = String::new();
@@ -161,14 +162,16 @@ impl ProjectSceneManifestState {
         }
     }
 
-    /// Borrows row `idx` mutably alongside its `(total_rows, is_entry)` metadata and applies any
-    /// returned structural operation after the row borrow ends.
+    /// Borrows row `idx` mutably alongside its `(total_rows, is_entry)` metadata, keeps
+    /// `exists_on_disk` and `entry_scene`/`transition_scene` in sync when `entry.path` changes,
+    /// and applies any returned structural operation after the row borrow ends.
     ///
     /// Keeps row rendering and list mutation cleanly separated without temporary locals in views.
     pub fn edit_row_and_apply<Op>(
         &mut self,
         idx: usize,
-        edit: impl FnOnce(usize, bool, &mut SceneManifestEntryDraft) -> Option<Op>,
+        project_root: &Path,
+        edit: impl FnOnce(usize, bool, &mut SceneManifestEntryDraft, &mut Option<Op>),
         apply: impl FnOnce(&mut Self, Op),
     ) {
         let total = self.scenes.len();
@@ -176,10 +179,26 @@ impl ProjectSceneManifestState {
             .scenes
             .get(idx)
             .is_some_and(|s| self.entry_scene.eq_ignore_ascii_case(&s.path));
-        let op = self
-            .scenes
-            .get_mut(idx)
-            .and_then(|entry| edit(total, is_entry, entry));
+        let mut op = None;
+        let Some((prev_path, new_path)) = self.scenes.get_mut(idx).map(|entry| {
+            let prev = entry.path.clone();
+            edit(total, is_entry, entry, &mut op);
+            (prev, entry.path.clone())
+        }) else {
+            return;
+        };
+        if new_path != prev_path {
+            let trimmed = new_path.trim();
+            if let Some(entry) = self.scenes.get_mut(idx) {
+                entry.exists_on_disk = !trimmed.is_empty() && project_root.join(trimmed).is_file();
+            }
+            if self.entry_scene.eq_ignore_ascii_case(&prev_path) {
+                self.entry_scene = new_path.clone();
+            }
+            if self.transition_scene.eq_ignore_ascii_case(&prev_path) {
+                self.transition_scene = new_path;
+            }
+        }
         if let Some(op) = op {
             apply(self, op);
         }
@@ -295,10 +314,11 @@ mod tests {
 
     #[test]
     fn test_scene_manifest_state_reorders_validates_and_saves_atomically() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let root = std::env::temp_dir().join(format!("ae_manifest_ui_{nanos}"));
+        static TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pid = std::process::id();
+        let root = std::env::temp_dir().join(format!("ae_manifest_ui_{pid}_{seq}"));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Worlds")).expect("mkdir worlds");
         std::fs::write(root.join("Worlds/ep1.aeworld"), b"ep1").expect("ep1");
         std::fs::write(root.join("Worlds/ep2.aeworld"), b"ep2").expect("ep2");
@@ -337,6 +357,36 @@ mod tests {
         // Negative validation: traversal path rejected cleanly without touching disk.
         st.transition_scene = "../bad.aeworld".to_owned();
         assert!(st.save_atomic(&root).is_err());
+
+        // Reload must clear stale validation/save status message.
+        st.status_message = "stale error".to_owned();
+        st.load_from_project_root(&root);
+        assert!(
+            st.status_message.starts_with("Loaded "),
+            "unexpected status after reload: {}",
+            st.status_message
+        );
+
+        // Path edit must refresh disk status and keep entry_scene / transition_scene synced.
+        st.entry_scene = "Worlds/ep2.aeworld".to_owned();
+        st.transition_scene = "Worlds/ep2.aeworld".to_owned();
+        let idx = st
+            .scenes
+            .iter()
+            .position(|s| s.path == "Worlds/ep2.aeworld")
+            .expect("ep2 row");
+        st.edit_row_and_apply(
+            idx,
+            &root,
+            |_total, is_entry, entry, _op| {
+                assert!(is_entry);
+                entry.path = "Worlds/missing_renamed.aeworld".to_owned();
+            },
+            |_m, ()| {},
+        );
+        assert!(!st.scenes[idx].exists_on_disk);
+        assert_eq!(st.entry_scene, "Worlds/missing_renamed.aeworld");
+        assert_eq!(st.transition_scene, "Worlds/missing_renamed.aeworld");
 
         let _ = std::fs::remove_dir_all(&root);
     }
