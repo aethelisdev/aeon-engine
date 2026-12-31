@@ -696,6 +696,15 @@ pub fn bind_entity_assets_from_binding(
         if let Ok(sr) = world.get_mut::<ae_plugin_api::SpriteRenderer>(entity) {
             sr.texture = Some(tid);
         }
+        if let Ok(ui_img) = world.get_mut::<ae_plugin_api::UiImage>(entity)
+            && ui_img.sprite_id.is_none()
+        {
+            let norm = sp.replace('\\', "/");
+            let guid = vfs
+                .and_then(|v| v.entry_guid(&norm))
+                .unwrap_or_else(|| ae_world::asset_guid_from_virtual_path(&norm));
+            ui_img.sprite_id = Some(guid.as_u128() as u64);
+        }
     }
 
     if let Some(ref ltp) = binding.line_texture_path {
