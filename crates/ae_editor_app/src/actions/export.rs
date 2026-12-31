@@ -35,20 +35,22 @@ pub fn dispatch_export_action(engine: &mut EditorSession, action: ExportUiAction
                 .save_atomic(&root)
             {
                 Ok(()) => {
-                    engine.ui.export_modal_mut().needs_env_refresh = true;
+                    let modal = engine.ui.export_modal_mut();
+                    modal.needs_env_refresh = true;
+                    modal.needs_window_redraw = true;
                 }
                 Err(err) => {
-                    engine.ui.export_modal_mut().scene_manifest.status_message = err;
+                    let modal = engine.ui.export_modal_mut();
+                    modal.scene_manifest.status_message = err;
+                    modal.needs_window_redraw = true;
                 }
             }
         }
         ExportUiAction::ReloadSceneManifest => {
             let root = engine.ui.export_modal_mut().project_root.clone();
-            engine
-                .ui
-                .export_modal_mut()
-                .scene_manifest
-                .load_from_project_root(&root);
+            let modal = engine.ui.export_modal_mut();
+            modal.scene_manifest.load_from_project_root(&root);
+            modal.needs_window_redraw = true;
         }
     }
 }

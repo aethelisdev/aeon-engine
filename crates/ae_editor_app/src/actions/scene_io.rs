@@ -169,6 +169,11 @@ fn activate_project_root_if_changed(
     engine.host_io.active_vfs = Some(vfs);
     engine.sim.script_manager.invalidate_instance_sync();
     engine.ui.refresh_asset_browser(None);
+    let modal = engine.ui.export_modal_mut();
+    modal.project_root = target.clone();
+    modal.scene_manifest = ae_export::ProjectSceneManifestState::default();
+    modal.preset_autoloaded = false;
+    modal.needs_env_refresh = true;
     log::info!("📂 Project root activated from world: {:?}", target);
     true
 }

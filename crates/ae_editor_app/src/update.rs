@@ -265,11 +265,15 @@ impl EditorSession {
     }
 
     fn flush_play_scene_transitions(&mut self) {
+        let prev_rev = self.sim.scene_manager.snapshot_revision();
         let scene_report = self
             .sim
             .step_scene_transitions(&mut self.core, &mut self.render);
         if scene_report.scenes_activated > 0 || scene_report.scenes_unloaded > 0 {
             crate::actions::play_session::sync_session_after_scene_transition(self);
+        } else if self.sim.scene_manager.snapshot_revision() != prev_rev {
+            self.ui
+                .tag_panel_redraw(ae_editor_ui::ui::panel_layout::PanelId::Hierarchy);
         }
     }
 
