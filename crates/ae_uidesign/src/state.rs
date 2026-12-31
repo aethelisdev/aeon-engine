@@ -194,6 +194,8 @@ pub struct UiDesignerState {
     pub nine_slice_texture_size: [f32; 2],
     /// Registered Iris external texture slot backing the live 9-slice preview quad, if available.
     pub nine_slice_texture_id: Option<u64>,
+    /// Mapping from `UiImage::sprite_id` to registered Iris external texture slots for canvas rendering.
+    pub image_texture_ids: std::collections::BTreeMap<u64, u64>,
     /// Case-insensitive filter string applied inside the UI Outliner.
     pub outliner_search: String,
     /// Entities locked against canvas selection dragging in the UI Designer.
@@ -258,6 +260,7 @@ impl Default for UiDesignerState {
             nine_slice_pan: [0.0, 0.0],
             nine_slice_texture_size: [64.0, 64.0],
             nine_slice_texture_id: None,
+            image_texture_ids: std::collections::BTreeMap::new(),
             outliner_search: String::new(),
             locked_entities: BTreeSet::new(),
             lock_history: crate::editors::SnapshotHistory::default(),

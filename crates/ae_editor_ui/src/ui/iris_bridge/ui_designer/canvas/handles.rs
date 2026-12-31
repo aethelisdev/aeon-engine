@@ -692,11 +692,20 @@ fn dispatch_selection_handles(
     ctx: &mut TransformHandleCtx<'_>,
 ) {
     if items.len() == 1 {
-        items
-            .first()
-            .copied()
-            .into_iter()
-            .for_each(|(ent, elem)| emit_handles_for_element(pz, ent, elem, parent_rect, ctx));
+        items.first().copied().into_iter().for_each(|(ent, elem)| {
+            emit_handles_for_element(
+                pz,
+                ent,
+                elem,
+                ae_ui::UiLayoutResolver::resolve_parent_rect(
+                    ctx.world,
+                    ent,
+                    parent_rect.width(),
+                    parent_rect.height(),
+                ),
+                ctx,
+            )
+        });
         return;
     }
     compute_group_bounds(items, parent_rect)

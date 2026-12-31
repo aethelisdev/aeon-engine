@@ -144,7 +144,15 @@ fn nearest_sibling_rect(
         .query::<(ae_ecs::Entity, &UiElement)>()
         .iter()
         .filter(|(ent, elem)| *ent != selected_ent && elem.visible)
-        .map(|(_, elem)| elem.compute_rect(virtual_size.width, virtual_size.height))
+        .map(|(ent, elem)| {
+            ae_ui::UiLayoutResolver::resolve_element_rect(
+                world,
+                ent,
+                elem,
+                virtual_size.width,
+                virtual_size.height,
+            )
+        })
         .min_by(|a, b| rect_distance_sq(*a, sel_rect).total_cmp(&rect_distance_sq(*b, sel_rect)))
 }
 
@@ -157,14 +165,31 @@ fn draw_measure_for_selected(
 ) {
     draw_arrows_for_target(
         pz,
-        elem.compute_rect(virtual_size.width, virtual_size.height),
-        UiRect::new(0.0, 0.0, virtual_size.width, virtual_size.height),
+        ae_ui::UiLayoutResolver::resolve_element_rect(
+            world,
+            ent,
+            &elem,
+            virtual_size.width,
+            virtual_size.height,
+        ),
+        ae_ui::UiLayoutResolver::resolve_parent_rect(
+            world,
+            ent,
+            virtual_size.width,
+            virtual_size.height,
+        ),
     );
     draw_sibling_arrows(
         pz,
         world,
         ent,
-        elem.compute_rect(virtual_size.width, virtual_size.height),
+        ae_ui::UiLayoutResolver::resolve_element_rect(
+            world,
+            ent,
+            &elem,
+            virtual_size.width,
+            virtual_size.height,
+        ),
         virtual_size,
     );
 }
@@ -262,10 +287,18 @@ pub fn draw_overdraw_heatmap_overlay(
         24,
         14,
         &world
-            .query::<&UiElement>()
+            .query::<(ae_ecs::Entity, &UiElement)>()
             .iter()
-            .filter(|el| el.visible)
-            .map(|el| el.compute_rect(virtual_size.width, virtual_size.height))
+            .filter(|(_, el)| el.visible)
+            .map(|(ent, el)| {
+                ae_ui::UiLayoutResolver::resolve_element_rect(
+                    world,
+                    ent,
+                    el,
+                    virtual_size.width,
+                    virtual_size.height,
+                )
+            })
             .collect::<Vec<_>>(),
     )
     .into_iter()

@@ -28,7 +28,7 @@ use ae_uidesign::{
 use irisui::dock::DeferredNotifier;
 use irisui::prelude::*;
 use irisui::workbench::ActionBus;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[inline]
 #[must_use]
@@ -82,7 +82,9 @@ struct DragEmitCtx<'a> {
     mock_vm: &'a MockViewModelPreview,
     binding_editor: &'a UiBindingEditorState,
     template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
+    show_audit_pane: bool,
     flow_prototype: &'a ae_uidesign::UiFlowPrototypeState,
+    image_texture_ids: &'a BTreeMap<u64, u64>,
     debugger: &'a ae_ui::UiDebuggerState,
     action_bus: &'a mut ActionBus<EngineUiAction>,
     notifier: &'a mut DeferredNotifier<PanelId>,
@@ -97,7 +99,15 @@ pub(super) fn sibling_rects_excluding(
         .query::<(ae_ecs::Entity, &UiElement)>()
         .iter()
         .filter(|(ent, elem)| elem.visible && !excluded.iter().any(|(d, _)| d == ent))
-        .map(|(_, elem)| elem.compute_rect(virtual_size.width, virtual_size.height))
+        .map(|(ent, elem)| {
+            UiLayoutResolver::resolve_element_rect(
+                world,
+                ent,
+                elem,
+                virtual_size.width,
+                virtual_size.height,
+            )
+        })
         .collect()
 }
 
@@ -306,34 +316,54 @@ pub(super) fn commit_active_drag(
 }
 
 fn build_element_box_spec(
+    world: &ae_ecs::World,
     elem: &UiElement,
     ent: ae_ecs::Entity,
     virtual_size: Size,
     is_selected: bool,
     show_anchor_guides: bool,
 ) -> PanZoomBoxSpec {
+    build_element_box_spec_for_rect(
+        elem,
+        ent,
+        UiLayoutResolver::resolve_element_rect(
+            world,
+            ent,
+            elem,
+            virtual_size.width,
+            virtual_size.height,
+        ),
+        UiLayoutResolver::resolve_parent_rect(world, ent, virtual_size.width, virtual_size.height),
+        is_selected,
+        show_anchor_guides,
+    )
+}
+
+fn build_element_box_spec_for_rect(
+    elem: &UiElement,
+    ent: ae_ecs::Entity,
+    rect: UiRect,
+    parent_rect: UiRect,
+    is_selected: bool,
+    show_anchor_guides: bool,
+) -> PanZoomBoxSpec {
     PanZoomBoxSpec::new(
         "UiCanvasElement",
         encode_element_tag(ent),
-        [
-            elem.compute_rect(virtual_size.width, virtual_size.height)
-                .min_x,
-            elem.compute_rect(virtual_size.width, virtual_size.height)
-                .min_y,
-            elem.compute_rect(virtual_size.width, virtual_size.height)
-                .max_x,
-            elem.compute_rect(virtual_size.width, virtual_size.height)
-                .max_y,
-        ],
+        [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
         is_selected,
     )
     .with_anchor_guide(
         is_selected && show_anchor_guides,
         Point::new(
-            elem.anchor_preset()
-                .compute_origin(virtual_size.width, virtual_size.height)[0],
-            elem.anchor_preset()
-                .compute_origin(virtual_size.width, virtual_size.height)[1],
+            parent_rect.min_x
+                + elem
+                    .anchor_preset()
+                    .compute_origin(parent_rect.width(), parent_rect.height())[0],
+            parent_rect.min_y
+                + elem
+                    .anchor_preset()
+                    .compute_origin(parent_rect.width(), parent_rect.height())[1],
         ),
         anchor_label(elem.anchor_preset()),
     )
@@ -396,6 +426,7 @@ fn emit_draw_command_with_mock(
     pz: &mut PanZoomScope<'_, '_>,
     cmd: &UiDrawCommand,
     mock_vm: &MockViewModelPreview,
+    image_texture_ids: &BTreeMap<u64, u64>,
 ) {
     match cmd {
         UiDrawCommand::Rect {
@@ -426,10 +457,22 @@ fn emit_draw_command_with_mock(
             Color::rgba(color[0], color[1], color[2], color[3]),
             map_text_align(*alignment),
         ),
-        UiDrawCommand::Image { rect, tint, .. } => pz.draw_image_rect_virtual(
-            [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
-            Color::rgba(tint[0], tint[1], tint[2], tint[3]),
-        ),
+        UiDrawCommand::Image {
+            rect,
+            sprite_id,
+            tint,
+            ..
+        } => match sprite_id.and_then(|id| image_texture_ids.get(&id).copied()) {
+            Some(tex_id) => pz.draw_external_texture_rect_virtual(
+                [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
+                irisui::core::ExternalTextureId(tex_id),
+                Color::rgba(tint[0], tint[1], tint[2], tint[3]),
+            ),
+            None => pz.draw_image_rect_virtual(
+                [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
+                Color::rgba(tint[0], tint[1], tint[2], tint[3]),
+            ),
+        },
     }
 }
 
@@ -442,7 +485,10 @@ fn emit_single_mock_text(
 ) {
     pz.draw_text_virtual(
         text_anchor_pos(
-            elem.compute_rect(
+            UiLayoutResolver::resolve_element_rect(
+                ctx.world,
+                ent,
+                elem,
                 pz.transform().virtual_size.width,
                 pz.transform().virtual_size.height,
             ),
@@ -545,6 +591,7 @@ fn emit_single_element_box(
     ctx: &mut DragEmitCtx<'_>,
 ) {
     pz.draggable_box(build_element_box_spec(
+        ctx.world,
         elem,
         ent,
         pz.transform().virtual_size,
@@ -580,7 +627,7 @@ fn emit_canvas_draw_commands(
         )
         .iter()
         {
-            emit_draw_command_with_mock(pz, cmd, ctx.mock_vm);
+            emit_draw_command_with_mock(pz, cmd, ctx.mock_vm, ctx.image_texture_ids);
         }
         emit_standalone_mock_texts(pz, active_canvas, ctx);
         return;
@@ -595,7 +642,7 @@ fn emit_canvas_draw_commands(
     )
     .iter()
     {
-        emit_draw_command_with_mock(pz, cmd, ctx.mock_vm);
+        emit_draw_command_with_mock(pz, cmd, ctx.mock_vm, ctx.image_texture_ids);
     }
 }
 
@@ -643,6 +690,7 @@ fn emit_canvas_body(pz: &mut PanZoomScope<'_, '_>, ctx: &mut DragEmitCtx<'_>) {
             theme: ctx.preview_theme,
             stylesheet: ctx.preview_stylesheet,
             template_catalog: ctx.template_catalog,
+            show_template_badge: ctx.show_audit_pane,
             flow_prototype: ctx.flow_prototype,
         },
     );
@@ -760,7 +808,9 @@ pub fn build_designer_canvas(
             mock_vm: &state.mock_vm,
             binding_editor: &state.binding_editor,
             template_catalog: &state.template_catalog,
+            show_audit_pane: state.show_audit_pane,
             flow_prototype: &state.flow_prototype,
+            image_texture_ids: &state.image_texture_ids,
             debugger,
             action_bus,
             notifier,

@@ -334,6 +334,44 @@ impl EditorSession {
                 None,
             );
         }
+        if ui.is_panel_visible(ae_editor_ui::ui::panel_layout::PanelId::UiDesigner) {
+            const UI_DESIGNER_IMAGE_TEXTURE_BASE: u64 = 9_200;
+            const UI_DESIGNER_MAX_IMAGE_TEXTURES: usize = 64;
+            let mut next_map = std::collections::BTreeMap::new();
+            let mut next_slot = 0usize;
+            for (_, img) in self
+                .core
+                .world
+                .query::<(ae_ecs::Entity, &ae_plugin_api::UiImage)>()
+                .iter()
+            {
+                let Some(sprite_id) = img.sprite_id else {
+                    continue;
+                };
+                if next_map.contains_key(&sprite_id) || next_slot >= UI_DESIGNER_MAX_IMAGE_TEXTURES
+                {
+                    continue;
+                }
+                if let Some((view, _)) = ae_app::resolve_sprite_texture_view_and_size(
+                    sprite_id,
+                    &self.render.asset_manager,
+                    vfs_ref,
+                ) {
+                    let tex_id = UI_DESIGNER_IMAGE_TEXTURE_BASE + next_slot as u64;
+                    ui.set_external_texture(&self.render.render_state.device, tex_id, Some(view));
+                    next_map.insert(sprite_id, tex_id);
+                    next_slot += 1;
+                }
+            }
+            for stale_slot in next_slot..ui.ui_designer_state.image_texture_ids.len() {
+                ui.set_external_texture(
+                    &self.render.render_state.device,
+                    UI_DESIGNER_IMAGE_TEXTURE_BASE + stale_slot as u64,
+                    None,
+                );
+            }
+            ui.ui_designer_state.image_texture_ids = next_map;
+        }
         let last_tex_count = self.render.asset_manager.texture_path_map.len();
         if last_tex_count > 0 && self.window.mode == EngineMode::Play {
             let vfs_ref = self.sim.streaming.as_ref().map(|s| s.vfs().as_ref());

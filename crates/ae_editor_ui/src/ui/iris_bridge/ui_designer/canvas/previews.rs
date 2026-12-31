@@ -26,6 +26,7 @@ pub(super) struct CanvasPreviewCtx<'a> {
     pub theme: &'a UiThemeAsset,
     pub stylesheet: &'a UiStyleSheetAsset,
     pub template_catalog: &'a ae_uidesign::UiTemplateCatalogState,
+    pub show_template_badge: bool,
     pub flow_prototype: &'a UiFlowPrototypeState,
 }
 
@@ -33,8 +34,19 @@ fn rect_to_bounds(rect: UiRect) -> [f32; 4] {
     [rect.min_x, rect.min_y, rect.max_x, rect.max_y]
 }
 
-fn element_bounds(elem: UiElement, virtual_size: Size) -> [f32; 4] {
-    rect_to_bounds(elem.compute_rect(virtual_size.width, virtual_size.height))
+fn element_bounds(
+    world: &ae_ecs::World,
+    ent: ae_ecs::Entity,
+    elem: UiElement,
+    virtual_size: Size,
+) -> [f32; 4] {
+    rect_to_bounds(ae_ui::UiLayoutResolver::resolve_element_rect(
+        world,
+        ent,
+        &elem,
+        virtual_size.width,
+        virtual_size.height,
+    ))
 }
 
 fn to_iris_color_with_opacity(rgba: [f32; 4], opacity: f32) -> Color {
@@ -151,7 +163,7 @@ fn emit_selected_preview(
         }
         None => draw_resolved_pseudo_style(
             pz,
-            element_bounds(elem, pz.transform().virtual_size),
+            element_bounds(ctx.world, ent, elem, pz.transform().virtual_size),
             ent,
             ctx,
         ),
@@ -165,7 +177,7 @@ fn dpi_readout_text(scale: f32) -> StackString<32> {
 fn maybe_draw_dpi_readout(pz: &mut PanZoomScope<'_, '_>, scale: f32) {
     if (scale - 1.0).abs() > 0.01 {
         pz.draw_text_virtual(
-            Point::new(10.0, 14.0),
+            Point::new(24.0, 24.0),
             dpi_readout_text(scale).as_str(),
             11.0,
             Color::rgba(0.64, 0.80, 0.98, 0.95),
@@ -195,7 +207,9 @@ pub(super) fn emit_productivity_preview_overlays(
         ctx.dpi_scale_curve
             .evaluate(pz.transform().virtual_size.width),
     );
-    maybe_draw_template_variant_preview(pz, ctx.template_catalog);
+    if ctx.show_template_badge {
+        maybe_draw_template_variant_preview(pz, ctx.template_catalog);
+    }
     maybe_draw_prototype_screen_preview(pz, ctx.flow_prototype, ctx.template_catalog);
 }
 
@@ -293,14 +307,14 @@ fn draw_resolved_variant_badge(
     entry: &ae_uidesign::UiTemplateCatalogEntry,
 ) {
     pz.draw_filled_rect_virtual(
-        [24.0, 34.0, 320.0, 56.0],
+        [24.0, 42.0, 320.0, 64.0],
         Color::rgba(0.06, 0.08, 0.12, 0.86),
         Some(Color::rgba(0.28, 0.62, 0.50, 0.55)),
         1.0,
         4.0,
     );
     pz.draw_text_virtual(
-        Point::new(32.0, 40.0),
+        Point::new(32.0, 48.0),
         format_variant_summary(entry).as_str(),
         10.5,
         Color::rgba(0.62, 0.90, 0.78, 0.95),
