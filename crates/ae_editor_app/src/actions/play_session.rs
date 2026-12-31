@@ -94,6 +94,7 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
         }
         engine.render.apply_scene_environment(&meta.environment);
         if engine.sim.streaming.is_none()
+            && !meta.dimension_is_2d
             && let Some(ref world_dir) = engine.host_io.saved_world_dir
         {
             let cells: std::collections::HashSet<ae_world::SpatialCellCoord> = engine

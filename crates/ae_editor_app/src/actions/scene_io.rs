@@ -273,9 +273,8 @@ pub(crate) fn apply_loaded_scene_to_session(
     engine.host_io.saved_world_dir = applied.saved_world_dir;
     engine.core.active_world_guid = applied.world_guid;
     engine.host_io.last_saved_cell_crcs = applied.cell_crcs;
-    engine.sim.streaming = applied.streaming;
-
     let is_2d = engine.render.is_2d();
+    engine.sim.streaming = if is_2d { None } else { applied.streaming };
     if is_2d {
         ae_app::sync_world_transforms_and_physics(
             &mut engine.core.world,
