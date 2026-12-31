@@ -145,6 +145,27 @@ where
         world: &mut World,
         event: SceneLifecycleEvent,
     ) {
+        // Ensure newly spawned 2D bodies and UI state are visible in script read caches before
+        // `on_awake` / `on_scene_loaded` / `on_start` execute (e.g. `get_position_2d(self)`).
+        if matches!(event, SceneLifecycleEvent::Awake { .. }) {
+            #[cfg(feature = "2d")]
+            if self.render.is_2d()
+                && let Some(ref mut p2d) = self.physics_2d
+            {
+                p2d.sync_dirty_edit(world);
+                let cache = self
+                    .extensions
+                    .get_or_default_mut::<ae_scripting::Physics2DReadCache>();
+                p2d.populate_read_cache(world, cache);
+            }
+            #[cfg(feature = "ui")]
+            {
+                let cache = self
+                    .extensions
+                    .get_or_default_mut::<ae_scripting::UiReadCache>();
+                crate::simulation_host::ui::populate_ui_read_cache(world, self.ui_runtime, cache);
+            }
+        }
         (self.event_cb)(manager, world, self.extensions, event);
     }
 

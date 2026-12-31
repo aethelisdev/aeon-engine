@@ -489,3 +489,98 @@ fn test_debug_ray_recording_and_play_edit_reset_restores_clean_curr_isometry() {
     assert!((y - 1.0).abs() < 1e-4);
     let _ = anchor;
 }
+
+#[test]
+fn flush_script_commands_works_without_begin_script_scope() {
+    let mut core = CoreWorld::new();
+    let mut p2d = Physics2DRuntimeState::new();
+    let mut mgr = ScriptManager::new();
+    mgr.register_backend(Box::new(RhaiBackend::new()));
+    let settings = Physics2DSettings::default();
+    let ent = spawn_box_body(
+        &mut core.world,
+        [2.0, -3.0],
+        RigidBodyType2D::Dynamic,
+        [0.5, 0.5],
+        InterpolationMode2D::None,
+        false,
+    );
+    let _ = core.world.insert_one(
+        ent,
+        ScriptStack {
+            entries: vec![ScriptAttachment::new(
+                1,
+                "Scripts/on_start_2d.rhai",
+                ScriptLanguageKind::Rhai,
+            )],
+        },
+    );
+    p2d.sync_dirty_edit(&mut core.world);
+
+    // Calling flush_script_commands with no begin_script_scope and empty queue must be a safe no-op.
+    p2d.flush_script_commands(
+        &mut core.world,
+        &settings,
+        &mut core.event_bus,
+        1.0 / 60.0,
+        &mut mgr,
+    );
+    assert!(
+        p2d.worlds
+            .main()
+            .ecs_sync
+            .body_handle(ent.to_bits().get())
+            .is_some(),
+        "body handle must remain intact without swapping query_container"
+    );
+
+    // Populate read cache before `on_start` (mirroring `LiveFlushAdapter::on_event(Awake)`),
+    // run script without `begin_script_scope`, then flush queued 2D commands directly.
+    let cache = mgr
+        .extensions_mut()
+        .get_or_default_mut::<Physics2DReadCache>();
+    p2d.populate_read_cache(&core.world, cache);
+    let rhai_src = br#"
+        fn on_start(e) {
+            let pos = get_position_2d(e);
+            if pos != () && pos.x == 2.0 && pos.y == -3.0 {
+                set_gravity_scale_2d(e, 3.5);
+            }
+        }
+    "#;
+    let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
+        (path == "Scripts/on_start_2d.rhai").then(|| rhai_src.to_vec())
+    };
+    mgr.step_variable_frame(
+        &mut ScriptTickInputs {
+            world: &mut core.world,
+            physics: None,
+            input: Some(&core.input),
+            event_bus: &mut core.event_bus,
+            platform: None,
+        },
+        &mut loader,
+        1.0 / 60.0,
+    );
+    p2d.flush_script_commands(
+        &mut core.world,
+        &settings,
+        &mut core.event_bus,
+        1.0 / 60.0,
+        &mut mgr,
+    );
+    let rb_h = p2d
+        .worlds
+        .main()
+        .ecs_sync
+        .body_handle(ent.to_bits().get())
+        .expect("body handle");
+    let g_scale = p2d
+        .worlds
+        .main()
+        .rigid_body_set
+        .get(rb_h)
+        .expect("rigid body")
+        .gravity_scale();
+    assert!((g_scale - 3.5).abs() < 1e-5);
+}

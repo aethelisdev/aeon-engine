@@ -257,6 +257,23 @@ impl Physics2DRuntimeState {
             }
         }
 
+        self.flush_script_commands(world, settings, event_bus, step_dt, script_manager);
+        script_manager.clear_frame_shadows();
+    }
+
+    /// Drains queued [`Physics2DScriptCommand`] packets in strict FIFO order and refreshes
+    /// [`Physics2DReadCache`] without swapping the scoped spatial query container.
+    ///
+    /// Safe to invoke after out-of-band script scopes such as scene-transition `on_start` hooks
+    /// where [`Self::begin_script_scope`] was not mounted.
+    pub fn flush_script_commands(
+        &mut self,
+        world: &mut ae_ecs::World,
+        settings: &Physics2DSettings,
+        event_bus: &mut DynamicEventBus,
+        step_dt: f32,
+        script_manager: &mut ScriptManager,
+    ) {
         let cmds = script_manager.drain_extension_commands::<Physics2DScriptCommand>();
         if !cmds.is_empty() {
             self.apply_script_commands(world, settings, event_bus, step_dt, &cmds);
@@ -265,7 +282,6 @@ impl Physics2DRuntimeState {
                 .get_or_default_mut::<Physics2DReadCache>();
             self.populate_read_cache(world, cache);
         }
-        script_manager.clear_frame_shadows();
     }
 
     /// Applies drained script FIFO [`Physics2DScriptCommand`] packets onto the active 2D world,

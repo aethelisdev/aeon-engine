@@ -306,6 +306,46 @@ impl SimulationHost {
             Err(payload) => std::panic::resume_unwind(payload),
         };
         self.sync_scene_read_cache();
+        if report.scenes_activated > 0 || report.scenes_unloaded > 0 {
+            #[cfg(all(feature = "scripting", feature = "ui"))]
+            self.ui_bridge.end_script_scope(
+                &mut core.world,
+                &mut self.ui_runtime,
+                &mut self.script_manager,
+                false,
+            );
+            self.audio_bridge.end_script_scope(
+                &mut self.audio_manager,
+                &mut self.script_manager,
+                false,
+            );
+            self.sprite_bridge.end_script_scope(
+                &mut core.world,
+                self.active_vfs.as_ref(),
+                &mut self.script_manager,
+                false,
+            );
+            self.line_bridge
+                .end_script_scope(&mut core.world, &mut self.script_manager);
+            let anim_cmds = self
+                .script_manager
+                .drain_extension_commands::<ae_scripting::AnimatorScriptCommand>();
+            if !anim_cmds.is_empty() {
+                self.animator_pipeline
+                    .apply_script_commands(&mut core.world, &anim_cmds);
+            }
+            #[cfg(feature = "2d")]
+            if render.is_2d() {
+                let settings = self.physics_2d.settings_from_core(core);
+                self.physics_2d.flush_script_commands(
+                    &mut core.world,
+                    &settings,
+                    &mut core.event_bus,
+                    dt,
+                    &mut self.script_manager,
+                );
+            }
+        }
         self.script_manager.clear_frame_shadows();
         if report.scenes_activated > 0 || report.scenes_unloaded > 0 {
             self.physics_sync_dirty = true;
