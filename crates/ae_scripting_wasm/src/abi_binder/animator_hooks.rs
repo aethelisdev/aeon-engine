@@ -38,12 +38,24 @@ macro_rules! impl_wasm_animator_hooks {
                     return (0, 0);
                 }
                 let $s_bytes = name.as_bytes();
-                let $s_self = self;
+                let $s_self = &mut *self;
                 if let Some(ptr) = $write_fn {
-                    (ptr, i32::try_from($s_bytes.len()).unwrap_or(0))
-                } else {
-                    (0, 0)
+                    return (ptr, i32::try_from($s_bytes.len()).unwrap_or(0));
                 }
+                // Fall back to the longest valid UTF-8 prefix that fits guest scratch memory.
+                let mut end = name.len().min($crate::abi_contract::HOST_SCRATCH_CAPACITY);
+                while end > 0 {
+                    while end > 0 && !name.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    let $s_bytes = &name.as_bytes()[..end];
+                    let $s_self = &mut *self;
+                    if let Some(ptr) = $write_fn {
+                        return (ptr, i32::try_from(end).unwrap_or(0));
+                    }
+                    end = end.saturating_div(2);
+                }
+                (0, 0)
             }
 
             pub(super) fn dispatch_extension_hook(

@@ -339,7 +339,13 @@ pub fn resolve_world_query(
         return resolve_wasm_ui_query(uq, guest_mem, &frame_read, host_buf);
     }
     if let HostWorldQuery::Scene(sq) = query {
-        return resolve_wasm_scene_query(sq, guest_mem, &frame_read, host_buf);
+        return resolve_wasm_scene_query(
+            sq,
+            guest_mem,
+            &frame_read,
+            host_buf,
+            limits.max_string_bytes,
+        );
     }
     if let HostWorldQuery::AnimGetFloat {
         entity_bits,

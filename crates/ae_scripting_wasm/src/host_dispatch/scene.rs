@@ -117,6 +117,7 @@ fn write_bytes_opt(
     bytes: Option<&[u8]>,
     out_ptr: i32,
     out_cap: i32,
+    max_len: usize,
 ) -> HostQueryResult {
     let Some(cap) = usize::try_from(out_cap)
         .ok()
@@ -124,10 +125,11 @@ fn write_bytes_opt(
     else {
         return HostQueryResult::I32(-2);
     };
+    let effective_cap = cap.min(max_len);
     let Some(data) = bytes else {
         return HostQueryResult::I32(-1);
     };
-    if data.len() > cap || write_guest_bytes(mem, out_ptr, data).is_err() {
+    if data.len() > effective_cap || write_guest_bytes(mem, out_ptr, data).is_err() {
         return HostQueryResult::I32(-2);
     }
     HostQueryResult::I32(i32::try_from(data.len()).unwrap_or(-2))
@@ -150,8 +152,8 @@ fn write_pod_opt<T: bytemuck::Pod>(
     }
 }
 
-fn read_clean_key(mem: &[u8], ptr: i32, len: i32) -> Option<String> {
-    let raw = read_guest_utf8(mem, ptr, len, MAX_SESSION_KEY_LEN).ok()?;
+fn read_clean_key(mem: &[u8], ptr: i32, len: i32, max_key_bytes: usize) -> Option<String> {
+    let raw = read_guest_utf8(mem, ptr, len, max_key_bytes).ok()?;
     sanitize_session_key(raw)
 }
 
@@ -197,13 +199,18 @@ fn allocate_and_push_load(
     HostQueryResult::I64(raw)
 }
 
-/// Evaluates synchronous WASM scene/session queries and op-allocating transition commands.
+/// Evaluates synchronous WASM scene/session queries and op-allocating transition commands,
+/// enforcing `max_string_bytes` consistently across `Wasmi` and `Wasmtime`.
 pub(super) fn resolve_wasm_scene_query(
     q: HostSceneQuery,
     mem: &mut [u8],
     read: &ScriptReadView<'_>,
     host_buf: &mut HostStateBuffer,
+    max_string_bytes: usize,
 ) -> HostQueryResult {
+    let max_path = MAX_SCENE_PATH_LEN.min(max_string_bytes);
+    let max_key = MAX_SESSION_KEY_LEN.min(max_string_bytes);
+    let max_val = MAX_SESSION_VALUE_BYTES.min(max_string_bytes);
     let cache = read.extensions.and_then(|e| e.get::<SceneReadCache>());
     match q {
         HostSceneQuery::LoadByStr {
@@ -214,7 +221,7 @@ pub(super) fn resolve_wasm_scene_query(
             allow_activation,
             use_transition,
         } => {
-            let Ok(raw) = read_guest_utf8(mem, ptr, len, MAX_SCENE_PATH_LEN) else {
+            let Ok(raw) = read_guest_utf8(mem, ptr, len, max_path) else {
                 return HostQueryResult::I64(0);
             };
             let Some(target) = parse_scene_target_str(raw) else {
@@ -260,8 +267,8 @@ pub(super) fn resolve_wasm_scene_query(
             HostQueryResult::I64(raw)
         }
         HostSceneQuery::Unload { scene_handle } => {
-            let Some(handle) =
-                SceneHandle::from_i64_lossless(scene_handle).filter(|h| h.is_valid())
+            let Some(handle) = SceneHandle::from_i64_lossless(scene_handle)
+                .filter(|h| h.is_valid() && !h.is_persistent())
             else {
                 return HostQueryResult::I64(0);
             };
@@ -302,12 +309,14 @@ pub(super) fn resolve_wasm_scene_query(
             Some(cache.map_or(&[][..], |c| c.active_name().as_bytes())),
             out_ptr,
             out_cap,
+            max_path,
         ),
         HostSceneQuery::CurrentPath { out_ptr, out_cap } => write_bytes_opt(
             mem,
             Some(cache.map_or(&[][..], |c| c.active_path().as_bytes())),
             out_ptr,
             out_cap,
+            max_path,
         ),
         HostSceneQuery::CurrentHandle => HostQueryResult::I64(
             cache.map_or(0, |c| c.active_scene().to_i64_lossless().unwrap_or(0)),
@@ -316,7 +325,7 @@ pub(super) fn resolve_wasm_scene_query(
             cache.map_or(0, |c| i32::try_from(c.loaded_count()).unwrap_or(i32::MAX)),
         ),
         HostSceneQuery::IsLoaded { ptr, len } => {
-            let Ok(needle) = read_guest_utf8(mem, ptr, len, MAX_SCENE_PATH_LEN) else {
+            let Ok(needle) = read_guest_utf8(mem, ptr, len, max_path) else {
                 return HostQueryResult::I32(-2);
             };
             HostQueryResult::I32(i32::from(cache.is_some_and(|c| c.is_scene_loaded(needle))))
@@ -326,7 +335,7 @@ pub(super) fn resolve_wasm_scene_query(
             key_len,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             match lookup_kv(cache, &key, travel) {
@@ -340,7 +349,7 @@ pub(super) fn resolve_wasm_scene_query(
             out_ptr,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             let val = match lookup_kv(cache, &key, travel) {
@@ -355,7 +364,7 @@ pub(super) fn resolve_wasm_scene_query(
             out_ptr,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             let val = match lookup_kv(cache, &key, travel) {
@@ -370,7 +379,7 @@ pub(super) fn resolve_wasm_scene_query(
             out_ptr,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             let val = match lookup_kv(cache, &key, travel) {
@@ -386,14 +395,14 @@ pub(super) fn resolve_wasm_scene_query(
             out_cap,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             let bytes = match lookup_kv(cache, &key, travel) {
                 Some(SessionValueRef::String(s)) => Some(s.as_bytes()),
                 _ => None,
             };
-            write_bytes_opt(mem, bytes, out_ptr, out_cap)
+            write_bytes_opt(mem, bytes, out_ptr, out_cap, max_val)
         }
         HostSceneQuery::KvGetBytes {
             key_ptr,
@@ -402,17 +411,17 @@ pub(super) fn resolve_wasm_scene_query(
             out_cap,
             travel,
         } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             let bytes = match lookup_kv(cache, &key, travel) {
                 Some(SessionValueRef::Bytes(b)) => Some(b),
                 _ => None,
             };
-            write_bytes_opt(mem, bytes, out_ptr, out_cap)
+            write_bytes_opt(mem, bytes, out_ptr, out_cap, max_val)
         }
         HostSceneQuery::SessionHas { key_ptr, key_len } => {
-            let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+            let Some(key) = read_clean_key(mem, key_ptr, key_len, max_key) else {
                 return HostQueryResult::I32(-2);
             };
             HostQueryResult::I32(i32::from(cache.is_some_and(|c| c.has_session_key(&key))))
@@ -424,18 +433,20 @@ impl HostStateBuffer {
     fn queue_kv_write(
         &mut self,
         mem: &[u8],
-        key_ptr: i32,
-        key_len: i32,
+        key: (i32, i32),
         travel: bool,
         value: ae_scripting::SessionValue,
+        max_string_bytes: usize,
     ) -> i32 {
-        let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+        let Some(clean_key) =
+            read_clean_key(mem, key.0, key.1, MAX_SESSION_KEY_LEN.min(max_string_bytes))
+        else {
             return 0;
         };
         let cmd = if travel {
-            SceneScriptCommand::set_travel_param(&key, value)
+            SceneScriptCommand::set_travel_param(&clean_key, value)
         } else {
-            SceneScriptCommand::session_set(&key, value)
+            SceneScriptCommand::session_set(&clean_key, value)
         };
         let Some(cmd) = cmd else {
             return 0;
@@ -520,13 +531,14 @@ impl HostStateBuffer {
         key_len: i32,
         value: bool,
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            (key_ptr, key_len),
             travel,
             ae_scripting::SessionValue::Bool(value),
+            max_string_bytes,
         )
     }
 
@@ -538,13 +550,14 @@ impl HostStateBuffer {
         key_len: i32,
         value: i64,
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            (key_ptr, key_len),
             travel,
             ae_scripting::SessionValue::Int(value),
+            max_string_bytes,
         )
     }
 
@@ -556,13 +569,14 @@ impl HostStateBuffer {
         key_len: i32,
         value: f64,
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            (key_ptr, key_len),
             travel,
             ae_scripting::SessionValue::Float(value),
+            max_string_bytes,
         )
     }
 
@@ -574,13 +588,14 @@ impl HostStateBuffer {
         key_len: i32,
         v: [f32; 3],
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            (key_ptr, key_len),
             travel,
             ae_scripting::SessionValue::Vec3(v),
+            max_string_bytes,
         )
     }
 
@@ -588,22 +603,22 @@ impl HostStateBuffer {
     pub fn queue_scene_kv_string(
         &mut self,
         mem: &[u8],
-        key_ptr: i32,
-        key_len: i32,
-        val_ptr: i32,
-        val_len: i32,
+        key: (i32, i32),
+        val: (i32, i32),
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
-        let Ok(s) = read_guest_utf8(mem, val_ptr, val_len, MAX_SESSION_VALUE_BYTES) else {
+        let max_val = MAX_SESSION_VALUE_BYTES.min(max_string_bytes);
+        let Ok(s) = read_guest_utf8(mem, val.0, val.1, max_val) else {
             return 0;
         };
         let owned = s.to_owned();
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            key,
             travel,
             ae_scripting::SessionValue::String(owned),
+            max_string_bytes,
         )
     }
 
@@ -611,28 +626,39 @@ impl HostStateBuffer {
     pub fn queue_scene_kv_bytes(
         &mut self,
         mem: &[u8],
-        key_ptr: i32,
-        key_len: i32,
-        val_ptr: i32,
-        val_len: i32,
+        key: (i32, i32),
+        val: (i32, i32),
         travel: bool,
+        max_string_bytes: usize,
     ) -> i32 {
-        let Ok(b) = read_guest_bytes(mem, val_ptr, val_len, MAX_SESSION_VALUE_BYTES) else {
+        let max_val = MAX_SESSION_VALUE_BYTES.min(max_string_bytes);
+        let Ok(b) = read_guest_bytes(mem, val.0, val.1, max_val) else {
             return 0;
         };
         let owned = b.to_vec();
         self.queue_kv_write(
             mem,
-            key_ptr,
-            key_len,
+            key,
             travel,
             ae_scripting::SessionValue::Bytes(owned),
+            max_string_bytes,
         )
     }
 
     /// Queues `SessionScriptCommand::SessionRemove`.
-    pub fn queue_session_remove(&mut self, mem: &[u8], key_ptr: i32, key_len: i32) -> i32 {
-        let Some(key) = read_clean_key(mem, key_ptr, key_len) else {
+    pub fn queue_session_remove(
+        &mut self,
+        mem: &[u8],
+        key_ptr: i32,
+        key_len: i32,
+        max_string_bytes: usize,
+    ) -> i32 {
+        let Some(key) = read_clean_key(
+            mem,
+            key_ptr,
+            key_len,
+            MAX_SESSION_KEY_LEN.min(max_string_bytes),
+        ) else {
             return 0;
         };
         let Some(cmd) = SceneScriptCommand::session_remove(&key) else {

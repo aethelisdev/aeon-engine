@@ -99,7 +99,12 @@ macro_rules! bind_aeon_sync_scene {
              -> Result<i32, $err_ty> {
                 let mem = $caller_mem(&mut caller)?;
                 let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                Ok(state.host.queue_session_remove(bytes, key_ptr, key_len))
+                Ok(state.host.queue_session_remove(
+                    bytes,
+                    key_ptr,
+                    key_len,
+                    state.limits.max_string_bytes,
+                ))
             },
         )
         .map_err(|e| e.to_string())?;
@@ -118,9 +123,14 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_bool(bytes, key_ptr, key_len, value != 0, travel))
+                    Ok(state.host.queue_scene_kv_bool(
+                        bytes,
+                        key_ptr,
+                        key_len,
+                        value != 0,
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -140,9 +150,14 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_int(bytes, key_ptr, key_len, value, travel))
+                    Ok(state.host.queue_scene_kv_int(
+                        bytes,
+                        key_ptr,
+                        key_len,
+                        value,
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -162,9 +177,14 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_float(bytes, key_ptr, key_len, value, travel))
+                    Ok(state.host.queue_scene_kv_float(
+                        bytes,
+                        key_ptr,
+                        key_len,
+                        value,
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -186,9 +206,14 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_vec3(bytes, key_ptr, key_len, [x, y, z], travel))
+                    Ok(state.host.queue_scene_kv_vec3(
+                        bytes,
+                        key_ptr,
+                        key_len,
+                        [x, y, z],
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -209,9 +234,13 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_string(bytes, key_ptr, key_len, val_ptr, val_len, travel))
+                    Ok(state.host.queue_scene_kv_string(
+                        bytes,
+                        (key_ptr, key_len),
+                        (val_ptr, val_len),
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;
@@ -232,9 +261,13 @@ macro_rules! bind_aeon_sync_scene {
                       -> Result<i32, $err_ty> {
                     let mem = $caller_mem(&mut caller)?;
                     let (bytes, state) = mem.data_and_store_mut(&mut caller);
-                    Ok(state
-                        .host
-                        .queue_scene_kv_bytes(bytes, key_ptr, key_len, val_ptr, val_len, travel))
+                    Ok(state.host.queue_scene_kv_bytes(
+                        bytes,
+                        (key_ptr, key_len),
+                        (val_ptr, val_len),
+                        travel,
+                        state.limits.max_string_bytes,
+                    ))
                 },
             )
             .map_err(|e| e.to_string())?;

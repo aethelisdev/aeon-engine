@@ -348,7 +348,9 @@ fn prepare_query_stage(
         HostWorldQuery::Ui(ui) => {
             prepare_ui_query(ui, guest_mem, staged_bytes, limits.max_string_bytes)
         }
-        HostWorldQuery::Scene(scene) => prepare_scene_query(scene, guest_mem, staged_bytes),
+        HostWorldQuery::Scene(scene) => {
+            prepare_scene_query(scene, guest_mem, staged_bytes, limits.max_string_bytes)
+        }
         other => PreparedQuery {
             relocated: other,
             write_back: StagedWriteBack::None,
