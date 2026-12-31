@@ -320,13 +320,14 @@ fn run_preload_worker(
     failed_assets.extend(shader_errs);
 
     progress.set(PreloadPhase::Ready, 0.90);
+    let environment = extract_scene_environment_from_records(&entities);
     let _ = tx.send(Ok(DecodedScenePayload {
         world_guid,
         is_2d,
         cell_size,
         is_partitioned,
         available_cells,
-        environment: SceneEnvironmentSettings::default(),
+        environment,
         entities,
         reused_models,
         reused_textures,
@@ -336,6 +337,28 @@ fn run_preload_worker(
         decoded_shaders,
         failed_assets,
     }));
+}
+
+/// Extracts an optional serialized [`SceneEnvironmentSettings`] component record from `entities`,
+/// falling back to [`SceneEnvironmentSettings::default()`] when absent or malformed.
+///
+/// Keeps `.aeworld` binary headers 100% backward-compatible while allowing per-scene atmosphere,
+/// lighting, fog, and gravity overrides.
+#[must_use]
+pub fn extract_scene_environment_from_records(
+    entities: &[ae_world::EntityRecord],
+) -> SceneEnvironmentSettings {
+    let env_hash = ae_world::component_type_hash("SceneEnvironmentSettings");
+    for rec in entities {
+        for comp in &rec.components {
+            if comp.type_hash == env_hash
+                && let Ok(env) = comp.decode_as::<SceneEnvironmentSettings>()
+            {
+                return env.sanitized();
+            }
+        }
+    }
+    SceneEnvironmentSettings::default()
 }
 
 /// Spawns a VFS-native background scene preload job on the global `rayon` pool.

@@ -5,7 +5,7 @@
 //! corrupt/traversal error handling.
 
 use super::*;
-use ae_plugin_api::EntityGuid;
+use ae_plugin_api::{EntityGuid, SceneEnvironmentSettings};
 use ae_world::{
     AssetKind, ComponentRecord, EntityRecord, PakBuilder, PakCodec, PakMemoryVfsProvider,
     PartitionCell, SCENE_ASSET_BINDING_TYPE, SceneAssetBinding, SpatialCellCoord, VfsProvider,
@@ -266,43 +266,28 @@ fn test_vfs_preload_cancellation_traversal_and_corrupt_archive_errors() {
     let normalized = super::worker::normalize_loaded_keys(&raw_loaded);
     assert!(!normalized.contains("../evil.png"));
     assert!(normalized.contains("assets/ok.png"));
+}
 
-    // Missing archive returns Err cleanly with Failed phase.
-    let missing = spawn_vfs_scene_preload(VfsScenePreloadRequest {
-        vfs: Arc::clone(&vfs),
-        world_virtual_path: "Worlds/DoesNotExist.aeworld".to_string(),
-        known_component_hashes: None,
-        already_loaded_models: HashSet::new(),
-        already_loaded_textures: HashSet::new(),
-        already_loaded_shaders: HashSet::new(),
-        cancel_flag: Arc::new(AtomicBool::new(false)),
-    });
-    assert!(wait_for_result(&missing).is_err());
-    assert_eq!(missing.progress().phase, PreloadPhase::Failed);
-
-    // Dropping a ScenePreloadHandle sets cancel_flag automatically.
-    let drop_flag = Arc::new(AtomicBool::new(false));
-    let (_tx, rx) = std::sync::mpsc::channel::<Result<DecodedScenePayload, String>>();
-    let disconnected = ScenePreloadHandle::new(
-        Arc::new(super::types::AtomicPreloadProgress::new()),
-        rx,
-        Arc::clone(&drop_flag),
+#[test]
+fn test_extract_scene_environment_from_records_roundtrip_and_fallback() {
+    assert_eq!(
+        super::worker::extract_scene_environment_from_records(&[]),
+        SceneEnvironmentSettings::default()
     );
-    drop(_tx);
-    assert!(
-        disconnected.try_take_result().is_some_and(|r| r.is_err()),
-        "disconnected worker channel must report Err instead of hanging"
+    let custom = SceneEnvironmentSettings {
+        exposure: 2.5,
+        fog_enabled: true,
+        fog_end: 250.0,
+        ..SceneEnvironmentSettings::default()
+    };
+    let mut rec = EntityRecord::new(EntityGuid::from_raw(55), None);
+    rec.components.push(
+        ComponentRecord::from_value("SceneEnvironmentSettings", 1, &custom).expect("encode env"),
     );
-    drop(disconnected);
-    assert!(drop_flag.load(std::sync::atomic::Ordering::Acquire));
-
-    // Malformed already_loaded keys must never spoof reuse deduplication.
-    let raw_loaded: HashSet<String> = ["../evil.png".to_string(), "./assets/ok.png".to_string()]
-        .into_iter()
-        .collect();
-    let normalized = super::worker::normalize_loaded_keys(&raw_loaded);
-    assert!(!normalized.contains("../evil.png"));
-    assert!(normalized.contains("assets/ok.png"));
+    let extracted = super::worker::extract_scene_environment_from_records(&[rec]);
+    assert_eq!(extracted.exposure, 2.5);
+    assert!(extracted.fog_enabled);
+    assert_eq!(extracted.fog_end, 250.0);
 }
 
 #[test]

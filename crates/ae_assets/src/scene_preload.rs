@@ -13,4 +13,4 @@ pub use types::{
     DecodedVfsShader, DecodedVfsTexture, MAX_PRELOAD_SHADER_BYTES, PreloadPhase, PreloadProgress,
     ScenePreloadHandle, VfsScenePreloadRequest,
 };
-pub use worker::spawn_vfs_scene_preload;
+pub use worker::{extract_scene_environment_from_records, spawn_vfs_scene_preload};

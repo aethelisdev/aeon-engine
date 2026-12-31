@@ -39,7 +39,8 @@ pub use scene_assets::{
 pub use scene_preload::{
     DecodedModelPayload, DecodedScenePayload, DecodedTexturePayload, DecodedVfsModel,
     DecodedVfsShader, DecodedVfsTexture, MAX_PRELOAD_SHADER_BYTES, PreloadPhase, PreloadProgress,
-    ScenePreloadHandle, VfsScenePreloadRequest, spawn_vfs_scene_preload,
+    ScenePreloadHandle, VfsScenePreloadRequest, extract_scene_environment_from_records,
+    spawn_vfs_scene_preload,
 };
 pub use sprite_outline::{
     SpriteOutlineConfig, build_sprite_outline_shape, extract_sprite_alpha_outlines,
