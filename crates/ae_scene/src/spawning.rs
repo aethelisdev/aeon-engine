@@ -87,9 +87,12 @@ pub fn resolve_unique_entity_name(world: &World, raw_base: &str) -> String {
 
 /// Spawns a 3D model entity into `world` with AABB bounds, auto-computed uniform scale,
 /// optional default texture, and skeletal animation playback when present.
+///
+/// Retains the attached model handle (and default texture handle, when present) in
+/// `asset_manager` so `Play -> Edit` transitions and additive unloads never evict live geometry.
 pub fn spawn_model_entity(
     world: &mut World,
-    asset_manager: &AssetManager,
+    asset_manager: &mut AssetManager,
     desc: ModelSpawnDesc<'_>,
 ) -> Entity {
     let (resolved_name, bbox, default_tex, axis_path) =
@@ -153,7 +156,9 @@ pub fn spawn_model_entity(
         },
     ));
 
+    asset_manager.retain_model(desc.model_id);
     if let Some(tex) = default_tex {
+        asset_manager.retain_texture(tex);
         let _ = world.insert_one(new_entity, SpriteId(tex));
     }
 
@@ -174,12 +179,14 @@ pub fn spawn_model_entity(
 /// Spawns a textured sprite entity into `world` at the coordinates specified in `desc`.
 ///
 /// Attaches both [`SpriteId`] (3D textured quad extraction) and [`ae_2d::components::SpriteRenderer`]
-/// (2D orthographic sprite batching and shared tint/UV state) alongside an aspect-matched unit-height scale.
+/// (2D orthographic sprite batching and shared tint/UV state) alongside an aspect-matched unit-height scale,
+/// and retains `desc.texture_id` in `asset_manager` so `Play -> Edit` cycles keep the texture resident.
 pub fn spawn_sprite_entity(
     world: &mut World,
-    asset_manager: &AssetManager,
+    asset_manager: &mut AssetManager,
     desc: SpriteSpawnDesc,
 ) -> Entity {
+    asset_manager.retain_texture(desc.texture_id);
     let (resolved_name, aspect_scale_x) = asset_manager.textures.get(desc.texture_id).map_or_else(
         || ("Sprite".to_string(), 1.0_f32),
         |t| {

@@ -32,3 +32,6 @@ postcard = { workspace = true }
 lz4_flex = { workspace = true }
 rayon = "1.12.0"
 log = "0.4.33"
+
+[dev-dependencies]
+wgpu = { workspace = true }

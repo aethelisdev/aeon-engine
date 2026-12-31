@@ -74,7 +74,9 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
         .clear_world_dirty_flags(&mut engine.core.world);
     engine.runtime_ui_pass.reset_for_mode_transition();
 
-    // Release Play-mode entity GPU refcounts before restoring Edit snapshots.
+    // Guard against premature eviction of Edit-mode assets while tearing down Play entities
+    // before `restore_scene` + `retain_world_entities` runs.
+    engine.render.asset_manager.begin_preload_guard();
     let _ = ae_scene::despawn_scene_entities(
         &mut engine.core.world,
         &mut engine.render.asset_manager,
@@ -126,6 +128,7 @@ pub(crate) fn exit_play_mode(engine: &mut EditorSession) {
     engine
         .play_session_pins
         .release_all(&mut engine.render.asset_manager);
+    let _ = engine.render.asset_manager.end_preload_guard();
     engine.scripting.script_cursor_lock_override = None;
 }
 

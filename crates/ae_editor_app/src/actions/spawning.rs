@@ -17,7 +17,7 @@ use std::path::Path;
 pub fn handle_spawn_model_at(engine: &mut EditorSession, mid: AssetHandle, pos: [f32; 3]) {
     let entity = spawn_model_entity(
         &mut engine.core.world,
-        &engine.render.asset_manager,
+        &mut engine.render.asset_manager,
         ModelSpawnDesc {
             model_id: mid,
             name_override: None,
@@ -33,7 +33,7 @@ pub fn handle_spawn_model_at(engine: &mut EditorSession, mid: AssetHandle, pos: 
 pub fn handle_spawn_sprite_at(engine: &mut EditorSession, tid: AssetHandle, pos: [f32; 3]) {
     let entity = spawn_sprite_entity(
         &mut engine.core.world,
-        &engine.render.asset_manager,
+        &mut engine.render.asset_manager,
         SpriteSpawnDesc {
             texture_id: tid,
             name_override: None,
