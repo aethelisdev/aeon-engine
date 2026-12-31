@@ -142,26 +142,16 @@ fn populate_widget_snapshots(world: &World, runtime: &UiRuntimeState, cache: &mu
         }
     }
 
-    let mut registered_types = runtime.widget_registry.registered_types();
-    registered_types.sort_by_key(|&name| (name != "UiPanel", name));
-
     for (entity, elem) in world.query::<(Entity, &UiElement)>().iter() {
         let bits = entity.to_bits().get();
         cache.push_widget_prop_unsorted(bits, "visible", UiScriptValue::Bool(elem.visible));
-        for &widget_type in &registered_types {
-            if let Ok(descriptors) = runtime.widget_registry.list_props(widget_type) {
-                for desc in descriptors {
-                    if let Ok(val) =
-                        runtime
-                            .widget_registry
-                            .get_prop(world, entity, widget_type, desc.name)
-                        && let Some(sv) = ui_prop_to_script(&val)
-                    {
-                        cache.push_widget_prop_unsorted(bits, desc.name, sv);
-                    }
+        runtime
+            .widget_registry
+            .for_each_attached_prop(world, entity, |prop_name, val| {
+                if let Some(sv) = ui_prop_to_script(&val) {
+                    cache.push_widget_prop_unsorted(bits, prop_name, sv);
                 }
-            }
-        }
+            });
     }
 }
 

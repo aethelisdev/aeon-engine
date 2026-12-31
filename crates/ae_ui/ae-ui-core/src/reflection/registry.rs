@@ -37,6 +37,7 @@ pub struct UiWidgetRegistration {
     pub schema_version: u32,
     /// Reflected static property descriptors exposed by `W`.
     pub descriptors: &'static [UiPropertyDescriptor],
+    has_fn: fn(&World, Entity) -> bool,
     semantics_fn: fn(&World, &UiWidgetContext<'_>) -> Result<UiSemantics, UiReflectionError>,
     apply_style_fn: fn(&mut World, Entity, &UiResolvedWidgetStyle) -> Result<(), UiReflectionError>,
     get_prop_fn: fn(&World, Entity, &str) -> Result<UiPropertyValue, UiReflectionError>,
@@ -84,6 +85,7 @@ impl UiWidgetRegistration {
             type_id: TypeId::of::<W>(),
             schema_version: schema_version.max(1),
             descriptors: A::list_descriptors(),
+            has_fn: world_has::<W>,
             semantics_fn: world_semantics::<W, A>,
             apply_style_fn: world_apply_style::<W, A>,
             get_prop_fn: world_get_prop::<W, A>,
@@ -194,6 +196,45 @@ impl UiWidgetRegistry {
         self.by_name.keys().copied().collect()
     }
 
+    /// Returns `true` when `widget_type` is registered and currently attached to `entity`.
+    #[must_use]
+    pub fn has_widget(&self, world: &World, entity: Entity, widget_type: &str) -> bool {
+        self.by_name
+            .get(widget_type)
+            .is_some_and(|reg| (reg.has_fn)(world, entity))
+    }
+
+    /// Visits every property of every registered widget component attached to `entity` without
+    /// allocating type lists or calling getters for absent components.
+    ///
+    /// Visits `"UiPanel"` first so specialized widget properties consistently take precedence.
+    pub fn for_each_attached_prop(
+        &self,
+        world: &World,
+        entity: Entity,
+        mut on_prop: impl FnMut(&'static str, UiPropertyValue),
+    ) {
+        if let Some(panel_reg) = self.by_name.get("UiPanel")
+            && (panel_reg.has_fn)(world, entity)
+        {
+            for desc in panel_reg.descriptors {
+                if let Ok(val) = (panel_reg.get_prop_fn)(world, entity, desc.name) {
+                    on_prop(desc.name, val);
+                }
+            }
+        }
+        for (&name, reg) in &self.by_name {
+            if name == "UiPanel" || !(reg.has_fn)(world, entity) {
+                continue;
+            }
+            for desc in reg.descriptors {
+                if let Ok(val) = (reg.get_prop_fn)(world, entity, desc.name) {
+                    on_prop(desc.name, val);
+                }
+            }
+        }
+    }
+
     /// Lists reflected property descriptors for `widget_type` without instantiating an entity.
     pub fn list_props(
         &self,
@@ -281,6 +322,10 @@ impl UiWidgetRegistry {
                 widget: widget_type.to_string(),
             })
     }
+}
+
+fn world_has<W: Component>(world: &World, entity: Entity) -> bool {
+    world.has::<W>(entity)
 }
 
 fn world_ensure_default<W: Component + Default>(world: &mut World, entity: Entity) -> bool {
@@ -389,4 +434,166 @@ fn world_restore_state<W: Component + DeserializeOwned, A: UiWidgetAdapter<W>>(
             entity,
             widget: A::static_type_name(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::{UiSemanticRole, UiWidgetAdapter, UiWidgetContext};
+    use crate::reflection::{UiPropertyDescriptor, UiPropertyKind, UiPropertyMetadata};
+    use serde::{Deserialize, Serialize};
+
+    const PANEL_PROPS: &[UiPropertyDescriptor] = &[UiPropertyDescriptor {
+        name: "shared",
+        kind: UiPropertyKind::Float,
+        metadata: UiPropertyMetadata {
+            display_name: "Shared",
+            category: "General",
+            read_only: false,
+            range: None,
+            step: None,
+            enum_variants: &[],
+            dirty_flags: ae_plugin_api::UiDirtyFlags::clean(),
+            dirty_reason: crate::dirty::DirtyReason::StyleChanged,
+        },
+    }];
+
+    const BADGE_PROPS: &[UiPropertyDescriptor] = &[UiPropertyDescriptor {
+        name: "shared",
+        kind: UiPropertyKind::Int,
+        metadata: UiPropertyMetadata {
+            display_name: "Shared",
+            category: "General",
+            read_only: false,
+            range: None,
+            step: None,
+            enum_variants: &[],
+            dirty_flags: ae_plugin_api::UiDirtyFlags::clean(),
+            dirty_reason: crate::dirty::DirtyReason::StyleChanged,
+        },
+    }];
+
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    struct PanelStub {
+        alpha: f32,
+    }
+
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    struct BadgeStub {
+        count: i64,
+    }
+
+    struct PanelAdapter;
+    impl UiWidgetAdapter<PanelStub> for PanelAdapter {
+        fn static_type_name() -> &'static str {
+            "UiPanel"
+        }
+        fn list_descriptors() -> &'static [UiPropertyDescriptor] {
+            PANEL_PROPS
+        }
+        fn get_prop(
+            widget: &PanelStub,
+            prop_name: &str,
+        ) -> Result<UiPropertyValue, UiReflectionError> {
+            match prop_name {
+                "shared" => Ok(UiPropertyValue::Float(widget.alpha)),
+                _ => Err(UiReflectionError::UnknownProperty {
+                    widget: "UiPanel",
+                    property: prop_name.to_string(),
+                }),
+            }
+        }
+        fn set_prop(
+            widget: &mut PanelStub,
+            prop_name: &str,
+            value: UiPropertyValue,
+        ) -> Result<UiPropWriteOutcome, UiReflectionError> {
+            match (prop_name, value) {
+                ("shared", UiPropertyValue::Float(v)) => {
+                    widget.alpha = v;
+                    Ok(UiPropWriteOutcome::Unchanged)
+                }
+                _ => Err(UiReflectionError::UnknownProperty {
+                    widget: "UiPanel",
+                    property: prop_name.to_string(),
+                }),
+            }
+        }
+        fn apply_style(_widget: &mut PanelStub, _resolved: &UiResolvedWidgetStyle) {}
+        fn semantics(_widget: &PanelStub, _ctx: &UiWidgetContext<'_>) -> UiSemantics {
+            UiSemantics::new(UiSemanticRole::Container)
+        }
+    }
+
+    struct BadgeAdapter;
+    impl UiWidgetAdapter<BadgeStub> for BadgeAdapter {
+        fn static_type_name() -> &'static str {
+            "UiBadge"
+        }
+        fn list_descriptors() -> &'static [UiPropertyDescriptor] {
+            BADGE_PROPS
+        }
+        fn get_prop(
+            widget: &BadgeStub,
+            prop_name: &str,
+        ) -> Result<UiPropertyValue, UiReflectionError> {
+            match prop_name {
+                "shared" => Ok(UiPropertyValue::Int(widget.count)),
+                _ => Err(UiReflectionError::UnknownProperty {
+                    widget: "UiBadge",
+                    property: prop_name.to_string(),
+                }),
+            }
+        }
+        fn set_prop(
+            widget: &mut BadgeStub,
+            prop_name: &str,
+            value: UiPropertyValue,
+        ) -> Result<UiPropWriteOutcome, UiReflectionError> {
+            match (prop_name, value) {
+                ("shared", UiPropertyValue::Int(v)) => {
+                    widget.count = v;
+                    Ok(UiPropWriteOutcome::Unchanged)
+                }
+                _ => Err(UiReflectionError::UnknownProperty {
+                    widget: "UiBadge",
+                    property: prop_name.to_string(),
+                }),
+            }
+        }
+        fn apply_style(_widget: &mut BadgeStub, _resolved: &UiResolvedWidgetStyle) {}
+        fn semantics(_widget: &BadgeStub, _ctx: &UiWidgetContext<'_>) -> UiSemantics {
+            UiSemantics::new(UiSemanticRole::Label)
+        }
+    }
+
+    #[test]
+    fn has_widget_and_for_each_attached_prop_skip_absent_types_and_order_panel_first() {
+        let mut reg = UiWidgetRegistry::new();
+        reg.register_adapter::<PanelStub, PanelAdapter>(1);
+        reg.register_adapter::<BadgeStub, BadgeAdapter>(1);
+
+        let mut world = World::new();
+        let both = world.spawn((PanelStub { alpha: 0.5 }, BadgeStub { count: 7 }));
+        let empty = world.spawn(());
+
+        assert!(reg.has_widget(&world, both, "UiPanel"));
+        assert!(reg.has_widget(&world, both, "UiBadge"));
+        assert!(!reg.has_widget(&world, both, "UnknownWidget"));
+        assert!(!reg.has_widget(&world, empty, "UiPanel"));
+
+        let mut visited = Vec::new();
+        reg.for_each_attached_prop(&world, both, |name, val| visited.push((name, val)));
+        assert_eq!(
+            visited,
+            vec![
+                ("shared", UiPropertyValue::Float(0.5)),
+                ("shared", UiPropertyValue::Int(7)),
+            ]
+        );
+
+        let mut empty_visited = Vec::new();
+        reg.for_each_attached_prop(&world, empty, |name, val| empty_visited.push((name, val)));
+        assert!(empty_visited.is_empty());
+    }
 }
