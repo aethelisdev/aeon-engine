@@ -9,6 +9,7 @@ pub mod coordinator;
 pub mod dispatch;
 pub mod inspect;
 pub mod parallel;
+pub mod scene_lifecycle;
 pub mod state;
 
 pub use coordinator::ScriptManager;

@@ -224,6 +224,22 @@ impl HostScheduler {
         self.subscriptions.remove(&(entity_bits, attachment_id));
     }
 
+    /// Prunes timers and signal subscriptions belonging to any entity for which `is_alive`
+    /// returns `false`, returning the total number of removed timer and subscription entries.
+    ///
+    /// Preserves all timers and subscriptions owned by surviving (e.g. persistent) entities.
+    pub fn prune_dead_entities(&mut self, mut is_alive: impl FnMut(u64) -> bool) -> usize {
+        let before_timers = self.timers.len();
+        self.timers.retain(|t| is_alive(t.entity_bits));
+        let removed_timers = before_timers - self.timers.len();
+
+        let before_subs = self.subscriptions.len();
+        self.subscriptions.retain(|&(bits, _), _| is_alive(bits));
+        let removed_subs = before_subs - self.subscriptions.len();
+
+        removed_timers + removed_subs
+    }
+
     /// Returns a read-only view of all active host timers (useful for diagnostics and tests).
     #[must_use]
     pub fn active_timers(&self) -> &[HostTimer] {

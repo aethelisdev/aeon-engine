@@ -9,6 +9,7 @@ pub mod commands;
 pub mod line;
 pub mod physics_2d;
 pub mod read_queries;
+pub mod scene;
 pub(crate) mod sorted_table;
 pub mod sprite;
 pub mod ui;
@@ -43,6 +44,14 @@ pub use physics_2d::{
     pack_dynamic_joint_token, resolve_body_snapshot, resolve_collider_enabled,
     resolve_collider_offset, resolve_collider_size, resolve_collider_snapshot,
     resolve_gravity_scale, resolve_joint_alive,
+};
+pub use scene::{
+    EntityAwakeEvent, EntityDestroyEvent, MAX_SCENE_PATH_LEN, MAX_SESSION_BYTES,
+    MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES, MAX_SESSION_VALUE_BYTES,
+    SceneErrorCode, SceneLoadRequest, SceneOpSnapshot, SceneOpState, SceneReadCache,
+    SceneScriptCommand, SceneScriptEvent, SceneSummary, SceneTargetRef, SessionStore, SessionValue,
+    SessionValueRef, sanitize_scene_alias, sanitize_scene_load_request, sanitize_scene_path,
+    sanitize_scene_target, sanitize_session_key, sanitize_session_value,
 };
 pub use sprite::{
     ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON, SpriteEntityShadow,

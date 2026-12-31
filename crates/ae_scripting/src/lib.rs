@@ -18,6 +18,8 @@ pub mod types;
 #[cfg(test)]
 mod animator_tests;
 #[cfg(test)]
+mod scene_tests;
+#[cfg(test)]
 mod tests;
 
 pub use ae_plugin_api::MIN_COLLIDER_EXTENT_2D;
@@ -31,16 +33,20 @@ pub use host_bridge::{
     AnimatorScriptAction, AnimatorScriptCommand, AnimatorScriptEvent, AnimatorStateDurationSource,
     AnimatorStatePhase, AnimatorStateTimingSnapshot, AnimatorSymbolAction, AnimatorWriteShadow,
     AudioReadCache, AudioScriptCommand, AudioWriteShadow, DynamicJointKind2D,
-    DynamicJointScriptSpec2D, EntityAnimatorSnapshot, LayerAnimatorStateSnapshot, LineEntityShadow,
-    LineReadCache, LineScriptCommand, LineSnapshot, LineWriteShadow, MAX_DYNAMIC_JOINT_EPOCH,
-    MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ, MAX_LINE_POINTS_PER_CALL,
-    MAX_RECYCLED_LINE_POINT_BUFFERS, MAX_UI_FOCUS_PLAYERS, Physics2DBodyShadow,
-    Physics2DBodySnapshot, Physics2DColliderShadow, Physics2DColliderSnapshot, Physics2DOverlapHit,
-    Physics2DQueryBackend, Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache,
-    Physics2DScriptCommand, Physics2DWriteShadow, PlayerLookupCache, QUERY_ALL, QUERY_SENSORS_ONLY,
-    QUERY_SOLIDS_ONLY, QueuedAnimatorCommand, ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB,
-    SPRITE_UV_DEGENERATE_EPSILON, ScriptCommand, ScriptDirectOutput, ScriptHostContext,
-    ScriptHostOutput, ScriptReadView, SpriteEntityShadow, SpriteReadCache, SpriteScriptCommand,
+    DynamicJointScriptSpec2D, EntityAnimatorSnapshot, EntityAwakeEvent, EntityDestroyEvent,
+    LayerAnimatorStateSnapshot, LineEntityShadow, LineReadCache, LineScriptCommand, LineSnapshot,
+    LineWriteShadow, MAX_DYNAMIC_JOINT_EPOCH, MAX_DYNAMIC_JOINT_LANE, MAX_DYNAMIC_JOINT_SEQ,
+    MAX_LINE_POINTS_PER_CALL, MAX_RECYCLED_LINE_POINT_BUFFERS, MAX_SCENE_PATH_LEN,
+    MAX_SESSION_BYTES, MAX_SESSION_KEY_LEN, MAX_SESSION_KEYS, MAX_SESSION_STORE_BYTES,
+    MAX_SESSION_VALUE_BYTES, MAX_UI_FOCUS_PLAYERS, Physics2DBodyShadow, Physics2DBodySnapshot,
+    Physics2DColliderShadow, Physics2DColliderSnapshot, Physics2DOverlapHit, Physics2DQueryBackend,
+    Physics2DQueryFilter, Physics2DRayHit, Physics2DReadCache, Physics2DScriptCommand,
+    Physics2DWriteShadow, PlayerLookupCache, QUERY_ALL, QUERY_SENSORS_ONLY, QUERY_SOLIDS_ONLY,
+    QueuedAnimatorCommand, ResolvedSpriteTexture, SPRITE_MAX_HDR_RGB, SPRITE_UV_DEGENERATE_EPSILON,
+    SceneErrorCode, SceneLoadRequest, SceneOpSnapshot, SceneOpState, SceneReadCache,
+    SceneScriptCommand, SceneScriptEvent, SceneSummary, SceneTargetRef, ScriptCommand,
+    ScriptDirectOutput, ScriptHostContext, ScriptHostOutput, ScriptReadView, SessionStore,
+    SessionValue, SessionValueRef, SpriteEntityShadow, SpriteReadCache, SpriteScriptCommand,
     SpriteSnapshot, SpriteTextureResolver, SpriteWriteShadow, UiReadCache, UiScriptCommand,
     UiScriptDragKind, UiScriptEvent, UiScriptLayerKind, UiScriptPropKind, UiScriptValue,
     UiVirtualListSnapshot, UiWriteShadow, allocate_dynamic_joint_token, animator_name_hash,
@@ -55,9 +61,11 @@ pub use host_bridge::{
     resolve_ui_vm_prop_ref, resolve_ui_widget_prop, resolve_ui_widget_prop_ref,
     sanitize_audio_pitch, sanitize_audio_volume, sanitize_line_emissive, sanitize_line_point,
     sanitize_line_points_2d, sanitize_line_points_3d, sanitize_line_tolerance,
-    sanitize_line_uv_scroll, sanitize_line_width, sanitize_sprite_tint, sanitize_ui_color,
-    validate_line_points_2d, validate_line_points_3d, validate_sprite_draw_mode,
-    validate_sprite_size, validate_sprite_uv_rect,
+    sanitize_line_uv_scroll, sanitize_line_width, sanitize_scene_alias,
+    sanitize_scene_load_request, sanitize_scene_path, sanitize_scene_target, sanitize_session_key,
+    sanitize_session_value, sanitize_sprite_tint, sanitize_ui_color, validate_line_points_2d,
+    validate_line_points_3d, validate_sprite_draw_mode, validate_sprite_size,
+    validate_sprite_uv_rect,
 };
 pub use manager::{
     EntityScriptAttachmentSnapshot, ScriptHostRuntime, ScriptManager, ScriptTickInputs,
