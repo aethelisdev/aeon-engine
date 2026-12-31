@@ -287,6 +287,14 @@ impl SceneRuntimeManager {
         &self.last_snapshot
     }
 
+    /// Returns the monotonic revision incremented whenever [`Self::last_snapshot`] changes
+    /// (including `SetActiveScene` updates that do not spawn or despawn scenes).
+    #[inline]
+    #[must_use]
+    pub const fn snapshot_revision(&self) -> u64 {
+        self.snapshot_revision
+    }
+
     /// Resolves a [`SceneTarget`] against the manifest or falls back to sanitized VFS path lookup.
     pub fn resolve_target(&self, target: &SceneTarget) -> Result<(String, String), SceneErrorCode> {
         if let Some(ref manifest) = self.manifest {
