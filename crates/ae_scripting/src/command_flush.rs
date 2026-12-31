@@ -340,10 +340,25 @@ fn apply_component_and_platform_command(
             report.world_mutated = true;
         }
         ScriptCommand::SetUiProgress { entity, value } if ctx.world.contains(entity) => {
-            let _ = ctx
+            let updated_bar = ctx
                 .world
-                .mutate::<UiProgressBar, _>(entity, |bar| bar.value = value);
-            report.world_mutated = true;
+                .mutate::<UiProgressBar, _>(entity, |bar| bar.value = value)
+                .is_ok();
+            let updated_slider = !updated_bar
+                && ctx
+                    .world
+                    .mutate::<ae_plugin_api::UiSlider, _>(entity, |slider| {
+                        let frac = if value.is_finite() {
+                            value.clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        slider.value = slider.min + (slider.max - slider.min) * frac;
+                    })
+                    .is_ok();
+            if updated_bar || updated_slider {
+                report.world_mutated = true;
+            }
         }
         ScriptCommand::PlayAudio {
             clip_sym,
