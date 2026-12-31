@@ -9,67 +9,9 @@ use ae_ecs::Entity;
 use ae_plugin_api::{
     EntityGuid, PersistPolicy, SceneEnvironmentSettings, SceneHandle, SceneLoadMode, SceneOpId,
 };
+pub use ae_scripting::{SceneErrorCode, SceneOpState, SceneSummary as SceneSummarySnapshot};
 use ae_world::SceneTarget;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// Lifecycle state of an asynchronous or synchronous scene operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SceneOpState {
-    /// Queued and awaiting execution at the next end-of-frame flush boundary.
-    Pending,
-    /// Decoding `.aeworld` and missing assets on background `rayon` workers (`0.00..0.90`).
-    Preloading,
-    /// Background decode finished and `StagingAssetPins` are acquired (`0.90`).
-    ReadyToActivate,
-    /// Uploading buffers/textures and compiling sliced shaders on the main thread (`0.90..0.98`).
-    UploadingGpu,
-    /// Executing canonical teardown, dimension/env sync, spawn, and lifecycle hooks (`0.98..1.00`).
-    Activating,
-    /// Scene load or unload completed cleanly (`1.00`).
-    Completed,
-    /// Preempted by `last-Single-wins`, explicit `CancelOp`, or unload-during-preload.
-    Cancelled,
-    /// Terminated with a typed error without tearing down the live scene.
-    Failed(SceneErrorCode),
-}
-
-impl SceneOpState {
-    /// Returns `true` if the operation is still active (not `Completed`, `Cancelled`, or `Failed`).
-    #[inline]
-    #[must_use]
-    pub const fn is_active(self) -> bool {
-        matches!(
-            self,
-            Self::Pending
-                | Self::Preloading
-                | Self::ReadyToActivate
-                | Self::UploadingGpu
-                | Self::Activating
-        )
-    }
-}
-
-/// Typed failure codes surfaced by scene resolution, validation, unloading, and session quotas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SceneErrorCode {
-    /// Requested alias, build index, or VFS archive was not found.
-    NotFound,
-    /// Target path failed traversal or extension validation.
-    InvalidPath,
-    /// Archive failed header, CRC32, entity limit, or binary decode checks.
-    DecodeFailed,
-    /// Scene domain (`is_2d`) conflicted with an explicit dimension expectation.
-    DimensionMismatch,
-    /// Attempted to unload the final remaining loaded scene.
-    CannotUnloadLastScene,
-    /// Referenced [`SceneHandle`] is invalid or not currently loaded.
-    SceneNotLoaded,
-    /// Operation was cancelled prior to activation.
-    Cancelled,
-    /// `SessionStore` or `travel_params` exceeded configured key or byte quotas.
-    QuotaExceeded,
-}
 
 /// Authoritative metadata snapshot tracked for each currently loaded scene.
 #[derive(Debug, Clone, PartialEq)]
@@ -228,6 +170,69 @@ impl SceneCommand {
                 | Self::SetTravelParam { .. }
         )
     }
+
+    /// Converts a script-originated [`ae_scripting::SceneScriptCommand`] into a host
+    /// [`SceneCommand`], rejecting invalid entity bit patterns (`0` or malformed).
+    #[must_use]
+    pub fn from_script_command(cmd: ae_scripting::SceneScriptCommand) -> Option<Self> {
+        use ae_scripting::SceneScriptCommand as Src;
+        Some(match cmd {
+            Src::Load {
+                op_id,
+                target,
+                mode,
+                async_preload,
+                allow_activation,
+                use_transition_scene,
+            } => Self::Load {
+                op_id,
+                target,
+                mode,
+                async_preload,
+                allow_activation,
+                use_transition_scene,
+            },
+            Src::Reload {
+                op_id,
+                async_preload,
+                allow_activation,
+            } => Self::Reload {
+                op_id,
+                async_preload,
+                allow_activation,
+            },
+            Src::Unload {
+                op_id,
+                scene_handle,
+            } => Self::Unload {
+                op_id,
+                scene_handle,
+            },
+            Src::SetActiveScene { scene_handle } => Self::SetActiveScene { scene_handle },
+            Src::SetAllowActivation { op_id, allow } => Self::SetAllowActivation { op_id, allow },
+            Src::CancelOp { op_id } => Self::CancelOp { op_id },
+            Src::SetPersistAcrossScenes {
+                entity_bits,
+                persist,
+                policy,
+            } => Self::SetPersistAcrossScenes {
+                entity: Entity::from_bits(entity_bits)?,
+                persist,
+                policy,
+            },
+            Src::MoveEntityToScene {
+                entity_bits,
+                target_scene,
+            } => Self::MoveEntityToScene {
+                entity: Entity::from_bits(entity_bits)?,
+                target_scene,
+            },
+            Src::SessionSet { key, value } => Self::SessionSet { key, value },
+            Src::SessionRemove { key } => Self::SessionRemove { key },
+            Src::SessionClear => Self::SessionClear,
+            Src::SetTravelParam { key, value } => Self::SetTravelParam { key, value },
+        })
+    }
 }
 
 /// Canonical ordered lifecycle notifications emitted during [`super::executor::flush_scene_transitions`].
@@ -290,23 +295,6 @@ pub enum SceneLifecycleEvent {
         /// Typed error discriminator.
         error_code: SceneErrorCode,
     },
-}
-
-/// Compact read-only summary of one loaded scene mirrored inside [`SceneReadSnapshot`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SceneSummarySnapshot {
-    /// Runtime handle.
-    pub handle: SceneHandle,
-    /// Display name.
-    pub name: String,
-    /// Sanitized VFS-relative path.
-    pub path: String,
-    /// `true` for 2D scenes.
-    pub is_2d: bool,
-    /// `true` when active.
-    pub is_active: bool,
-    /// Non-persistent entity count.
-    pub entity_count: usize,
 }
 
 /// Read-only snapshot synchronized at Intermediate Gate 2 (before `on_awake`/`on_scene_loaded`/

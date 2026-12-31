@@ -18,7 +18,6 @@ use ae_renderer::asset::AssetManager;
 use ae_scene::{RuntimeStreamingManager, StagedGpuUploadQueue, StagingAssetPins};
 use ae_world::{ProjectSceneManifest, SceneTarget, VfsProvider, sanitize_virtual_path};
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::path::Path;
 use std::sync::Arc;
 
 /// Active asynchronous preload, staging pin set, and sliced GPU upload queue for one [`SceneOpId`].
@@ -399,6 +398,31 @@ impl SceneRuntimeManager {
         };
     }
 
+    /// Mirrors the latest [`Self::last_snapshot`] into the scripting [`ae_scripting::SceneReadCache`]
+    /// while preserving its lock-free monotonic operation ID counter floor.
+    pub fn sync_to_read_cache(&self, cache: &mut ae_scripting::SceneReadCache) {
+        let snap = &self.last_snapshot;
+        cache.set_active_scene(
+            snap.active_scene,
+            snap.active_name.as_str(),
+            snap.active_path.as_str(),
+        );
+        cache.replace_loaded_scenes(snap.loaded_scenes.clone());
+        cache.replace_ops(snap.ops.values().map(|rec| ae_scripting::SceneOpSnapshot {
+            op_id: rec.op_id,
+            state: rec.state,
+            progress: rec.progress,
+            allow_activation: rec.allow_activation,
+            error_code: rec.error_code,
+            target_path: rec.target_path.clone(),
+            scene_handle: rec.scene_handle,
+        }));
+        cache.replace_session_maps(
+            snap.session_entries.clone(),
+            snap.active_travel_params.clone(),
+        );
+    }
+
     /// Clears all runtime scene state and releases any in-flight preload guards/pins on mode reset.
     pub fn reset(&mut self, assets: &mut AssetManager) {
         let job_ids: Vec<SceneOpId> = self.in_flight_jobs.keys().copied().collect();
@@ -421,15 +445,9 @@ impl SceneRuntimeManager {
 }
 
 pub(super) fn display_name_from_path(path: &str) -> String {
-    let p = Path::new(path);
-    match p.file_stem().and_then(|s| s.to_str()) {
-        Some(stem) if stem.eq_ignore_ascii_case("world") => p
-            .parent()
-            .and_then(|parent| parent.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or(stem)
-            .to_string(),
-        Some(stem) if !stem.is_empty() => stem.to_string(),
-        _ => "Untitled".to_string(),
+    if path.trim().is_empty() {
+        "Untitled".to_string()
+    } else {
+        ae_world::derive_scene_name_from_path(path)
     }
 }
