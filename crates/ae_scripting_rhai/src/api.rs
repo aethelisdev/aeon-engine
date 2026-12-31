@@ -4,6 +4,7 @@
 //! Modular Aeon engine API bindings exposed cleanly onto shared `rhai::Engine` instances.
 
 mod animator;
+mod feel;
 mod gameplay;
 mod helpers;
 mod input_names;
@@ -25,6 +26,7 @@ pub fn register_aeon_api(engine: &mut Engine) {
     types_reg::register_types(engine);
     transforms::register_transforms(engine);
     gameplay::register_gameplay(engine);
+    feel::register_feel(engine);
     animator::register_animator(engine);
     physics_2d::register_physics_2d(engine);
     physics_2d_ext::register_physics_2d_ext(engine);

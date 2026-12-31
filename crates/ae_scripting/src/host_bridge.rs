@@ -6,6 +6,7 @@
 pub mod animator;
 pub mod audio;
 pub mod commands;
+pub mod feel;
 pub mod line;
 pub mod physics_2d;
 pub mod read_queries;
@@ -28,6 +29,9 @@ pub use audio::{
     resolve_audio_channel_playing, sanitize_audio_pitch, sanitize_audio_volume,
 };
 pub use commands::{PlayerLookupCache, ScriptCommand, ScriptPropertyLookup, ScriptReadView};
+pub use feel::{
+    FeelReadCache, FeelScriptCommand, sanitize_camera_shake, sanitize_hitstop, sanitize_time_scale,
+};
 pub use line::{
     LineEntityShadow, LineReadCache, LineScriptCommand, LineSnapshot, LineWriteShadow,
     MAX_LINE_POINTS_PER_CALL, MAX_RECYCLED_LINE_POINT_BUFFERS, resolve_line_snapshot,

@@ -124,6 +124,8 @@ pub enum RhaiHostQuery {
     Ui(RhaiUiQuery),
     /// Routes query or `op_id`-allocating transition request onto [`RhaiSceneQuery`].
     Scene(RhaiSceneQuery),
+    /// Reads the current effective simulation `time_scale` from [`ae_scripting::FeelReadCache`].
+    GetTimeScale,
 }
 
 /// Typed host response returned synchronously over the scoped query channel.

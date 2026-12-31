@@ -202,6 +202,13 @@ impl SimulationHost {
         render: &mut RenderHost,
         params: &PlayFrameParams<'_>,
     ) {
+        let prev_shake = self.camera_shake.last_offset();
+        if prev_shake[0] != 0.0 || prev_shake[1] != 0.0 {
+            render.camera.position.x -= prev_shake[0];
+            render.camera.position.y -= prev_shake[1];
+            render.camera.target.x -= prev_shake[0];
+            render.camera.target.y -= prev_shake[1];
+        }
         update_play_camera(
             &mut core.world,
             &mut render.camera,
@@ -212,6 +219,13 @@ impl SimulationHost {
             },
             core.time.delta_time,
         );
+        let next_shake = self.camera_shake.step_and_offset(core.time.raw_delta_time);
+        if next_shake[0] != 0.0 || next_shake[1] != 0.0 {
+            render.camera.position.x += next_shake[0];
+            render.camera.position.y += next_shake[1];
+            render.camera.target.x += next_shake[0];
+            render.camera.target.y += next_shake[1];
+        }
 
         if !render.is_2d() {
             render.ensure_spatial_grid().sync(&core.world);
@@ -310,6 +324,11 @@ impl SimulationHost {
             );
             self.line_bridge
                 .begin_script_scope(&core.world, self.script_manager.extensions_mut());
+            self.script_manager
+                .extensions_mut()
+                .insert(ae_scripting::FeelReadCache {
+                    time_scale: core.time.effective_time_scale(),
+                });
             #[cfg(all(feature = "scripting", feature = "ui"))]
             self.ui_bridge.begin_script_scope(
                 &core.world,
@@ -417,6 +436,31 @@ impl SimulationHost {
                 &mut render.asset_manager,
                 &render.camera,
             );
+            for feel_cmd in self
+                .script_manager
+                .drain_extension_commands::<ae_scripting::FeelScriptCommand>()
+            {
+                match feel_cmd {
+                    ae_scripting::FeelScriptCommand::SetTimeScale(sc) => {
+                        let _ = core.time.set_time_scale(sc);
+                    }
+                    ae_scripting::FeelScriptCommand::TriggerHitstop {
+                        duration_secs,
+                        scale,
+                    } => {
+                        let _ = core.time.trigger_hitstop(duration_secs, scale);
+                    }
+                    ae_scripting::FeelScriptCommand::CameraShake {
+                        intensity,
+                        duration_secs,
+                        dir,
+                    } => {
+                        let _ = self
+                            .camera_shake
+                            .trigger(intensity, duration_secs, dir[0], dir[1]);
+                    }
+                }
+            }
             #[cfg(all(feature = "scripting", feature = "ui"))]
             self.step_ui_after_variable_scripts(core, render);
             #[cfg(all(not(feature = "scripting"), feature = "ui"))]
@@ -650,7 +694,7 @@ impl SimulationHost {
             &mut self.script_manager,
             true,
         );
-        let step_dt = core.time.delta_time;
+        let step_dt = core.time.raw_delta_time;
         self.ui_runtime.step_frame(&mut core.world, step_dt);
 
         let vfs_ref = self.active_vfs.as_deref();
@@ -668,6 +712,11 @@ impl SimulationHost {
             );
             self.line_bridge
                 .begin_script_scope(&core.world, self.script_manager.extensions_mut());
+            self.script_manager
+                .extensions_mut()
+                .insert(ae_scripting::FeelReadCache {
+                    time_scale: core.time.effective_time_scale(),
+                });
             self.audio_bridge
                 .begin_script_scope(&self.audio_manager, self.script_manager.extensions_mut());
             self.ui_bridge.begin_script_scope(

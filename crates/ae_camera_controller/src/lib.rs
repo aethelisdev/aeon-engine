@@ -10,6 +10,7 @@
 pub mod follow;
 pub mod free_fly;
 pub mod ortho;
+pub mod shake;
 
 pub use follow::{
     CameraControllerOutcome, FollowCameraConfig, update_follow_camera, update_play_camera,
@@ -22,3 +23,4 @@ pub use ortho::{
     MAX_ORTHO_SCALE, MIN_ORTHO_SCALE, OrthoCursorAnchor, apply_ortho_scroll_zoom,
     pan_orthographic_camera,
 };
+pub use shake::CameraShakeState;

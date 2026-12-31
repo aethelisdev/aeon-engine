@@ -8,10 +8,11 @@ pub use super::query_types::{ActionQueryMode, RhaiHostQuery, RhaiHostQueryResult
 use crate::timers::{RhaiTimerAction, RhaiTimerRegistry};
 use crate::types::BatchTransform;
 use ae_scripting::{
-    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, LineScriptCommand, LineWriteShadow,
-    Physics2DScriptCommand, Physics2DWriteShadow, SceneScriptCommand, ScriptHostContext,
-    ScriptLogLevel, SpriteScriptCommand, SpriteWriteShadow, SymbolId, UiScriptCommand,
-    UiWriteShadow, animator_name_hash, sanitize_audio_pitch, sanitize_audio_volume,
+    AnimatorWriteShadow, AudioScriptCommand, AudioWriteShadow, FeelScriptCommand,
+    LineScriptCommand, LineWriteShadow, Physics2DScriptCommand, Physics2DWriteShadow,
+    SceneScriptCommand, ScriptHostContext, ScriptLogLevel, SpriteScriptCommand, SpriteWriteShadow,
+    SymbolId, UiScriptCommand, UiWriteShadow, animator_name_hash, sanitize_audio_pitch,
+    sanitize_audio_volume,
 };
 
 /// Deferred write/log/messaging operations accumulated safely inside a callback and drained in
@@ -219,6 +220,8 @@ pub enum RhaiDeferredOp {
     Ui(UiScriptCommand),
     /// Deferred scene transition or session mutation pushed through `ExtensionCommandQueue`.
     Scene(SceneScriptCommand),
+    /// Generic combat-feel extension command (`time_scale`, hitstop, camera shake).
+    Feel(FeelScriptCommand),
 }
 
 /// Reusable per-instance deferred command collector preserving heap allocation across frames.
@@ -679,5 +682,6 @@ fn apply_deferred_op(op: RhaiDeferredOp, ctx: &mut ScriptHostContext<'_>) {
         RhaiDeferredOp::Line(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Ui(cmd) => ctx.push_extension_command(cmd),
         RhaiDeferredOp::Scene(cmd) => ctx.push_extension_command(cmd),
+        RhaiDeferredOp::Feel(cmd) => ctx.push_extension_command(cmd),
     }
 }

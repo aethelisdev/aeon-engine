@@ -82,6 +82,8 @@ pub struct SimulationHost {
     pub(super) last_script_debug_lines: Vec<ae_gizmos::DebugLineVertex>,
     /// Pending window cursor lock transition requested from gameplay scripts.
     pub(super) pending_cursor_lock: Option<bool>,
+    /// Deterministic unscaled camera shake state driven by combat-feel script commands.
+    pub(super) camera_shake: ae_camera_controller::CameraShakeState,
     /// Dirty flag triggering lazy ECS->Rapier resync after structural world edits.
     pub physics_sync_dirty: bool,
     kcc_scratch: Vec<Entity>,
@@ -175,6 +177,7 @@ impl SimulationHost {
             editor_paused: false,
             last_script_debug_lines: Vec::new(),
             pending_cursor_lock: None,
+            camera_shake: ae_camera_controller::CameraShakeState::new(),
             physics_sync_dirty: false,
             kcc_scratch: Vec::new(),
             transform_scratch: HierarchyTransformScratch::default(),
@@ -725,6 +728,7 @@ impl SimulationHost {
         self.editor_paused = false;
         self.last_script_debug_lines.clear();
         self.pending_cursor_lock = None;
+        self.camera_shake.reset();
         self.state_manager = StateManager::new();
         if let Some(ref mut pw) = self.physics_world {
             pw.sync_ecs_to_physics(world, |handle| {

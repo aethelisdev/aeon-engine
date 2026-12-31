@@ -654,5 +654,11 @@ pub(super) fn execute_host_query(
             }
         }
         RhaiHostQuery::Scene(sq) => resolve_scene_query(sq, ctx),
+        RhaiHostQuery::GetTimeScale => {
+            let scale = ctx
+                .extension::<ae_scripting::FeelReadCache>()
+                .map_or(1.0, |c| c.time_scale);
+            RhaiHostQueryResult::Float(scale)
+        }
     }
 }

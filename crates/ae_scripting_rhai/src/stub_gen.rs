@@ -391,6 +391,14 @@ fn ui_widget_get_string(entity, prop) {}
 fn ui_widget_get_color(entity, prop) {}
 fn ui_widget_set_color(entity, widget_type, prop, r, g, b, a) {}
 fn ui_widget_set_vec2(entity, widget_type, prop, x, y) {}
+/// Sets persistent simulation time scale clamped to `[0.0, 4.0]`.
+fn set_time_scale(scale) {}
+/// Returns the active simulation time scale multiplier.
+fn get_time_scale() {}
+/// Triggers an unscaled hitstop freeze lasting `duration_secs` real seconds (optional `scale` defaults to `0.0`).
+fn trigger_hitstop(duration_secs) {}
+/// Triggers a deterministic decaying camera shake impulse (optional `dir_x, dir_y` directional bias).
+fn camera_shake(intensity, duration_secs) {}
 fn ui_anim_play(entity, clip_name) {}
 fn ui_anim_stop(entity, clip_name) {}
 fn ui_theme_set(theme_name) {}
