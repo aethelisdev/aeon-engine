@@ -14,6 +14,8 @@ pub mod session_store;
 mod tests;
 #[cfg(test)]
 mod tests_extra;
+#[cfg(test)]
+mod tests_stress;
 pub mod types;
 
 pub use executor::{
