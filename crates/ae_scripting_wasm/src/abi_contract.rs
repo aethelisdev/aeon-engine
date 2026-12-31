@@ -66,6 +66,10 @@ pub const EXPORT_ON_STATE_EXIT: &str = "ae_on_state_exit";
 
 /// UI export: button/interactive activation (`(entity: u64, target: u64)`).
 pub const EXPORT_ON_UI_CLICK: &str = "ae_on_ui_click";
+/// UI export: pointer/touch down on interactive node (`(entity: u64, target: u64, button: u32)`).
+pub const EXPORT_ON_UI_POINTER_DOWN: &str = "ae_on_ui_pointer_down";
+/// UI export: pointer/touch release from pressed node (`(entity: u64, target: u64, button: u32)`).
+pub const EXPORT_ON_UI_POINTER_UP: &str = "ae_on_ui_pointer_up";
 /// UI export: reflected value change (`(entity: u64, target: u64, prop_ptr: i32, prop_len: i32, val_ptr: i32, val_len: i32, float_val: f32)`).
 pub const EXPORT_ON_UI_VALUE_CHANGED: &str = "ae_on_ui_value_changed";
 /// UI export: text input submit (`(entity: u64, target: u64, ptr: i32, len: i32)`).

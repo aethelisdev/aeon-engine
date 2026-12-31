@@ -165,6 +165,20 @@ pub enum UiScriptEvent {
         /// Entity owning the clicked UI widget (`target` and default script receiver).
         entity_bits: u64,
     },
+    /// Pointer or touch contact pressed down on an interactive UI node (`on_ui_pointer_down`).
+    PointerDown {
+        /// Entity owning the pressed UI widget (`target` and default script receiver).
+        entity_bits: u64,
+        /// Zero-based pointer button (`0` for primary mouse button and touch contacts).
+        button: u8,
+    },
+    /// Pointer or touch contact released from a previously pressed UI node (`on_ui_pointer_up`).
+    PointerUp {
+        /// Entity owning the released UI widget (`target` and default script receiver).
+        entity_bits: u64,
+        /// Zero-based pointer button (`0` for primary mouse button and touch contacts).
+        button: u8,
+    },
     /// Widget value mutated (`on_ui_value_changed`).
     ValueChanged {
         /// Entity owning the widget.
@@ -239,6 +253,8 @@ impl UiScriptEvent {
     pub const fn target_entity_bits(&self) -> u64 {
         match self {
             Self::Click { entity_bits }
+            | Self::PointerDown { entity_bits, .. }
+            | Self::PointerUp { entity_bits, .. }
             | Self::ValueChanged { entity_bits, .. }
             | Self::Submit { entity_bits, .. }
             | Self::FocusChanged { entity_bits, .. }

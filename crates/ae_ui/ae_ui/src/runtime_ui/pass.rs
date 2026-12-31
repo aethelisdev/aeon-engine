@@ -425,6 +425,11 @@ impl UnifiedRuntimeUiPass {
         self.input_state.cancel_active_press();
     }
 
+    /// Cancels `device`'s active press and queues `PointerUp` without firing a click.
+    pub fn cancel_device_press(&mut self, device: ae_ui_flow::UiInputDeviceId) {
+        self.input_state.cancel_device_press(device);
+    }
+
     /// Resets transient Play-session input, focus, IME, text-animator, live-region, and cached
     /// report state when transitioning between Play and Edit modes.
     pub fn reset_for_mode_transition(&mut self) {

@@ -400,6 +400,8 @@ fn ui_list_set_count(entity, count) {}
 fn ui_list_scroll_to(entity, index) {}
 fn ui_action_trigger(entity, action_name) {}
 // fn on_ui_click(self_ent, target) {}
+// fn on_ui_pointer_down(self_ent, target) {}
+// fn on_ui_pointer_up(self_ent, target) {}
 // fn on_ui_value_changed(self_ent, target, prop, value) {}
 // fn on_ui_submit(self_ent, target, text) {}
 // fn on_ui_focus(self_ent, target, focused, player_index) {}

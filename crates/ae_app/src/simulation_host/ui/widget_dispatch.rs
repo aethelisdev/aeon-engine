@@ -269,6 +269,13 @@ pub fn process_pass_ui_events(
                     pointer_pos,
                     true,
                 );
+                #[cfg(feature = "scripting")]
+                runtime
+                    .pending_script_events
+                    .push(UiScriptEvent::PointerDown {
+                        entity_bits: ent.to_bits().get(),
+                        button,
+                    });
                 dispatch_ui_pointer_action(
                     world,
                     runtime,
@@ -276,7 +283,7 @@ pub fn process_pass_ui_events(
                     "pointer_down".to_owned(),
                 );
             }
-            UiEventKind::PointerUp { .. } => {
+            UiEventKind::PointerUp { button } => {
                 super::pointer_controls::handle_live_pointer_drag_controls(
                     world,
                     runtime,
@@ -284,6 +291,13 @@ pub fn process_pass_ui_events(
                     pointer_pos,
                     false,
                 );
+                #[cfg(feature = "scripting")]
+                runtime
+                    .pending_script_events
+                    .push(UiScriptEvent::PointerUp {
+                        entity_bits: ent.to_bits().get(),
+                        button,
+                    });
                 dispatch_ui_pointer_action(
                     world,
                     runtime,

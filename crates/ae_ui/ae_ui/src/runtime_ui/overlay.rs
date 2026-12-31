@@ -212,7 +212,7 @@ impl RuntimeHudOverlay {
             OverlayTouchPhase::Moved => UiEventKind::PointerMove,
             OverlayTouchPhase::Ended => UiEventKind::PointerUp { button: 0 },
             OverlayTouchPhase::Cancelled => {
-                self.unified_ui.cancel_active_press();
+                self.unified_ui.cancel_device_press(device);
                 return None;
             }
         };

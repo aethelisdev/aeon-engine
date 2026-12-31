@@ -2,8 +2,9 @@
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
 //! Rhai UI hook dispatchers routing [`UiScriptEvent`] payloads onto script callback functions
-//! (`on_ui_click`, `on_ui_value_changed`, `on_ui_submit`, `on_ui_focus`,
-//! `on_ui_screen_transition`, `on_ui_drag`, `on_ui_action`, `on_ui_list_bind`).
+//! (`on_ui_click`, `on_ui_pointer_down`, `on_ui_pointer_up`, `on_ui_value_changed`,
+//! `on_ui_submit`, `on_ui_focus`, `on_ui_screen_transition`, `on_ui_drag`, `on_ui_action`,
+//! `on_ui_list_bind`).
 
 use crate::instance::RhaiInstance;
 use crate::types::EntityHandle;
@@ -18,6 +19,14 @@ impl RhaiInstance {
     ) -> Result<(), String> {
         match event {
             UiScriptEvent::Click { entity_bits } => self.dispatch_ui_click(*entity_bits, ctx),
+            UiScriptEvent::PointerDown {
+                entity_bits,
+                button,
+            } => self.dispatch_ui_pointer_edge(true, *entity_bits, *button, ctx),
+            UiScriptEvent::PointerUp {
+                entity_bits,
+                button,
+            } => self.dispatch_ui_pointer_edge(false, *entity_bits, *button, ctx),
             UiScriptEvent::ValueChanged {
                 entity_bits,
                 property,
@@ -72,6 +81,44 @@ impl RhaiInstance {
         } else if let Some(name) = hook.pick("ae_on_ui_click", "on_ui_click", 1) {
             let target = EntityHandle::new(entity_bits);
             let _ = self.call_hook(name, "UiClick", (target,), ctx)?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_ui_pointer_edge(
+        &mut self,
+        is_down: bool,
+        entity_bits: u64,
+        button: u8,
+        ctx: &mut ScriptHostContext<'_>,
+    ) -> Result<(), String> {
+        let (hook, ae_name, plain_name, label) = if is_down {
+            (
+                self.hooks().ui_pointer_down,
+                "ae_on_ui_pointer_down",
+                "on_ui_pointer_down",
+                "UiPointerDown",
+            )
+        } else {
+            (
+                self.hooks().ui_pointer_up,
+                "ae_on_ui_pointer_up",
+                "on_ui_pointer_up",
+                "UiPointerUp",
+            )
+        };
+        let target = EntityHandle::new(entity_bits);
+        if let Some(name) = hook.pick(ae_name, plain_name, 3) {
+            let _ = self.call_hook(
+                name,
+                label,
+                (self.entity_handle(), target, i64::from(button)),
+                ctx,
+            )?;
+        } else if let Some(name) = hook.pick(ae_name, plain_name, 2) {
+            let _ = self.call_hook(name, label, (self.entity_handle(), target), ctx)?;
+        } else if let Some(name) = hook.pick(ae_name, plain_name, 1) {
+            let _ = self.call_hook(name, label, (target,), ctx)?;
         }
         Ok(())
     }

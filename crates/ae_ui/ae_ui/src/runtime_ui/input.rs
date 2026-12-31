@@ -97,6 +97,7 @@ pub struct RuntimeUiInputState {
     pub(super) last_hit_entity: Option<Entity>,
     pub(super) hovered_entity: Option<Entity>,
     pub(super) pressed_entity: Option<Entity>,
+    pub(super) active_presses: BTreeMap<UiInputDeviceId, Entity>,
     pub(super) last_event_trace: Option<UiEventTrace>,
     pub(super) pending_events: Vec<(Entity, UiEventKind, u8)>,
     pub(super) pending_hover_transitions: Vec<(Entity, bool, u8)>,
@@ -136,6 +137,7 @@ impl RuntimeUiInputState {
             last_hit_entity: None,
             hovered_entity: None,
             pressed_entity: None,
+            active_presses: BTreeMap::new(),
             last_event_trace: None,
             pending_events: Vec::new(),
             pending_hover_transitions: Vec::new(),
@@ -381,7 +383,24 @@ impl RuntimeUiInputState {
 
     /// Clears any active pointer press without emitting a [`UiEventKind::Click`] (e.g. cancelled touch).
     pub fn cancel_active_press(&mut self) {
+        self.active_presses.clear();
         self.pressed_entity = None;
+    }
+
+    /// Cancels only `device`'s active press and queues [`UiEventKind::PointerUp`] for the capturing
+    /// entity without emitting [`UiEventKind::Click`], keeping other simultaneous touches intact.
+    pub fn cancel_device_press(&mut self, device: UiInputDeviceId) {
+        if let Some(pressed) = self.active_presses.remove(&device) {
+            self.pressed_entity = self.active_presses.values().next_back().copied();
+            let player = self
+                .player_router
+                .owner_of(device)
+                .unwrap_or(LocalPlayerId(0));
+            if self.pending_events.len() < 256 {
+                self.pending_events
+                    .push((pressed, UiEventKind::PointerUp { button: 0 }, player.0));
+            }
+        }
     }
 
     /// Clears all transient Play-session layers, focus, hover, press, queued DOM events, cached
@@ -393,6 +412,7 @@ impl RuntimeUiInputState {
         self.last_hit_entity = None;
         self.hovered_entity = None;
         self.pressed_entity = None;
+        self.active_presses.clear();
         self.last_event_trace = None;
         self.pending_events.clear();
         self.pending_hover_transitions.clear();
@@ -471,8 +491,17 @@ impl RuntimeUiInputState {
                 self.pending_popup_dismiss.push((player.0, None));
                 self.focus_manager.clear_focus(player);
             }
-            if matches!(kind, UiEventKind::PointerUp { .. }) {
-                self.pressed_entity = None;
+            if let UiEventKind::PointerUp { button } = kind
+                && let Some(pressed) = self.active_presses.remove(&device)
+            {
+                self.pressed_entity = self.active_presses.values().next_back().copied();
+                if self.pending_events.len() < 256 {
+                    self.pending_events.push((
+                        pressed,
+                        UiEventKind::PointerUp { button },
+                        player.0,
+                    ));
+                }
             }
             return None;
         };
@@ -498,6 +527,7 @@ impl RuntimeUiInputState {
                     .extend(dismissed.into_iter().map(|e| e.layer_id));
                 self.pending_popup_dismiss.push((player.0, Some(target)));
                 self.record_hover_change(Some(target), player.0);
+                self.active_presses.insert(device, target);
                 self.pressed_entity = Some(target);
                 if let Some(layout) = self.last_layouts.get(&hit_canvas) {
                     let _ = self.focus_manager.set_focus(
@@ -510,9 +540,23 @@ impl RuntimeUiInputState {
                 }
             }
             UiEventKind::PointerUp { button } => {
-                let clicked = self.pressed_entity == Some(target);
-                self.pressed_entity = None;
-                if clicked {
+                let pressed = self.active_presses.remove(&device);
+                self.pressed_entity = self.active_presses.values().next_back().copied();
+                if let Some(pressed_ent) = pressed
+                    && pressed_ent != target
+                    && self.pending_events.len() < 256
+                {
+                    self.pending_events.push((
+                        pressed_ent,
+                        UiEventKind::PointerUp { button },
+                        player.0,
+                    ));
+                }
+                if !trace.default_prevented && self.pending_events.len() < 256 {
+                    self.pending_events
+                        .push((target, UiEventKind::PointerUp { button }, player.0));
+                }
+                if pressed == Some(target) {
                     trace = dispatch_dom_event(
                         world,
                         target,
@@ -527,6 +571,7 @@ impl RuntimeUiInputState {
         }
         if !trace.default_prevented
             && !matches!(kind, UiEventKind::PointerMove)
+            && !matches!(trace.kind, UiEventKind::PointerUp { .. })
             && self.pending_events.len() < 256
         {
             self.pending_events.push((target, trace.kind, player.0));

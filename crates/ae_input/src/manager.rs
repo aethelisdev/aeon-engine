@@ -58,6 +58,7 @@ pub struct InputManager {
     mouse_delta: (f32, f32),
     scroll_delta: (f32, f32),
     active_touches: Vec<ActiveTouch>,
+    ui_captured_touches: Vec<u64>,
     touch_viewport: (f64, f64, f64),
     touch_move_axes: (f32, f32),
     /// High-level virtual action and analog axis mapping table.
@@ -83,6 +84,7 @@ impl InputManager {
             mouse_delta: (0.0, 0.0),
             scroll_delta: (0.0, 0.0),
             active_touches: Vec::new(),
+            ui_captured_touches: Vec::new(),
             touch_viewport: (1280.0, 720.0, 1.0),
             touch_move_axes: (0.0, 0.0),
             action_map: ActionMap::default(),
@@ -281,6 +283,7 @@ impl InputManager {
         self.mouse_buttons_just_pressed.clear();
         self.mouse_buttons_just_released.clear();
         self.active_touches.clear();
+        self.ui_captured_touches.clear();
         self.touch_move_axes = (0.0, 0.0);
         self.cursor_delta = (0.0, 0.0);
         self.mouse_delta = (0.0, 0.0);
@@ -300,6 +303,62 @@ impl InputManager {
             1.0
         };
         self.touch_viewport = (w, h, scale);
+    }
+
+    /// Processes a [`winit::event::Touch`] contact while suppressing virtual dual-thumb stick/aim
+    /// motion for any finger that began on an interactive UI control (`ui_hit == true`).
+    ///
+    /// Always switches [`Self::device_tracker`] to `Touch` so dynamic input prompts stay accurate.
+    pub fn process_touch_event_with_ui_hit(&mut self, touch: Touch, ui_hit: bool) {
+        self.process_touch_sample_with_ui_hit(
+            touch.phase,
+            touch.id,
+            touch.location.x,
+            touch.location.y,
+            ui_hit,
+        );
+    }
+
+    /// Primitive numeric counterpart of [`Self::process_touch_event_with_ui_hit`] for deterministic
+    /// testing and headless callers.
+    pub fn process_touch_sample_with_ui_hit(
+        &mut self,
+        phase: TouchPhase,
+        finger_id: u64,
+        physical_x: f64,
+        physical_y: f64,
+        ui_hit: bool,
+    ) {
+        if !physical_x.is_finite() || !physical_y.is_finite() {
+            return;
+        }
+        match phase {
+            TouchPhase::Started => {
+                if ui_hit {
+                    if !self.ui_captured_touches.contains(&finger_id) {
+                        self.ui_captured_touches.push(finger_id);
+                    }
+                    self.device_tracker.notify_touch();
+                    return;
+                }
+                self.ui_captured_touches.retain(|&id| id != finger_id);
+            }
+            TouchPhase::Moved => {
+                if self.ui_captured_touches.contains(&finger_id) {
+                    self.device_tracker.notify_touch();
+                    return;
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                let prev_len = self.ui_captured_touches.len();
+                self.ui_captured_touches.retain(|&id| id != finger_id);
+                if self.ui_captured_touches.len() != prev_len {
+                    self.device_tracker.notify_touch();
+                    return;
+                }
+            }
+        }
+        self.process_touch_sample(phase, finger_id, physical_x, physical_y);
     }
 
     /// Processes a [`winit::event::Touch`] contact into virtual dual-thumb movement/aim inputs.

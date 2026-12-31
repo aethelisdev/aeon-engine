@@ -331,6 +331,12 @@ fn rhai_ui_remaining_hooks_ae_aliases_and_sharded_lanes() {
         fn ae_on_ui_list_bind(self_ent, list_ent, item_ent, data_index, data_key) {
             ui_vm_set_string("h", "bind", data_key + ":" + data_index);
         }
+        fn on_ui_pointer_down(self_ent, target) {
+            ui_vm_set_bool("h", "pdown", true);
+        }
+        fn on_ui_pointer_up(self_ent, target, button) {
+            ui_vm_set_int("h", "pup_btn", button);
+        }
     "#;
 
     let mut world = World::new();
@@ -389,6 +395,14 @@ fn rhai_ui_remaining_hooks_ae_aliases_and_sharded_lanes() {
             data_index: 7,
             data_key: "slot_7".to_string(),
         },
+        UiScriptEvent::PointerDown {
+            entity_bits: ebits,
+            button: 0,
+        },
+        UiScriptEvent::PointerUp {
+            entity_bits: ebits,
+            button: 1,
+        },
     ];
     let mut inputs = make_inputs(&mut world, &mut bus);
     manager.dispatch_extension_hooks(
@@ -417,6 +431,16 @@ fn rhai_ui_remaining_hooks_ae_aliases_and_sharded_lanes() {
         vm_name: "h".to_string(),
         prop_path: "drag".to_string(),
         value: UiScriptValue::Text("drop:sword".to_string()),
+    }));
+    assert!(cmds.contains(&UiScriptCommand::SetViewModelProp {
+        vm_name: "h".to_string(),
+        prop_path: "pdown".to_string(),
+        value: UiScriptValue::Bool(true),
+    }));
+    assert!(cmds.contains(&UiScriptCommand::SetViewModelProp {
+        vm_name: "h".to_string(),
+        prop_path: "pup_btn".to_string(),
+        value: UiScriptValue::Int(1),
     }));
     assert!(cmds.contains(&UiScriptCommand::SetViewModelProp {
         vm_name: "h".to_string(),

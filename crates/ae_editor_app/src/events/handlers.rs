@@ -171,13 +171,17 @@ impl EditorSession {
                 .player_router_mut()
                 .bind_device(touch_device, ae_ui::flow::LocalPlayerId(0));
         }
-        let _ = self.runtime_ui_pass.dispatch_pointer_event(
-            &self.core.world,
-            touch_device,
-            [lx, ly],
-            ev_kind,
-        );
-        self.core.input.process_touch_event(touch);
+        let ui_hit = if matches!(touch.phase, winit::event::TouchPhase::Cancelled) {
+            self.runtime_ui_pass.cancel_device_press(touch_device);
+            false
+        } else {
+            self.runtime_ui_pass
+                .dispatch_pointer_event(&self.core.world, touch_device, [lx, ly], ev_kind)
+                .is_some()
+        };
+        self.core
+            .input
+            .process_touch_event_with_ui_hit(touch, ui_hit);
     }
 
     /// Routes mouse button events into Play UI / cursor grab or Edit gizmo/picking handlers.

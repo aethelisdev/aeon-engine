@@ -11,6 +11,8 @@ macro_rules! define_wasm_ui_exports {
         #[derive(Clone)]
         pub(super) struct CachedUiExports {
             on_click: Option<$typed_func<(u64, u64), ()>>,
+            on_pointer_down: Option<$typed_func<(u64, u64, u32), ()>>,
+            on_pointer_up: Option<$typed_func<(u64, u64, u32), ()>>,
             on_value_changed: Option<$typed_func<(u64, u64, i32, i32, i32, i32, f32), ()>>,
             on_submit: Option<$typed_func<(u64, u64, i32, i32), ()>>,
             on_focus: Option<$typed_func<(u64, u64, i32, u32), ()>>,
@@ -24,11 +26,16 @@ macro_rules! define_wasm_ui_exports {
             fn resolve(instance: &$instance_ty, store: &$store_ty) -> Self {
                 use $crate::abi_contract::{
                     EXPORT_ON_UI_ACTION, EXPORT_ON_UI_CLICK, EXPORT_ON_UI_DRAG, EXPORT_ON_UI_FOCUS,
-                    EXPORT_ON_UI_LIST_BIND, EXPORT_ON_UI_SCREEN_TRANSITION, EXPORT_ON_UI_SUBMIT,
+                    EXPORT_ON_UI_LIST_BIND, EXPORT_ON_UI_POINTER_DOWN, EXPORT_ON_UI_POINTER_UP,
+                    EXPORT_ON_UI_SCREEN_TRANSITION, EXPORT_ON_UI_SUBMIT,
                     EXPORT_ON_UI_VALUE_CHANGED,
                 };
                 Self {
                     on_click: instance.get_typed_func(store, EXPORT_ON_UI_CLICK).ok(),
+                    on_pointer_down: instance
+                        .get_typed_func(store, EXPORT_ON_UI_POINTER_DOWN)
+                        .ok(),
+                    on_pointer_up: instance.get_typed_func(store, EXPORT_ON_UI_POINTER_UP).ok(),
                     on_value_changed: instance
                         .get_typed_func(store, EXPORT_ON_UI_VALUE_CHANGED)
                         .ok(),
@@ -48,6 +55,8 @@ macro_rules! define_wasm_ui_exports {
         #[derive(Clone)]
         pub(super) struct CachedUiExports {
             on_click: Option<$typed_func<(u64, u64), ()>>,
+            on_pointer_down: Option<$typed_func<(u64, u64, u32), ()>>,
+            on_pointer_up: Option<$typed_func<(u64, u64, u32), ()>>,
             on_value_changed: Option<$typed_func<(u64, u64, i32, i32, i32, i32, f32), ()>>,
             on_submit: Option<$typed_func<(u64, u64, i32, i32), ()>>,
             on_focus: Option<$typed_func<(u64, u64, i32, u32), ()>>,
@@ -61,12 +70,19 @@ macro_rules! define_wasm_ui_exports {
             fn resolve(instance: &$instance_ty, store: &mut $store_ty) -> Self {
                 use $crate::abi_contract::{
                     EXPORT_ON_UI_ACTION, EXPORT_ON_UI_CLICK, EXPORT_ON_UI_DRAG, EXPORT_ON_UI_FOCUS,
-                    EXPORT_ON_UI_LIST_BIND, EXPORT_ON_UI_SCREEN_TRANSITION, EXPORT_ON_UI_SUBMIT,
+                    EXPORT_ON_UI_LIST_BIND, EXPORT_ON_UI_POINTER_DOWN, EXPORT_ON_UI_POINTER_UP,
+                    EXPORT_ON_UI_SCREEN_TRANSITION, EXPORT_ON_UI_SUBMIT,
                     EXPORT_ON_UI_VALUE_CHANGED,
                 };
                 Self {
                     on_click: instance
                         .get_typed_func(&mut *store, EXPORT_ON_UI_CLICK)
+                        .ok(),
+                    on_pointer_down: instance
+                        .get_typed_func(&mut *store, EXPORT_ON_UI_POINTER_DOWN)
+                        .ok(),
+                    on_pointer_up: instance
+                        .get_typed_func(&mut *store, EXPORT_ON_UI_POINTER_UP)
                         .ok(),
                     on_value_changed: instance
                         .get_typed_func(&mut *store, EXPORT_ON_UI_VALUE_CHANGED)
@@ -154,6 +170,40 @@ macro_rules! impl_wasm_ui_hooks {
                         let $r_params = (ebits, *entity_bits);
                         let $r_ctx = ctx;
                         let $r_export = $crate::abi_contract::EXPORT_ON_UI_CLICK;
+                        let $r_self = self;
+                        $run_fn
+                    }
+                    ae_scripting::UiScriptEvent::PointerDown {
+                        entity_bits,
+                        button,
+                    } => {
+                        let func = {
+                            let $u_self = &*self;
+                            $crate::impl_wasm_ui_hooks!(@take $fn_mode, $ui_exp.on_pointer_down)
+                        };
+                        let Some($r_func) = func else {
+                            return Ok(());
+                        };
+                        let $r_params = (ebits, *entity_bits, u32::from(*button));
+                        let $r_ctx = ctx;
+                        let $r_export = $crate::abi_contract::EXPORT_ON_UI_POINTER_DOWN;
+                        let $r_self = self;
+                        $run_fn
+                    }
+                    ae_scripting::UiScriptEvent::PointerUp {
+                        entity_bits,
+                        button,
+                    } => {
+                        let func = {
+                            let $u_self = &*self;
+                            $crate::impl_wasm_ui_hooks!(@take $fn_mode, $ui_exp.on_pointer_up)
+                        };
+                        let Some($r_func) = func else {
+                            return Ok(());
+                        };
+                        let $r_params = (ebits, *entity_bits, u32::from(*button));
+                        let $r_ctx = ctx;
+                        let $r_export = $crate::abi_contract::EXPORT_ON_UI_POINTER_UP;
                         let $r_self = self;
                         $run_fn
                     }

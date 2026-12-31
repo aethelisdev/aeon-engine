@@ -249,7 +249,7 @@ impl RuntimeSession {
             touch.id,
             [touch.location.x as f32, touch.location.y as f32],
         );
-        let _consumed_ui = self
+        let consumed_ui = self
             .hud_overlay
             .handle_runtime_touch_event(
                 &self.core.world,
@@ -260,9 +260,11 @@ impl RuntimeSession {
                 is_paused,
             )
             .is_some();
-        // Always update device tracker & gameplay touch slots even when UI hits a control so
-        // `active_device()` switches cleanly to `InputDeviceKind::Touch` and `[action:]` prompts update.
-        self.core.input.process_touch_event(touch);
+        // Always update device tracker & mask UI-captured contacts so pressing mobile HUD buttons
+        // updates `[action:]` prompts without triggering the invisible virtual dual-thumb stick.
+        self.core
+            .input
+            .process_touch_event_with_ui_hit(touch, consumed_ui);
     }
 
     /// Normalizes mouse wheel deltas into `InputManager` and active Play `UiScrollView`s.

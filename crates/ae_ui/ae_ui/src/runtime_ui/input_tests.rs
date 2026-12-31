@@ -417,4 +417,130 @@ mod tests {
         assert!(!ok_trace.default_prevented);
         assert_eq!(ok_trace.propagation_stopped_at, None);
     }
+
+    #[test]
+    fn multitouch_presses_emit_pointer_up_on_slide_off_and_cancel() {
+        let mut world = World::new();
+        let canvas = world.spawn((
+            UiCanvas::default(),
+            UiElement::from_anchor(UiAnchor::TopLeft, [0.0, 0.0], [800.0, 600.0]),
+        ));
+        let btn_a = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiButton::default(),
+            UiElement::from_anchor(UiAnchor::TopLeft, [20.0, 400.0], [100.0, 100.0]),
+        ));
+        let btn_b = world.spawn((
+            ae_plugin_api::Parent(canvas),
+            UiButton::default(),
+            UiElement::from_anchor(UiAnchor::TopLeft, [600.0, 400.0], [100.0, 100.0]),
+        ));
+
+        let measurer = MonospaceMockTextMeasurer::default();
+        let mut solver = UiLayoutSolver::new();
+        let layout = solver.solve_canvas(
+            &world,
+            canvas,
+            &ae_ui_core::UiLayoutSolveContext {
+                viewport_rect: UiRect::new(0.0, 0.0, 800.0, 600.0),
+                safe_area: SafeAreaInsets::default(),
+                dpi_scale: 1.0,
+                default_direction: ae_plugin_api::UiLayoutDirection::Ltr,
+                text_measurer: &measurer,
+            },
+        );
+
+        let mut state = RuntimeUiInputState::new();
+        state.store_layout(canvas, layout);
+
+        let f1 = UiInputDeviceId::Touch(1);
+        let f2 = UiInputDeviceId::Touch(2);
+        let order = [(0, canvas.to_bits().get(), canvas, UiCanvas::default())];
+
+        // Finger 1 holds button A; finger 2 taps button B independently.
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f1,
+            [50.0, 450.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f2,
+            [650.0, 450.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f2,
+            [650.0, 450.0],
+            UiEventKind::PointerUp { button: 0 },
+        );
+        let evs = state.drain_pending_events();
+        assert!(evs.contains(&(btn_a, UiEventKind::PointerDown { button: 0 }, 0)));
+        assert!(evs.contains(&(btn_b, UiEventKind::PointerDown { button: 0 }, 0)));
+        assert!(evs.contains(&(btn_b, UiEventKind::PointerUp { button: 0 }, 0)));
+        assert!(evs.contains(&(btn_b, UiEventKind::Click { button: 0 }, 0)));
+        // Button A must remain held while finger 1 is still down.
+        assert_eq!(state.pressed_entity(), Some(btn_a));
+
+        // Finger 1 slides off into empty space outside the canvas and releases -> btn_a still gets PointerUp, no Click.
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f1,
+            [950.0, 100.0],
+            UiEventKind::PointerUp { button: 0 },
+        );
+        let evs = state.drain_pending_events();
+        assert_eq!(evs, vec![(btn_a, UiEventKind::PointerUp { button: 0 }, 0)]);
+        assert_eq!(state.pressed_entity(), None);
+
+        // Finger 1 presses btn_a and slides onto btn_b before releasing -> btn_a releases, neither fires Click.
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f1,
+            [50.0, 450.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        let _ = state.drain_pending_events();
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f1,
+            [650.0, 450.0],
+            UiEventKind::PointerUp { button: 0 },
+        );
+        let evs = state.drain_pending_events();
+        assert!(evs.contains(&(btn_a, UiEventKind::PointerUp { button: 0 }, 0)));
+        assert!(
+            !evs.iter()
+                .any(|(_, k, _)| matches!(k, UiEventKind::Click { .. }))
+        );
+
+        // Cancelled touch releases only its own button with PointerUp (no Click).
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f1,
+            [50.0, 450.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        state.dispatch_pointer_event(
+            &world,
+            &order,
+            f2,
+            [650.0, 450.0],
+            UiEventKind::PointerDown { button: 0 },
+        );
+        let _ = state.drain_pending_events();
+        state.cancel_device_press(f1);
+        let evs = state.drain_pending_events();
+        assert_eq!(evs, vec![(btn_a, UiEventKind::PointerUp { button: 0 }, 0)]);
+        assert_eq!(state.pressed_entity(), Some(btn_b));
+    }
 }

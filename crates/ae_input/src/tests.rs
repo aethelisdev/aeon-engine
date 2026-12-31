@@ -270,3 +270,35 @@ fn test_input_device_auto_detection_vendor_mapping_and_cursor_auto_hide() {
     assert_eq!(input.active_device(), InputDeviceKind::KeyboardMouse);
     assert!(input.should_show_pointer_cursor());
 }
+
+#[test]
+fn test_ui_captured_touch_suppresses_virtual_stick_but_keeps_other_fingers() {
+    use crate::InputDeviceKind;
+    use winit::event::TouchPhase;
+
+    let mut input = InputManager::new();
+    input.set_touch_viewport(1280, 720, 1.0);
+
+    // Non-finite coordinates are safely rejected without corrupting state.
+    input.process_touch_sample_with_ui_hit(TouchPhase::Started, 9, f64::NAN, 10.0, true);
+    assert_eq!(input.active_device(), InputDeviceKind::KeyboardMouse);
+
+    // Finger 1 starts on a left-half UI button: switches device to Touch, produces zero stick axis.
+    input.process_touch_sample_with_ui_hit(TouchPhase::Started, 1, 100.0, 600.0, true);
+    assert_eq!(input.active_device(), InputDeviceKind::Touch);
+    input.process_touch_sample_with_ui_hit(TouchPhase::Moved, 1, 220.0, 600.0, false);
+    assert_eq!(input.touch_axis_contribution("MoveRight"), 0.0);
+
+    // Finger 2 starts on open play area (ui_hit = false): still drives virtual movement stick.
+    input.process_touch_sample_with_ui_hit(TouchPhase::Started, 2, 120.0, 400.0, false);
+    input.process_touch_sample_with_ui_hit(TouchPhase::Moved, 2, 220.0, 400.0, false);
+    assert!(input.touch_axis_contribution("MoveRight") > 0.5);
+
+    // Ending finger 1 clears only finger 1's UI capture; finger 2 stays active.
+    input.process_touch_sample_with_ui_hit(TouchPhase::Ended, 1, 220.0, 600.0, false);
+    assert!(input.touch_axis_contribution("MoveRight") > 0.5);
+
+    // Ending finger 2 zeros the stick axis.
+    input.process_touch_sample_with_ui_hit(TouchPhase::Ended, 2, 220.0, 400.0, false);
+    assert_eq!(input.touch_axis_contribution("MoveRight"), 0.0);
+}
