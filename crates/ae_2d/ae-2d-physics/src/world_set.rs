@@ -137,6 +137,16 @@ impl PhysicsWorld2DSet {
             .world
     }
 
+    /// Incrementally removes despawned entities across every physics world in this set (both
+    /// [`PhysicsWorld2DId::MAIN`] and any secondary additive/mini worlds).
+    pub fn remove_despawned_entities_all(&mut self, despawned: &[ae_ecs::Entity]) -> usize {
+        let mut total = 0usize;
+        for slot in self.worlds.values_mut() {
+            total += slot.world.remove_despawned_entities(despawned);
+        }
+        total
+    }
+
     /// Replaces world `id` with an explicitly restored world instance (zeroing stale accumulator).
     pub fn replace_world(&mut self, id: PhysicsWorld2DId, world: Physics2DWorld) {
         self.worlds.insert(
