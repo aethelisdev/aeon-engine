@@ -432,7 +432,9 @@ fn sanitize_norm_time(norm_t: f32, looping: bool) -> f32 {
     if !norm_t.is_finite() {
         return 0.0;
     }
-    if looping {
+    // `ae_animator` emits exact `1.0` only for completed non-looping states; looping
+    // states wrap into `[0.0, 1.0)`, so preserve `1.0` as the final pose.
+    if looping && norm_t != 1.0 {
         norm_t.rem_euclid(1.0)
     } else {
         norm_t.clamp(0.0, 1.0)

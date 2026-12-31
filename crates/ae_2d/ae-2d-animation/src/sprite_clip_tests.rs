@@ -487,3 +487,62 @@ fn test_sprite_evaluator_montage_override_additive_layer_and_end_to_end_animator
     evaluator.evaluate_into(&library, &montage_out, &mut pose);
     assert_eq!(pose.winner_clip_slot, Some(ClipSlotId(1)));
 }
+
+#[test]
+fn non_looping_end_time_one_holds_last_frame_even_for_looping_clip_asset() {
+    let clip = SpriteClip2D {
+        name: "DeathClipWithLoopingFlag".to_string(),
+        looping: true,
+        frames: vec![
+            SpriteFrame2D {
+                texture_path: Some("frame0.png".to_string()),
+                uv_rect: [0.0, 0.0, 0.5, 1.0],
+                duration_secs: Some(0.5),
+                ..Default::default()
+            },
+            SpriteFrame2D {
+                texture_path: Some("frame1.png".to_string()),
+                uv_rect: [0.5, 0.0, 1.0, 1.0],
+                duration_secs: Some(0.5),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let (compiled, diags) = CompiledSpriteClip2D::compile_standalone(&clip);
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(compiled.resolve_frame_index(1.0), Some(1));
+    assert_eq!(compiled.resolve_frame_index(1.25), Some(0));
+    assert_eq!(compiled.resolve_frame_index(f32::NAN), Some(0));
+    assert_eq!(compiled.resolve_frame_index(f32::INFINITY), Some(0));
+
+    let mut library = SpriteClipLibrary::default();
+    library.insert_slot(ClipSlotId(0), compiled);
+    let mut evaluator = SpriteEvaluator2D::new();
+    let eval_out = AnimatorEvalOutput {
+        layers: vec![LayerEvalState {
+            layer_id: LayerId(0),
+            weight: 1.0,
+            mask_id: None,
+            blend_mode: LayerBlendMode::Override,
+            transition_blend_mode: TransitionBlendMode::Crossfade,
+            transition_duration: 0.0,
+            blend_profile_id: None,
+            inertialization_request: None,
+        }],
+        samples: vec![ClipSample {
+            clip_slot: ClipSlotId(0),
+            normalized_time: 1.0,
+            weight: 1.0,
+            layer_id: LayerId(0),
+            slot_id: None,
+            mirror: false,
+            root_motion_mode: RootMotionMode::default(),
+        }],
+        ..Default::default()
+    };
+
+    let pose = evaluator.evaluate(&library, &eval_out);
+    assert_eq!(pose.winner_frame_index, 1);
+    assert_eq!(pose.uv_rect, [0.5, 0.0, 1.0, 1.0]);
+}

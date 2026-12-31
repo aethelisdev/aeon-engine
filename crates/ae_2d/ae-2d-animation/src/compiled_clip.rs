@@ -122,7 +122,9 @@ impl CompiledSpriteClip2D {
             return None;
         }
         let t = if normalized_time.is_finite() {
-            if self.looping {
+            // Preserve exact `1.0` as the completed end-of-clip frame even when the clip
+            // asset itself is marked `looping`, since non-looping states clamp to `1.0`.
+            if self.looping && normalized_time != 1.0 {
                 normalized_time.rem_euclid(1.0)
             } else {
                 normalized_time.clamp(0.0, 0.999_999)
