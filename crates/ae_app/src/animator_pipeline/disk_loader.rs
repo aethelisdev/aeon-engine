@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
+
+//! Recursive disk loader registering `.aeanimctrl` controllers and `.aeanim2d` sprite clips
+//! from `<project_root>/Content/Animations/` into [`AnimatorAssetStore`].
+
+#[cfg(feature = "2d")]
+use ae_2d::animation::SpriteClip2D;
+use ae_animator::{AnimatorControllerAsset, StableClipId};
+use ae_plugin_api::AssetGuid;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use super::assets::AnimatorAssetStore;
+
+/// Summary counts produced by [`load_animations_from_dir`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AnimationDirLoadReport {
+    /// Number of `.aeanimctrl` controller files compiled and registered.
+    pub controllers_loaded: usize,
+    /// Number of `.aeanim2d` sprite clip files compiled and attached to controllers.
+    pub clips_loaded: usize,
+    /// Number of animation files that failed to read or deserialize.
+    pub failed: usize,
+}
+
+fn walk_files_sorted(root: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|x| x.path())).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            walk_files_sorted(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
+/// Discovers and registers `.aeanimctrl` controllers and `.aeanim2d` sprite clips located under
+/// `dir` into `store`.
+///
+/// Each controller is registered under `AssetGuid::from_raw(u128::from(asset.guid))` so scene
+/// `Animator::controller_guid` references match on-disk controller assets deterministically.
+/// Clips are attached to every registered controller whose `clip_guid_map` references `clip.guid`.
+/// Missing directories return an empty report without error.
+pub fn load_animations_from_dir(
+    store: &mut AnimatorAssetStore,
+    dir: &Path,
+) -> AnimationDirLoadReport {
+    let mut report = AnimationDirLoadReport::default();
+    if !dir.is_dir() {
+        return report;
+    }
+
+    let mut files = Vec::new();
+    walk_files_sorted(dir, &mut files);
+
+    let mut clip_to_controllers: HashMap<StableClipId, Vec<AssetGuid>> = HashMap::new();
+    let mut pending_clips: Vec<PathBuf> = Vec::new();
+
+    for path in files {
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if ext.eq_ignore_ascii_case("aeanimctrl") {
+            let Ok(bytes) = std::fs::read(&path) else {
+                report.failed += 1;
+                continue;
+            };
+            let Ok(asset) = serde_json::from_slice::<AnimatorControllerAsset>(&bytes) else {
+                log::warn!("Failed to parse animator controller {:?}", path);
+                report.failed += 1;
+                continue;
+            };
+            let guid = AssetGuid::from_raw(u128::from(asset.guid));
+            for slot in &asset.clip_slots {
+                clip_to_controllers.entry(slot.guid).or_default().push(guid);
+            }
+            let diags = store.compile_and_register_controller(guid, &asset);
+            for d in diags {
+                log::warn!("Animator controller {:?} diagnostic: {}", path, d.message);
+            }
+            report.controllers_loaded += 1;
+        } else if ext.eq_ignore_ascii_case("aeanim2d") {
+            pending_clips.push(path);
+        }
+    }
+
+    #[cfg(feature = "2d")]
+    for clip_path in pending_clips {
+        let Ok(bytes) = std::fs::read(&clip_path) else {
+            report.failed += 1;
+            continue;
+        };
+        let Ok(clip) = serde_json::from_slice::<SpriteClip2D>(&bytes) else {
+            log::warn!("Failed to parse 2D sprite clip {:?}", clip_path);
+            report.failed += 1;
+            continue;
+        };
+        let Some(targets) = clip_to_controllers.get(&clip.guid) else {
+            continue;
+        };
+        for &ctrl_guid in targets {
+            let diags = store.upsert_sprite_clip(ctrl_guid, &clip);
+            for d in diags {
+                log::warn!("Sprite clip {:?} diagnostic: {}", clip_path, d.message);
+            }
+        }
+        report.clips_loaded += 1;
+    }
+
+    #[cfg(not(feature = "2d"))]
+    let _ = (clip_to_controllers, pending_clips);
+
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ae_animator::{
+        ClipSlotAsset, LayerAsset, LayerBlendMode, RootMotionMode, StableLayerId, StableMachineId,
+        StableNodeId, StateAsset, StateMachineAsset, StateMotionAsset,
+    };
+
+    #[test]
+    fn test_load_animations_from_dir_handles_missing_and_invalid_and_valid() {
+        let mut store = AnimatorAssetStore::new();
+        let missing = std::env::temp_dir().join("ae_anim_missing_dir_does_not_exist");
+        assert_eq!(
+            load_animations_from_dir(&mut store, &missing),
+            AnimationDirLoadReport::default()
+        );
+
+        let dir = std::env::temp_dir().join(format!("ae_anim_loader_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp anim dir");
+
+        std::fs::write(dir.join("broken.aeanimctrl"), b"{not valid json").expect("write broken");
+
+        let clip_guid = StableClipId(77);
+        let state_guid = StableNodeId(10);
+        let sm_guid = StableMachineId(20);
+        let ctrl = AnimatorControllerAsset {
+            guid: 12345,
+            name: "TestCtrl".to_owned(),
+            clip_slots: vec![ClipSlotAsset {
+                guid: clip_guid,
+                name: "Idle".to_owned(),
+                default_clip_asset_guid: 77,
+                duration_secs: 0.5,
+            }],
+            parameters: Vec::new(),
+            state_machines: vec![StateMachineAsset {
+                guid: sm_guid,
+                name: "Base Layer".to_owned(),
+                entry_state_guid: Some(state_guid),
+                states: vec![StateAsset {
+                    guid: state_guid,
+                    name: "Idle".to_owned(),
+                    motion: StateMotionAsset::Clip(clip_guid),
+                    speed: 1.0,
+                    speed_param_guid: None,
+                    motion_time_param_guid: None,
+                    cycle_offset: 0.0,
+                    cycle_offset_param_guid: None,
+                    mirror: false,
+                    mirror_param_guid: None,
+                    looping: true,
+                    sync_group: None,
+                    root_motion_mode: RootMotionMode::default(),
+                    warp_target: None,
+                    events: Vec::new(),
+                    event_windows: Vec::new(),
+                    curves: Vec::new(),
+                    warp_windows: Vec::new(),
+                    editor_pos: [0.0, 0.0],
+                }],
+                transitions: Vec::new(),
+            }],
+            layers: vec![LayerAsset {
+                guid: StableLayerId(30),
+                name: "Base Layer".to_owned(),
+                root_machine_guid: sm_guid,
+                default_weight: 1.0,
+                blend_mode: LayerBlendMode::Override,
+                mask_name: None,
+                montage_slot: None,
+                sync_group: None,
+            }],
+            ..AnimatorControllerAsset::default()
+        };
+        std::fs::write(
+            dir.join("hero.aeanimctrl"),
+            serde_json::to_vec(&ctrl).expect("serialize ctrl"),
+        )
+        .expect("write ctrl");
+
+        #[cfg(feature = "2d")]
+        {
+            let clip = SpriteClip2D {
+                guid: clip_guid,
+                name: "Idle".to_owned(),
+                default_fps: 10.0,
+                looping: true,
+                ..SpriteClip2D::default()
+            };
+            std::fs::write(
+                dir.join("idle.aeanim2d"),
+                serde_json::to_vec(&clip).expect("serialize clip"),
+            )
+            .expect("write clip");
+        }
+
+        let report = load_animations_from_dir(&mut store, &dir);
+        assert_eq!(report.controllers_loaded, 1);
+        assert_eq!(report.failed, 1);
+        #[cfg(feature = "2d")]
+        assert_eq!(report.clips_loaded, 1);
+        assert!(store.controller(AssetGuid::from_raw(12345)).is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

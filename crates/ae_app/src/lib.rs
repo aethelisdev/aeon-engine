@@ -46,6 +46,8 @@ pub use ae_scripting::{
 };
 #[cfg(feature = "ui")]
 pub use ae_ui_core::UiImeEvent;
+#[cfg(all(feature = "gameplay", feature = "ui"))]
+pub use animator_pipeline::{AnimationDirLoadReport, load_animations_from_dir};
 #[cfg(feature = "gameplay")]
 pub use animator_pipeline::{
     AnimatorAssetStore, AnimatorPipeline, AnimatorStepMetrics, CachedGroundHit, EntityIkState,

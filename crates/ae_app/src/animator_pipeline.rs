@@ -10,6 +10,8 @@
 //! deterministic animation event/state hook dispatch (Step 6).
 
 pub mod assets;
+#[cfg(feature = "ui")]
+pub mod disk_loader;
 pub mod ik_cache;
 pub mod pose_3d;
 pub mod root_motion;
@@ -32,6 +34,8 @@ mod stepper_bridge_tests;
 mod tests;
 
 pub use assets::{AnimatorAssetStore, RegisteredController, RootMotionClipMotion};
+#[cfg(feature = "ui")]
+pub use disk_loader::{AnimationDirLoadReport, load_animations_from_dir};
 pub use ik_cache::{
     CachedGroundHit, EntityIkState, IkPassConfig, IkPassMetrics, TransformSnapshot,
 };

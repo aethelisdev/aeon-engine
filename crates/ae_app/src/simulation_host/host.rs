@@ -147,7 +147,24 @@ impl SimulationHost {
             ui_bridge: UiScriptBridge::new(),
             streaming,
             scene_manager: super::scene::SceneRuntimeManager::new(),
-            animator_pipeline: AnimatorPipeline::new(),
+            animator_pipeline: {
+                let mut pipeline = AnimatorPipeline::new();
+                #[cfg(feature = "ui")]
+                {
+                    let anim_report = crate::animator_pipeline::load_animations_from_dir(
+                        &mut pipeline.assets,
+                        std::path::Path::new("Content/Animations"),
+                    );
+                    if anim_report.controllers_loaded > 0 || anim_report.clips_loaded > 0 {
+                        log::info!(
+                            "Loaded {} animator controller(s) and {} 2D clip(s) from Content/Animations",
+                            anim_report.controllers_loaded,
+                            anim_report.clips_loaded
+                        );
+                    }
+                }
+                pipeline
+            },
             active_vfs,
             script_data_cache: ae_world::ScriptDataCache::new(),
             editor_paused: false,
