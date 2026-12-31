@@ -72,7 +72,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv_ddy = dpdy(in.tile_uv) * uv_size;
     let wrap_mask = vec2<bool>(in.tile_repeat.x != 1.0, in.tile_repeat.y != 1.0);
     let local_uv = select(in.tile_uv, fract(in.tile_uv), wrap_mask);
-    let final_uv = uv_min + local_uv * uv_size;
+    let raw_uv = uv_min + local_uv * uv_size;
+
+    // Clamp non-tiled sprites and atlas sub-rects by half a texel so linear/mip filtering
+    // never bleeds opposite-border or neighboring-frame pixels along tile seams.
+    let tex_dims = max(vec2<f32>(textureDimensions(t_diffuse, 0)), vec2<f32>(1.0));
+    let half_texel = 0.5 / tex_dims;
+    let inset_min = min(uv_min + half_texel, (uv_min + uv_max) * 0.5);
+    let inset_max = max(uv_max - half_texel, (uv_min + uv_max) * 0.5);
+    let clamped_uv = clamp(raw_uv, inset_min, inset_max);
+    let final_uv = select(clamped_uv, raw_uv, wrap_mask);
 
     let tex_color = textureSampleGrad(t_diffuse, s_diffuse, final_uv, uv_ddx, uv_ddy);
     let final_color = tex_color * in.tint;
