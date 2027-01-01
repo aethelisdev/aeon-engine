@@ -339,22 +339,58 @@ impl AnimatorTexturePreloader {
         self.pending_count > 0
     }
 
-    /// Uploads any finished background-decoded textures without blocking, returning how many
-    /// handles were newly registered on `store`.
+    /// Default upper bound of pre-decoded 2D animation textures uploaded to the GPU per frame.
+    pub const DEFAULT_PRELOAD_MAX_UPLOADS_PER_FRAME: usize = 2;
+
+    /// Default CPU wall-clock budget spent uploading pre-decoded 2D animation textures per frame.
+    pub const DEFAULT_PRELOAD_BUDGET_PER_FRAME: std::time::Duration =
+        std::time::Duration::from_millis(2);
+
+    /// Returns `true` when the per-frame preload uploader may accept another decoded texture
+    /// within the configured upload count and CPU duration budgets.
+    ///
+    /// Zero `max_uploads` or zero `max_duration` immediately rejects uploads so disabled or
+    /// malformed budgets never stall a frame. When both budgets are positive, the first upload
+    /// is always permitted even if prior frame work was already slow, ensuring forward progress.
+    #[cfg(feature = "2d")]
+    #[must_use]
+    pub(crate) fn can_pump_more_predecoded(
+        uploaded: usize,
+        max_uploads: usize,
+        elapsed: std::time::Duration,
+        max_duration: std::time::Duration,
+    ) -> bool {
+        if max_uploads == 0 || max_duration.is_zero() || uploaded >= max_uploads {
+            return false;
+        }
+        uploaded == 0 || elapsed < max_duration
+    }
+
+    /// Uploads finished background-decoded textures within `max_uploads` and `max_duration`
+    /// budgets without blocking the main thread, returning how many handles were newly registered
+    /// on `store`.
+    ///
+    /// Remaining decoded textures stay buffered in `self.rx` for subsequent frames; queued GPU
+    /// `write_texture` commands are flushed by the frame's normal render submit without extra
+    /// mid-frame empty submits.
     pub fn pump_ready(
         &mut self,
         store: &mut AnimatorAssetStore,
         render_state: &ae_renderer::render::RenderState,
         asset_manager: &mut ae_renderer::asset::AssetManager,
+        max_uploads: usize,
+        max_duration: std::time::Duration,
     ) -> usize {
+        let started = std::time::Instant::now();
         let mut uploaded = 0_usize;
-        while let Ok(item) = self.rx.try_recv() {
+        while Self::can_pump_more_predecoded(uploaded, max_uploads, started.elapsed(), max_duration)
+        {
+            let Ok(item) = self.rx.try_recv() else {
+                break;
+            };
             self.pending_count = self.pending_count.saturating_sub(1);
             if upload_predecoded_item(item, store, render_state, asset_manager) {
                 uploaded += 1;
-                if uploaded.is_multiple_of(4) {
-                    render_state.queue.submit(std::iter::empty());
-                }
             }
         }
         uploaded
@@ -626,5 +662,48 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[cfg(feature = "2d")]
+    #[test]
+    fn test_preload_pump_budget_bounds_uploads_and_rejects_zero_budget() {
+        use std::time::Duration;
+
+        assert!(!AnimatorTexturePreloader::can_pump_more_predecoded(
+            0,
+            0,
+            Duration::ZERO,
+            Duration::from_millis(2),
+        ));
+        assert!(!AnimatorTexturePreloader::can_pump_more_predecoded(
+            0,
+            2,
+            Duration::ZERO,
+            Duration::ZERO,
+        ));
+        assert!(AnimatorTexturePreloader::can_pump_more_predecoded(
+            0,
+            2,
+            Duration::from_millis(5),
+            Duration::from_millis(2),
+        ));
+        assert!(AnimatorTexturePreloader::can_pump_more_predecoded(
+            1,
+            2,
+            Duration::from_micros(1999),
+            Duration::from_millis(2),
+        ));
+        assert!(!AnimatorTexturePreloader::can_pump_more_predecoded(
+            1,
+            2,
+            Duration::from_millis(2),
+            Duration::from_millis(2),
+        ));
+        assert!(!AnimatorTexturePreloader::can_pump_more_predecoded(
+            2,
+            2,
+            Duration::ZERO,
+            Duration::from_millis(2),
+        ));
     }
 }

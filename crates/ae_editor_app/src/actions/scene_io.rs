@@ -301,6 +301,7 @@ pub(crate) fn apply_loaded_scene_to_session(
     engine.sim.prewarm_world_scripts(&engine.core.world);
     crate::actions::ui_designer::scan_workspace_templates_and_flows(engine);
     engine.ui.invalidate_all();
+    engine.window.profiler.skip_next_pacing_sample();
 }
 
 fn poll_async_scene_load_result(engine: &mut EditorSession) {

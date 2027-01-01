@@ -201,6 +201,8 @@ impl SimulationHost {
                 &mut self.animator_pipeline.assets,
                 &render.render_state,
                 &mut render.asset_manager,
+                crate::animator_pipeline::AnimatorTexturePreloader::DEFAULT_PRELOAD_MAX_UPLOADS_PER_FRAME,
+                crate::animator_pipeline::AnimatorTexturePreloader::DEFAULT_PRELOAD_BUDGET_PER_FRAME,
             );
             if !preloader.is_active() {
                 self.anim_preloader = None;
