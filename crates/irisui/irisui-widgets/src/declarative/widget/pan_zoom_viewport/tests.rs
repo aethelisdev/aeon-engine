@@ -217,8 +217,9 @@ fn test_pan_zoom_cold_frame_requests_redraw_and_center_anchor_label_clears_eleme
     const CANVAS_TAG: u64 = 9002;
     const ELEM_TAG: u64 = 9003;
 
-    // Frame 0 (cold): no cached anchor rect yet -> view_changed must be true so host re-lays out.
-    let frame0_changed = {
+    // Frame 0 (cold): no cached anchor rect yet -> view_changed must be true so host re-lays out,
+    // and the unmeasured canvas board must suppress its visible border chrome until frame #1.
+    let (frame0_changed, frame0_border_w) = {
         let mut scope = UiScope::new(&mut tree, root);
         let resp = scope.pan_zoom_viewport(
             PanZoomSpec::new(
@@ -243,11 +244,19 @@ fn test_pan_zoom_cold_frame_requests_redraw_and_center_anchor_label_clears_eleme
             },
         );
         scope.finish_layout(panel_rect);
-        resp.view_changed
+        let bw = tree
+            .find_node_by_tag(CANVAS_TAG)
+            .and_then(|id| tree.get(id))
+            .map_or(-1.0, |n| n.style.border.width.top);
+        (resp.view_changed, bw)
     };
     assert!(
         frame0_changed,
         "cold frame without anchor rect must request a follow-up redraw"
+    );
+    assert_eq!(
+        frame0_border_w, 0.0,
+        "cold frame must not display a shrunken fallback canvas border"
     );
 
     // Frame 1 (warm): anchor rect cached -> view_changed is false, and Center label sits above box.
@@ -297,5 +306,53 @@ fn test_pan_zoom_cold_frame_requests_redraw_and_center_anchor_label_clears_eleme
     assert!(
         label_top < elem_top,
         "Center anchor label ({label_top}) must sit above element top ({elem_top})"
+    );
+}
+
+#[test]
+fn test_draw_external_texture_rect_virtual_applies_texture_tint_not_background_fill() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+    let mut zoom = 1.0_f32;
+    let mut pan_offset = [0.0_f32; 2];
+    let tint = irisui_core::Color::rgba(1.0, 0.9, 0.8, 0.92);
+
+    {
+        let mut scope = UiScope::new(&mut tree, root);
+        scope.pan_zoom_viewport(
+            PanZoomSpec::new(
+                9101,
+                9102,
+                Size::new(1920.0, 1080.0),
+                &mut zoom,
+                &mut pan_offset,
+            ),
+            |pz| {
+                pz.draw_external_texture_rect_virtual(
+                    [100.0, 100.0, 228.0, 228.0],
+                    irisui_core::ExternalTextureId(9200),
+                    tint,
+                );
+            },
+        );
+        scope.finish_layout(Rect::new(0.0, 0.0, 1280.0, 720.0));
+    }
+
+    let quad_id = tree
+        .find_node_by_name("PanZoomTextureQuad")
+        .expect("external texture quad node must exist");
+    let quad = tree.get(quad_id).expect("quad node present");
+    assert_eq!(
+        quad.external_texture,
+        Some(irisui_core::ExternalTextureId(9200))
+    );
+    assert_eq!(
+        quad.external_texture_composite,
+        irisui_core::ExternalTextureComposite::AlphaOver
+    );
+    assert_eq!(quad.texture_tint, Some(tint));
+    assert_eq!(
+        quad.style.background_color.a, 0.0,
+        "tint must modulate the texture, not paint a solid opaque rectangle behind it"
     );
 }

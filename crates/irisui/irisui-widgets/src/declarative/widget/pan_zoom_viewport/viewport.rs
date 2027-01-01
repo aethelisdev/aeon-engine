@@ -97,6 +97,7 @@ impl<'a> UiScope<'a> {
         let resolved_anchor = self
             .resolve_anchor_rect(spec.tag)
             .filter(|r| r.width > 1.0 && r.height > 1.0);
+        let canvas_ready = resolved_anchor.is_some();
         let viewport_rect = resolved_anchor.unwrap_or_else(|| {
             if spec.tag != 0 {
                 view_changed = true;
@@ -131,15 +132,28 @@ impl<'a> UiScope<'a> {
         let canvas_name = spec.canvas_name;
         let canvas_tag = spec.canvas_tag;
 
-        let canvas_style = Style::new()
-            .position_absolute()
-            .left(canvas_local.x)
-            .top(canvas_local.y)
-            .width(canvas_local.width)
-            .height(canvas_local.height)
-            .background(spec.canvas_background)
-            .border(spec.canvas_border_width, spec.canvas_border_color)
-            .clip_children(true);
+        // Keep resolved virtual box geometry in the tree on cold frame #0 (so single-frame
+        // queries/hit-tests continue working) while hiding the unmeasured board chrome until
+        // Taffy reports `letterbox_style`'s real flex rectangle on frame #1 (`view_changed = true`).
+        let canvas_style = if canvas_ready {
+            Style::new()
+                .position_absolute()
+                .left(canvas_local.x)
+                .top(canvas_local.y)
+                .width(canvas_local.width)
+                .height(canvas_local.height)
+                .background(spec.canvas_background)
+                .border(spec.canvas_border_width, spec.canvas_border_color)
+                .clip_children(true)
+        } else {
+            Style::new()
+                .position_absolute()
+                .left(canvas_local.x)
+                .top(canvas_local.y)
+                .width(canvas_local.width)
+                .height(canvas_local.height)
+                .clip_children(true)
+        };
 
         let inner_resp = self.container_tagged(
             spec.name,

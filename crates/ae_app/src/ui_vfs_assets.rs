@@ -208,19 +208,35 @@ fn read_utf8(vfs: &dyn VfsProvider, path: &str) -> Option<String> {
     String::from_utf8(raw).ok()
 }
 
-fn read_migrated_utf8(
-    vfs: &dyn VfsProvider,
+fn migrate_utf8_bytes(
+    raw: &[u8],
     path: &str,
     expected_kind: Option<UiAssetKind>,
 ) -> Option<String> {
-    let text = read_utf8(vfs, path)?;
-    match UiAssetMigrator::upgrade_json_str_if_header_present(&text, expected_kind) {
+    let text = std::str::from_utf8(raw).ok()?;
+    match UiAssetMigrator::upgrade_json_str_if_header_present(text, expected_kind) {
         Ok(upgraded) => Some(upgraded),
         Err(err) => {
             log::warn!("Skipping UI asset '{path}': migration/header validation failed: {err}");
             None
         }
     }
+}
+
+fn is_runtime_ui_bundle_entry(entry: &str) -> bool {
+    let lower = entry.to_ascii_lowercase();
+    lower.starts_with("content/ui/")
+        || lower.ends_with(".aeuitheme")
+        || lower.ends_with(".aeuistyle")
+        || lower.ends_with(".aeuiloc")
+        || lower.ends_with(".aeuitemplate")
+        || lower.ends_with(".aeuianim")
+        || lower.ends_with(".aeuism")
+        || lower.ends_with(".aeuiflow")
+        || lower.ends_with(".aeuiaction")
+        || lower.ends_with(".aeuibind")
+        || lower.ends_with(".srt")
+        || is_subset_font_vfs_path(entry)
 }
 
 /// Loads all declarative UI assets, manifests, overrides, and WASM widgets from `vfs` into
@@ -235,47 +251,52 @@ pub fn load_runtime_ui_vfs_bundle(
     entries.sort();
 
     for entry in entries {
-        if let Ok(raw) = vfs.read_bytes(&entry) {
-            let guid = vfs
-                .entry_guid(&entry)
-                .unwrap_or_else(|| asset_guid_from_virtual_path(&entry));
-            runtime
-                .assets_meta
-                .vfs_asset_byte_sizes
-                .insert(guid, raw.len() as u64);
+        if !is_runtime_ui_bundle_entry(&entry) {
+            continue;
         }
+        let Ok(raw) = vfs.read_bytes(&entry) else {
+            continue;
+        };
+        let guid = vfs
+            .entry_guid(&entry)
+            .unwrap_or_else(|| asset_guid_from_virtual_path(&entry));
+        runtime
+            .assets_meta
+            .vfs_asset_byte_sizes
+            .insert(guid, raw.len() as u64);
+
         if entry.ends_with(".aeuitheme")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Theme))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Theme))
             && let Ok(theme) = UiThemeAsset::from_json_str(&text)
         {
             runtime.themes.insert(theme.theme_id.clone(), theme);
             report.themes += 1;
         } else if entry.ends_with(".aeuistyle")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Style))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Style))
             && let Ok(sheet) = UiStyleSheetAsset::from_json_str(&text)
             && runtime.style_engine.upsert_stylesheet(sheet).is_ok()
         {
             report.stylesheets += 1;
         } else if entry.ends_with(".aeuiloc")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Localization))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Localization))
             && let Ok(table) = UiLocaleAsset::from_json_str(&text)
             && runtime.localization.upsert_table(table).is_ok()
         {
             report.locales += 1;
         } else if entry.ends_with(".aeuitemplate")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Template))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Template))
             && let Ok(tpl) = UiTemplateAsset::from_json_str(&text)
         {
             runtime.register_template(tpl);
             report.templates += 1;
         } else if entry.ends_with(".aeuianim")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Animation))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Animation))
             && let Ok(clip) = UiAnimClipAsset::from_json_str(&text)
         {
             runtime.anim_clips.insert(clip.name.clone(), clip);
             report.anim_clips += 1;
         } else if entry.ends_with(".aeuism")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::StateMachine))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::StateMachine))
             && let Ok(sm) = ae_ui::reactive::UiStateMachine::from_json_str(&text)
         {
             let key = std::path::Path::new(&entry)
@@ -286,37 +307,32 @@ pub fn load_runtime_ui_vfs_bundle(
             runtime.motion_fx.state_machines.insert(key, sm);
             report.state_machines += 1;
         } else if entry.ends_with(".aeuiflow")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Flow))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Flow))
             && let Ok(flow) = ae_ui::flow::UiFlowAsset::from_json(&text)
             && let Ok(ctrl) = ae_ui::flow::UiScreenFlowController::from_asset(flow)
         {
             runtime.screen_flow = Some(ctrl);
             report.flows += 1;
         } else if entry.ends_with(".aeuiaction")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::ActionGraph))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::ActionGraph))
             && let Ok(graph) = ae_ui::flow::UiActionGraphAsset::from_json(&text)
             && runtime.action_executor.add_graph(graph).is_ok()
         {
             report.action_graphs += 1;
         } else if entry.ends_with(".aeuibind")
-            && let Some(text) = read_migrated_utf8(vfs, &entry, Some(UiAssetKind::Binding))
+            && let Some(text) = migrate_utf8_bytes(&raw, &entry, Some(UiAssetKind::Binding))
             && let Ok(asset) = ae_ui::reactive::binding::UiBindingAsset::from_json_str(&text)
             && let Ok(count) = asset.apply_to_engine(&mut runtime.bindings)
         {
             report.bindings += count;
         } else if entry.to_ascii_lowercase().ends_with(".srt")
-            && let Some(text) = read_utf8(vfs, &entry)
+            && let Ok(text) = std::str::from_utf8(&raw)
         {
-            report.subtitle_tracks.push((entry, text));
-        } else if is_subset_font_vfs_path(&entry)
-            && let Ok(bytes) = vfs.read_bytes(&entry)
-        {
-            let guid = vfs
-                .entry_guid(&entry)
-                .unwrap_or_else(|| asset_guid_from_virtual_path(&entry));
+            report.subtitle_tracks.push((entry, text.to_owned()));
+        } else if is_subset_font_vfs_path(&entry) {
             report
                 .subset_fonts
-                .push((guid.as_u128() as u64, entry, bytes));
+                .push((guid.as_u128() as u64, entry, raw));
         }
     }
 

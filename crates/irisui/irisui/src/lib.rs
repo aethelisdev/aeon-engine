@@ -37,7 +37,7 @@ pub use irisui_widgets::{
 
 /// Fluent, comprehensive umbrella prelude re-exporting all standard Iris UI primitives from subcrates.
 ///
-/// Designed to be imported as `use irisui::prelude::*;` for , idiomatic engine UI development.
+/// Designed to be imported as `use irisui::prelude::*;` for, idiomatic engine UI development.
 pub mod prelude {
     pub use irisui_core::prelude::*;
     pub use irisui_dock::prelude::*;

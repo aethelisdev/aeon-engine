@@ -298,6 +298,7 @@ pub(crate) fn apply_loaded_scene_to_session(
     }
     engine.sim.physics_sync_dirty = false;
     engine.editor.is_loading_assets = false;
+    engine.sim.prewarm_world_scripts(&engine.core.world);
     crate::actions::ui_designer::scan_workspace_templates_and_flows(engine);
     engine.ui.invalidate_all();
 }

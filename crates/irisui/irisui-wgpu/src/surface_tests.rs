@@ -215,3 +215,40 @@ fn test_granular_panel_surface_flags_patch_in_place_and_fallback_forces_full_upl
     );
     assert_eq!(command_list.quads.len(), 3);
 }
+
+#[test]
+fn test_alpha_over_external_texture_flags_prevent_cutout_mode() {
+    let mut tree = UiTree::new();
+    let root = tree.create_root().expect("root");
+
+    let sprite = tree.create_node();
+    if let Some(n) = tree.get_mut(sprite) {
+        n.external_texture = Some(ExternalTextureId(9200));
+        n.external_texture_composite = irisui_core::ExternalTextureComposite::AlphaOver;
+        n.computed_rect = Rect::new(10.0, 10.0, 64.0, 64.0);
+    }
+    tree.add_child(root, sprite).expect("sprite");
+
+    let mut command_list = DrawCommandList::default();
+    let mut scratch = TreeCompilerScratch::default();
+    let mut opts = TreeCompilerOptions::new();
+    compile_tree_draw_commands_with_scratch(
+        &tree,
+        root,
+        &mut opts,
+        &mut scratch,
+        &mut command_list,
+    );
+
+    assert!(command_list.has_alpha_over_external_textures);
+    assert!(!command_list.has_cutout_external_textures);
+
+    let mut merged = DrawCommandList::default();
+    merged.append_drain(&mut command_list);
+    assert!(merged.has_alpha_over_external_textures);
+    assert!(!merged.has_cutout_external_textures);
+
+    merged.clear();
+    assert!(!merged.has_alpha_over_external_textures);
+    assert!(!merged.has_cutout_external_textures);
+}

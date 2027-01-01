@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ae_plugin_api::{Effector2D, EffectorKind2D};
 use glam::Vec2;
 use rapier2d::prelude::{
-    ActiveHooks, ColliderHandle, ColliderSet, ContactModificationContext, PairFilterContext,
-    PhysicsHooks, Rot2, SolverFlags,
+    ActiveHooks, ColliderHandle, ColliderSet, ContactModificationContext, LockedAxes,
+    PairFilterContext, PhysicsHooks, RigidBodyHandle, RigidBodySet, Rot2, SolverFlags,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,8 @@ const CONTACT_STATE_UNKNOWN: u32 = 0;
 const CONTACT_STATE_ALLOWED: u32 = 1;
 const CONTACT_STATE_FORBIDDEN: u32 = 2;
 const DEG_TO_RAD: f32 = core::f32::consts::PI / 180.0;
+/// Maximum `|normal.y|` for a contact normal to be treated as a steep vertical wall (`> 60°`).
+const WALL_NORMAL_MAX_Y: f32 = 0.5;
 
 /// Normalizes two collider handles into a canonical generation-aware sorted key `(a, b)`.
 #[must_use]
@@ -327,6 +329,35 @@ impl PhysicsHooks for PhysicsHooks2D {
         {
             apply_conveyor_surface(context, conv2.signed_speed, false);
         }
+
+        // 3. Zero wall friction for rotation-locked dynamic bodies on steep vertical walls so
+        // horizontal movement input cannot pin characters mid-air via Coulomb friction.
+        // One-way and conveyor surfaces retain their explicit effector friction rules.
+        let has_surface_effector = self.oneway_surfaces.contains_key(&raw1)
+            || self.oneway_surfaces.contains_key(&raw2)
+            || self.conveyor_surfaces.contains_key(&raw1)
+            || self.conveyor_surfaces.contains_key(&raw2);
+        if !has_surface_effector
+            && (is_dynamic_rotation_locked(context.bodies, context.rigid_body1)
+                || is_dynamic_rotation_locked(context.bodies, context.rigid_body2))
+        {
+            suppress_wall_friction(context);
+        }
+    }
+}
+
+fn is_dynamic_rotation_locked(bodies: &RigidBodySet, handle: Option<RigidBodyHandle>) -> bool {
+    handle
+        .and_then(|h| bodies.get(h))
+        .is_some_and(|b| b.is_dynamic() && b.locked_axes().contains(LockedAxes::ROTATION_LOCKED))
+}
+
+fn suppress_wall_friction(context: &mut ContactModificationContext<'_>) {
+    let Some(rigid) = context.rigid_mut() else {
+        return;
+    };
+    if rigid.normal.length_squared() > 0.1 && rigid.normal.y.abs() < WALL_NORMAL_MAX_Y {
+        *rigid.friction = 0.0;
     }
 }
 

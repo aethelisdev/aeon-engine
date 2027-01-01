@@ -7,7 +7,7 @@ use crate::external_texture_pipeline::ExternalTextureQuadInstance;
 use crate::icon_pipeline::IconQuadInstance;
 use crate::quad::QuadInstance;
 use crate::texture_pipeline::TextureQuadInstance;
-use irisui_core::node::ExternalTextureId;
+use irisui_core::node::{ExternalTextureComposite, ExternalTextureId};
 
 /// Individual render command in an interleaved, Z-ordered UI draw list.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +83,10 @@ pub struct DrawCommandList {
     pub external_boundary_slices: Vec<(irisui_core::WidgetId, BoundarySlice)>,
     /// Per-[`irisui_core::UiLayer`] command index ranges enabling interleaved quad/text passes.
     pub layer_command_ranges: [std::ops::Range<usize>; 6],
+    /// `true` when at least one external texture command uses cutout compositing (e.g. viewport RTT).
+    pub has_cutout_external_textures: bool,
+    /// `true` when at least one external texture command uses straight-alpha Z-ordered compositing.
+    pub has_alpha_over_external_textures: bool,
 }
 
 impl DrawCommandList {
@@ -103,6 +107,8 @@ impl DrawCommandList {
         self.icon_boundary_slices.clear();
         self.external_boundary_slices.clear();
         self.layer_command_ranges = std::array::from_fn(|_| 0..0);
+        self.has_cutout_external_textures = false;
+        self.has_alpha_over_external_textures = false;
     }
 
     #[inline]
@@ -235,10 +241,30 @@ impl DrawCommandList {
         quad: ExternalTextureQuadInstance,
         boundary: Option<irisui_core::WidgetId>,
     ) {
+        self.push_external_texture_quad_with_mode(
+            id,
+            quad,
+            boundary,
+            ExternalTextureComposite::Cutout,
+        );
+    }
+
+    /// Appends an external texture quad drawing command with an explicit compositing mode.
+    pub fn push_external_texture_quad_with_mode(
+        &mut self,
+        id: ExternalTextureId,
+        quad: ExternalTextureQuadInstance,
+        boundary: Option<irisui_core::WidgetId>,
+        composite: ExternalTextureComposite,
+    ) {
         let instance_index = self.external_texture_quads.len() as u32;
         self.external_texture_quads.push(quad);
         self.commands
             .push(DrawCommand::DrawExternalTexture { id, instance_index });
+        match composite {
+            ExternalTextureComposite::Cutout => self.has_cutout_external_textures = true,
+            ExternalTextureComposite::AlphaOver => self.has_alpha_over_external_textures = true,
+        }
         Self::record_boundary_slice(&mut self.external_boundary_slices, instance_index, boundary);
     }
 
@@ -289,6 +315,8 @@ impl DrawCommandList {
         self.icon_quads.append(&mut other.icon_quads);
         self.external_texture_quads
             .append(&mut other.external_texture_quads);
+        self.has_cutout_external_textures |= other.has_cutout_external_textures;
+        self.has_alpha_over_external_textures |= other.has_alpha_over_external_textures;
 
         Self::rebase_slices_drain(
             &mut self.boundary_slices,

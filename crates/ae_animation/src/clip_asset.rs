@@ -183,7 +183,7 @@ pub struct AnimationClipAsset {
     pub duration_secs: f32,
     /// Source sample rate hint in Hz (`30.0` default when unauthored).
     pub sample_rate_hz: f32,
-    /// True when  playback wraps across `duration_secs`.
+    /// True when playback wraps across `duration_secs`.
     pub looping: bool,
     /// Axis-level root motion baking configuration and explicit root joint index.
     pub root_motion: RootMotionClipConfig,

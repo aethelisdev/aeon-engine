@@ -4,14 +4,23 @@
 //! Shared headless `wgpu` device and offscreen RGBA8 readback harness reused across `ae_ui`
 //! GPU integration test suites.
 
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
+
+struct SharedGpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+}
+
+static GPU_SERIAL: Mutex<()> = Mutex::new(());
+static SHARED_GPU: OnceLock<Option<SharedGpu>> = OnceLock::new();
 
 pub struct HeadlessGpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    _serial: MutexGuard<'static, ()>,
 }
 
-pub fn try_create_headless_gpu() -> Option<HeadlessGpu> {
+fn init_shared_gpu() -> Option<SharedGpu> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         flags: wgpu::InstanceFlags::from_build_config(),
@@ -46,7 +55,19 @@ pub fn try_create_headless_gpu() -> Option<HeadlessGpu> {
         experimental_features: Default::default(),
     }))
     .ok()?;
-    Some(HeadlessGpu { device, queue })
+    Some(SharedGpu { device, queue })
+}
+
+pub fn try_create_headless_gpu() -> Option<HeadlessGpu> {
+    // Serialize headless GPU test access and reuse one device per test binary to avoid
+    // concurrent software-driver init/teardown races (e.g. DX12 WARP / WGL access violations).
+    let serial = GPU_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let shared = SHARED_GPU.get_or_init(init_shared_gpu).as_ref()?;
+    Some(HeadlessGpu {
+        device: shared.device.clone(),
+        queue: shared.queue.clone(),
+        _serial: serial,
+    })
 }
 
 pub struct OffscreenTarget {

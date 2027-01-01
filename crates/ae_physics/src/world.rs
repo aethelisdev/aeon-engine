@@ -5,6 +5,7 @@
 
 pub mod character;
 pub mod core;
+pub mod hooks;
 pub mod sync_ecs;
 pub mod sync_physics;
 #[cfg(test)]

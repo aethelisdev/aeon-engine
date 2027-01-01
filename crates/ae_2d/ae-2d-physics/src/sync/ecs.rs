@@ -375,6 +375,17 @@ impl Physics2DWorld {
         }
         body.set_enabled(rb_comp.simulated);
         body.set_locked_axes(map_constraints(rb_comp.constraints), true);
+        if body.is_dynamic() && body.locked_axes().contains(LockedAxes::ROTATION_LOCKED) {
+            for &col_h in body.colliders() {
+                if let Some(col) = self.collider_set.get_mut(col_h)
+                    && !col.is_sensor()
+                {
+                    col.set_active_hooks(
+                        col.active_hooks() | rapier2d::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                    );
+                }
+            }
+        }
         body.set_linear_damping(sanitize_non_negative(rb_comp.linear_damping, 0.0));
         body.set_angular_damping(sanitize_non_negative(rb_comp.angular_damping, 0.05));
         body.set_gravity_scale(sanitize_finite(rb_comp.gravity_scale, 1.0), false);

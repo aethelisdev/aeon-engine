@@ -29,6 +29,50 @@ pub struct EntityScriptAttachmentSnapshot {
 }
 
 impl ScriptManager {
+    /// Pre-compiles unique enabled script modules referenced by [`ScriptStack`] components in
+    /// `world` into their registered backend caches so entering Play mode avoids cold AST/module
+    /// compilation stalls.
+    ///
+    /// Returns the number of unique modules successfully compiled. Missing files, empty paths,
+    /// unregistered backends, and compilation failures are safely skipped without aborting
+    /// remaining entries (errors are logged at `warn` level).
+    pub fn prewarm_world_scripts(
+        &mut self,
+        world: &World,
+        loader: &mut dyn FnMut(&str, ScriptLanguageKind) -> Option<Vec<u8>>,
+    ) -> usize {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut targets: Vec<(ScriptLanguageKind, String)> = Vec::new();
+        for (_ent, stack) in world.query::<(Entity, &ScriptStack)>().iter() {
+            for entry in &stack.entries {
+                if !entry.enabled || entry.script_path.is_empty() {
+                    continue;
+                }
+                let key = (language_slot(entry.language), entry.script_path.clone());
+                if seen.insert(key) {
+                    targets.push((entry.language, entry.script_path.clone()));
+                }
+            }
+        }
+        let mut warmed = 0usize;
+        for (lang, path) in targets {
+            let slot = language_slot(lang);
+            let Some(backend) = self.backends[slot].as_deref_mut() else {
+                continue;
+            };
+            let Some(bytes) = loader(&path, lang) else {
+                continue;
+            };
+            match backend.load_module(&path, &bytes) {
+                Ok(()) => warmed += 1,
+                Err(err) => {
+                    log::warn!("Skipping script prewarm for '{path}': {err}");
+                }
+            }
+        }
+        warmed
+    }
+
     /// Queries exported [`ScriptPropertyDescriptor`]s for `(language, script_path)`, lazily
     /// loading the compiled module or Rhai source through `loader` if not yet cached.
     pub fn describe_properties(
@@ -263,6 +307,77 @@ mod tests {
                 speed: 5.0,
             }))
         }
+    }
+
+    #[test]
+    fn test_prewarm_world_scripts_deduplicates_and_skips_invalid_entries() {
+        let mut world = World::new();
+        let mut stack = ScriptStack::new();
+        stack.push(ScriptAttachment::new(
+            1,
+            "Scripts/hero.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+        stack.push(ScriptAttachment::new(
+            2,
+            "Scripts/hero.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+        stack.push(ScriptAttachment::new(3, "", ScriptLanguageKind::Rhai));
+        let mut disabled =
+            ScriptAttachment::new(4, "Scripts/disabled.rhai", ScriptLanguageKind::Rhai);
+        disabled.enabled = false;
+        stack.push(disabled);
+        stack.push(ScriptAttachment::new(
+            5,
+            "Scripts/bad.rhai",
+            ScriptLanguageKind::Rhai,
+        ));
+        world.spawn((stack,));
+
+        struct CountingBackend {
+            loads: Vec<String>,
+        }
+        impl ScriptBackend for CountingBackend {
+            fn language(&self) -> ScriptLanguageKind {
+                ScriptLanguageKind::Rhai
+            }
+            fn load_module(&mut self, script_path: &str, bytes: &[u8]) -> Result<(), String> {
+                if bytes == b"BAD" {
+                    return Err("syntax error".to_string());
+                }
+                self.loads.push(script_path.to_string());
+                Ok(())
+            }
+            fn instantiate(
+                &mut self,
+                _script_path: &str,
+                _entity_bits: u64,
+                _attachment_id: u64,
+            ) -> Result<Box<dyn ScriptInstance>, String> {
+                Err("unused".to_string())
+            }
+        }
+
+        let mut mgr = ScriptManager::new();
+        mgr.register_backend(Box::new(CountingBackend { loads: Vec::new() }));
+
+        let mut fetch_count = 0usize;
+        let mut loader = |path: &str, _lang: ScriptLanguageKind| {
+            fetch_count += 1;
+            match path {
+                "Scripts/hero.rhai" => Some(b"OK".to_vec()),
+                "Scripts/bad.rhai" => Some(b"BAD".to_vec()),
+                _ => None,
+            }
+        };
+
+        let warmed = mgr.prewarm_world_scripts(&world, &mut loader);
+        assert_eq!(warmed, 1, "only hero.rhai should succeed once");
+        assert_eq!(
+            fetch_count, 2,
+            "duplicate, empty, and disabled entries must be skipped before calling loader"
+        );
     }
 
     #[test]

@@ -238,6 +238,14 @@ impl crate::runtime_ui_pass::UnifiedRuntimeUiPass {
         self.external_surfaces.clear_all(device, &mut self.renderer);
     }
 
+    /// Non-blocking variant of [`Self::load_system_fonts`] that attaches cached OS fallback faces
+    /// only after background scanning has completed, preventing first-frame Play-mode stalls.
+    pub fn try_load_system_fonts(&mut self) -> bool {
+        let measurer_ready = self.text_measurer.try_load_system_fonts().is_some();
+        let renderer_ready = self.renderer.try_load_system_fonts().is_some();
+        measurer_ready && renderer_ready
+    }
+
     /// Scans OS system font directories into both the renderer glyph cache and layout measurer
     /// for missing-glyph fallback, preserving bundled fonts cleanly when none are found.
     pub fn load_system_fonts(&mut self) -> usize {

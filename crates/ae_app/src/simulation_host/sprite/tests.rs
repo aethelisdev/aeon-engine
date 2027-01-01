@@ -101,7 +101,7 @@ impl ScriptInstance for SpriteProbeInstance {
                 ));
             }
             ScriptLifecyclePhase::Update => {
-                // Shadow persists  across Start -> Update before flush.
+                // Shadow persists across Start -> Update before flush.
                 assert_eq!(
                     ctx.sprite_get_texture_id(self.entity_bits, Some(&self.shadow)),
                     Some(self.expected_loaded_id)

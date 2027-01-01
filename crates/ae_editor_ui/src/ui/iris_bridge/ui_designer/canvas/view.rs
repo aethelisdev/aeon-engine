@@ -466,16 +466,20 @@ fn emit_draw_command_with_mock(
             sprite_id,
             tint,
             ..
-        } => match sprite_id.and_then(|id| image_texture_ids.get(&id).copied()) {
-            Some(tex_id) => pz.draw_external_texture_rect_virtual(
+        } => match (
+            sprite_id,
+            sprite_id.and_then(|id| image_texture_ids.get(&id).copied()),
+        ) {
+            (_, Some(tex_id)) => pz.draw_external_texture_rect_virtual(
                 [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
                 irisui::core::ExternalTextureId(tex_id),
                 Color::rgba(tint[0], tint[1], tint[2], tint[3]),
             ),
-            None => pz.draw_image_rect_virtual(
+            (None, None) => pz.draw_image_rect_virtual(
                 [rect.min_x, rect.min_y, rect.max_x, rect.max_y],
                 Color::rgba(tint[0], tint[1], tint[2], tint[3]),
             ),
+            (Some(_), None) => {}
         },
     }
 }

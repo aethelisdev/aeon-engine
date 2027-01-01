@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 AethelisDEV / Aeon Engine. All rights reserved.
 
-//! Chunked incremental `CompositeGrid` builder producing  `Outlines` or solid `Polygons` colliders.
+//! Chunked incremental `CompositeGrid` builder producing `Outlines` or solid `Polygons` colliders.
 
 use std::collections::BTreeMap;
 

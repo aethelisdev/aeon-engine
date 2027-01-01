@@ -13,6 +13,18 @@ use crate::style::{Style, TextAlign, TextWrap};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExternalTextureId(pub u64);
 
+/// Compositing mode determining how a node's external texture interacts with cached static UI passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExternalTextureComposite {
+    /// Punches an `alpha = 0` window into offscreen static UI caches so host-updated render
+    /// targets (such as a 3D viewport) remain visible underneath transparent UI overlays.
+    #[default]
+    Cutout,
+    /// Composites with straight-alpha blending in exact Z-order over prior UI quads without
+    /// punching a cutout hole into cached static layers (e.g. sprite and icon previews).
+    AlphaOver,
+}
+
 /// Semantic functional role of a UI node for layout, rendering, and occlusion management.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WidgetRole {
@@ -273,6 +285,8 @@ pub struct WidgetNode {
     pub texture_tint: Option<Color>,
     /// Optional external texture identifier for drawing host-owned 2D images (e.g. Viewport RTT).
     pub external_texture: Option<ExternalTextureId>,
+    /// Compositing mode used for `external_texture` during offscreen static UI caching.
+    pub external_texture_composite: ExternalTextureComposite,
     /// Font size in pixels.
     pub font_size: f32,
     /// Line height in pixels.
@@ -335,6 +349,7 @@ impl WidgetNode {
             texture_uv: None,
             texture_tint: None,
             external_texture: None,
+            external_texture_composite: ExternalTextureComposite::Cutout,
             font_size: Self::DEFAULT_FONT_SIZE,
             line_height: Self::DEFAULT_LINE_HEIGHT,
             text_color: Color::WHITE,
@@ -494,6 +509,12 @@ impl WidgetNode {
     #[inline]
     pub fn set_external_texture(&mut self, id: Option<ExternalTextureId>) {
         self.external_texture = id;
+    }
+
+    /// Sets the compositing mode applied to `external_texture` during cached UI rendering.
+    #[inline]
+    pub fn set_external_texture_composite(&mut self, mode: ExternalTextureComposite) {
+        self.external_texture_composite = mode;
     }
 
     /// Sets the debug name of the node on an existing mutable reference.

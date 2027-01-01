@@ -632,4 +632,126 @@ mod tests {
         let e_unknown = world.spawn((Position::zero(),));
         assert_eq!(physics.remove_despawned_entities(&[e_unknown]), 0);
     }
+
+    #[test]
+    fn test_dynamic_body_slides_down_vertical_wall_under_horizontal_push() {
+        let mut world = World::new();
+        let mut physics = PhysicsWorld::new();
+        let mut event_bus = ae_core::events::DynamicEventBus::new();
+
+        // High-friction fixed wall on the left (`x in [-1, 0]`).
+        let _wall = world.spawn((
+            Position::new(-0.5, 0.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Static,
+                mass: 0.0,
+                gravity_scale: 0.0,
+            },
+            Collider {
+                shape: ColliderShape::Box {
+                    half_extents: [0.5, 10.0, 4.0],
+                },
+                friction: 0.85,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+            ae_plugin_api::TransformDirty,
+        ));
+
+        // Dynamic body pressed flush against the right wall face.
+        let actor = world.spawn((
+            Position::new(0.5, 4.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 3.0,
+            },
+            Collider {
+                shape: ColliderShape::Box {
+                    half_extents: [0.5, 1.0, 0.5],
+                },
+                friction: 0.85,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+            ae_plugin_api::TransformDirty,
+        ));
+
+        // Floor friction control entity.
+        let _floor = world.spawn((
+            Position::new(20.0, -0.5, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Static,
+                mass: 0.0,
+                gravity_scale: 0.0,
+            },
+            Collider {
+                shape: ColliderShape::Box {
+                    half_extents: [10.0, 0.5, 4.0],
+                },
+                friction: 0.85,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+            ae_plugin_api::TransformDirty,
+        ));
+        let walker = world.spawn((
+            Position::new(20.0, 1.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            RigidBody {
+                body_type: RigidBodyType::Dynamic,
+                mass: 1.0,
+                gravity_scale: 1.0,
+            },
+            Collider {
+                shape: ColliderShape::Box {
+                    half_extents: [0.5, 1.0, 0.5],
+                },
+                friction: 0.85,
+                restitution: 0.0,
+                is_sensor: false,
+            },
+            ae_plugin_api::TransformDirty,
+        ));
+
+        physics.sync_ecs_to_physics(&mut world, |_| None);
+        let actor_h = physics.entity_to_body[&actor];
+        let walker_h = physics.entity_to_body[&walker];
+        physics
+            .rigid_body_set
+            .get_mut(walker_h)
+            .unwrap()
+            .set_linvel(glam::Vec3::new(6.0, 0.0, 0.0), true);
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..30 {
+            if let Some(rb) = physics.rigid_body_set.get_mut(actor_h) {
+                let vy = rb.linvel().y;
+                rb.set_linvel(glam::Vec3::new(-14.0, vy, 0.0), true);
+            }
+            physics.step(&mut world, |_| None, dt, &mut event_bus);
+        }
+
+        let actor_rb = physics.rigid_body_set.get(actor_h).unwrap();
+        assert!(
+            actor_rb.translation().y < 2.0,
+            "3D dynamic body must slide down vertical wall under gravity, got y={} vy={}",
+            actor_rb.translation().y,
+            actor_rb.linvel().y
+        );
+
+        let walker_rb = physics.rigid_body_set.get(walker_h).unwrap();
+        assert!(
+            walker_rb.linvel().x < 4.5,
+            "horizontal floor friction must remain active in 3D (decelerating from 6.0), got walker vx={}",
+            walker_rb.linvel().x
+        );
+    }
 }

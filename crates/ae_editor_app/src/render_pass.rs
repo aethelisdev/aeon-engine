@@ -371,7 +371,10 @@ impl EditorSession {
                     None,
                 );
             }
-            ui.ui_designer_state.image_texture_ids = next_map;
+            if ui.ui_designer_state.image_texture_ids != next_map {
+                ui.ui_designer_state.image_texture_ids = next_map;
+                ui.tag_panel_redraw(ae_editor_ui::ui::panel_layout::PanelId::UiDesigner);
+            }
         }
         let last_tex_count = self.render.asset_manager.texture_path_map.len();
         if last_tex_count > 0 && self.window.mode == EngineMode::Play {
@@ -451,7 +454,7 @@ impl EditorSession {
                 let scale = ui.scale_factor().max(1e-4);
                 let ui_quality = self.sim.ui_runtime.quality_tier;
                 let ui_hdr = ae_ui::ui_hdr_for_format(vp_format);
-                runtime_ui_pass.load_system_fonts();
+                let _ = runtime_ui_pass.try_load_system_fonts();
                 if let Err(err) = runtime_ui_pass.render_world(
                     frame.device,
                     frame.queue,

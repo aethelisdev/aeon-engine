@@ -116,10 +116,15 @@ impl WorldDocument {
             next_crcs.insert(*coord, *crc);
 
             let chunk_path = world_dir.join(coord.relative_chunk_path());
+            // Verify actual on-disk bytes in addition to cached CRCs so external edits,
+            // Git LFS checkouts, or concurrent writers can never leave a stale chunk behind
+            // a freshly written manifest.
             let unchanged_on_disk = previous_cell_crcs
                 .and_then(|map| map.get(coord))
                 .is_some_and(|prev| *prev == *crc)
-                && chunk_path.is_file();
+                && std::fs::read(&chunk_path)
+                    .ok()
+                    .is_some_and(|disk| compute_crc32(&disk) == *crc);
 
             if unchanged_on_disk {
                 skipped_clean_cells += 1;
@@ -396,6 +401,47 @@ mod tests {
             .expect("delete cell save");
         assert_eq!(stats3.removed_cells, 1);
         assert!(!cell0_path.exists());
+
+        let _ = std::fs::remove_dir_all(&world_dir);
+    }
+
+    #[test]
+    fn test_dirty_save_rewrites_chunk_modified_externally_on_disk() {
+        let mut ids = GuidGenerator::from_seed(109);
+        let world_dir = unique_world_dir("external_mod");
+        let _ = std::fs::remove_dir_all(&world_dir);
+
+        let mut world = WorldDocument::new(ids.next_entity_guid(), false, 100.0);
+        let mut ent = EntityRecord::new(ids.next_entity_guid(), None);
+        ent.components.push(
+            ComponentRecord::from_value("Name", 1, &Name("WatchTower".to_string()))
+                .expect("encode name"),
+        );
+        ent.components.push(
+            ComponentRecord::from_value("Position", 1, &Position::new(10.0, 2.0, 5.0))
+                .expect("encode position"),
+        );
+        world.insert_entity_at([10.0, 2.0, 5.0], ent);
+
+        let stats1 = world
+            .save_partitioned_dir(&world_dir, None)
+            .expect("initial save");
+        assert_eq!(stats1.written_cells, 1);
+
+        // Simulate an external writer / stale checkout mutating the chunk bytes on disk
+        let cell_path = world_dir.join(SpatialCellCoord::new(0, 0, 0).relative_chunk_path());
+        std::fs::write(&cell_path, b"corrupted-or-stale-chunk").expect("corrupt chunk");
+
+        // Even though `stats1.cell_crcs` still matches in memory, save must rewrite the chunk.
+        let stats2 = world
+            .save_partitioned_dir(&world_dir, Some(&stats1.cell_crcs))
+            .expect("repair save");
+        assert_eq!(stats2.written_cells, 1);
+        assert_eq!(stats2.skipped_clean_cells, 0);
+
+        let (reloaded, _, _) = WorldDocument::load_auto(&world_dir.join("world.aeworld"), None)
+            .expect("reload after external modification repair");
+        assert_eq!(reloaded.total_entity_count(), 1);
 
         let _ = std::fs::remove_dir_all(&world_dir);
     }

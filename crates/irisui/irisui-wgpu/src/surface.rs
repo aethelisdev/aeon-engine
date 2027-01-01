@@ -638,10 +638,37 @@ impl IrisSurfaceHost {
                     params.queue,
                 );
                 let has_drawable = self.has_drawable_layers();
-                if has_drawable {
+                let has_cutout = self.command_list.has_cutout_external_textures;
+                let has_alpha_over = self.command_list.has_alpha_over_external_textures;
+                if has_drawable && has_cutout && has_alpha_over {
+                    // Mixed viewport cutout + Z-ordered alpha-over images cannot share one
+                    // cutout cache without punching holes through background quads.
+                    Self::encode_ui_pass(
+                        SurfaceRenderSources {
+                            renderer: &self.renderer,
+                            command_list: &self.command_list,
+                            text_renderer: self.text_renderer.as_ref(),
+                        },
+                        UiPassConfig {
+                            logical_screen_size,
+                            physical_screen_size: params.physical_screen_size,
+                            target_view: params.target_view,
+                            load_op: wgpu::LoadOp::Load,
+                            mode: CommandListRenderMode::Full,
+                            include_volatile_text: true,
+                        },
+                        params.encoder,
+                    );
+                    self.surface_cache.state_mut().record_direct_frame();
+                } else if has_drawable {
                     let offscreen_view = self
                         .surface_cache
                         .ensure_offscreen_view(params.device, params.physical_screen_size);
+                    let cache_mode = if has_alpha_over {
+                        CommandListRenderMode::Full
+                    } else {
+                        CommandListRenderMode::StaticWithCutout
+                    };
                     Self::encode_ui_pass(
                         SurfaceRenderSources {
                             renderer: &self.renderer,
@@ -653,7 +680,7 @@ impl IrisSurfaceHost {
                             physical_screen_size: params.physical_screen_size,
                             target_view: offscreen_view,
                             load_op: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            mode: CommandListRenderMode::StaticWithCutout,
+                            mode: cache_mode,
                             include_volatile_text: false,
                         },
                         params.encoder,
@@ -921,7 +948,7 @@ impl IrisSurfaceHost {
             multiview_mask: None,
         });
 
-        if !self.command_list.external_texture_quads.is_empty() {
+        if self.command_list.has_cutout_external_textures {
             self.renderer.render_command_list_with_mode(
                 &mut render_pass,
                 &self.command_list,

@@ -200,6 +200,27 @@ impl SimulationHost {
         self.sync_scene_read_cache();
     }
 
+    /// Pre-compiles unique enabled script modules referenced in `world` using `active_vfs` with
+    /// filesystem fallback so entering Play mode does not stall on cold script compilation.
+    pub fn prewarm_world_scripts(&mut self, world: &ae_ecs::World) {
+        let start = std::time::Instant::now();
+        let active_vfs = self.active_vfs.as_deref();
+        let mut loader = |path: &str, _lang: ScriptLanguageKind| -> Option<Vec<u8>> {
+            active_vfs
+                .and_then(|v| v.read_bytes(path).ok())
+                .or_else(|| std::fs::read(path).ok())
+        };
+        let count = self
+            .script_manager
+            .prewarm_world_scripts(world, &mut loader);
+        if count > 0 {
+            log::info!(
+                "Prewarmed {count} script module(s) in {} ms",
+                start.elapsed().as_millis()
+            );
+        }
+    }
+
     /// Synchronizes [`ae_scripting::SceneReadCache`] inside `script_manager.extensions_mut()`
     /// with the latest snapshot and bidirectional monotonic `op_id` floor.
     pub fn sync_scene_read_cache(&mut self) {

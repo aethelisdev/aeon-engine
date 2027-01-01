@@ -238,7 +238,7 @@ impl PhysicsWorld {
             &mut self.multibody_joint_set,
             &mut self.soft_body_set,
             &mut self.ccd_solver,
-            &(),
+            &super::hooks::WallSlideHooks3D,
             &event_handler,
         );
 

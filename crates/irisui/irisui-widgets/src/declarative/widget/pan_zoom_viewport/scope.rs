@@ -279,13 +279,14 @@ impl<'a, 's> PanZoomScope<'a, 's> {
             .left(local.x)
             .top(local.y)
             .width(local.width)
-            .height(local.height)
-            .background(tint);
+            .height(local.height);
         let node_id = self.scope.tree.create_node();
         if let Some(node) = self.scope.tree.get_mut(node_id) {
             node.interactive = false;
             node.set_name("PanZoomTextureQuad");
             node.set_external_texture(Some(texture_id));
+            node.set_external_texture_composite(irisui_core::ExternalTextureComposite::AlphaOver);
+            node.set_texture_tint(tint);
             node.set_style(style);
         }
         let _ = self.scope.tree.add_child(self.scope.parent, node_id);

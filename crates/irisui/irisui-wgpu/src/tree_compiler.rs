@@ -408,10 +408,11 @@ pub(crate) fn populate_layer_commands(
         {
             let tint = node.texture_tint.unwrap_or(Color::WHITE);
             let uv = node.texture_uv.unwrap_or([0.0, 0.0, 1.0, 1.0]);
-            target_list.push_external_texture_quad_with_boundary(
+            target_list.push_external_texture_quad_with_mode(
                 id,
                 ExternalTextureQuadInstance::with_uv(node.computed_rect, uv, tint, effective_clip),
                 effective_boundary,
+                node.external_texture_composite,
             );
         }
 

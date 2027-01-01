@@ -20,7 +20,7 @@ use crate::declarative::widget::Widget;
 
 /// Response payload emitted by the declarative [`ColorPicker`] widget.
 ///
-/// Implements [`Deref<Target = WidgetResponse>`] for  access to generic
+/// Implements [`Deref<Target = WidgetResponse>`] for access to generic
 /// interaction flags (`clicked`, `hovered`, `dragged`) while providing domain-specific
 /// color state changes.
 #[derive(Debug, Clone, Copy, PartialEq)]

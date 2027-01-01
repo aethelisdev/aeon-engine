@@ -392,7 +392,7 @@ impl TreeRowStyle {
     /// - If `is_selected` is `true`, applies `selected_bg`, `selected_border`, and `border_radius`.
     /// - If `is_selected` is `false` and `is_alternate` is `true` with `alt_normal_bg` present, applies `alt_normal_bg`.
     /// - When zebra striping is enabled (`alt_normal_bg.is_some()`), unselected rows use `0.0` corner radius
-    ///   for full-width  stripes.
+    ///   for full-width stripes.
     pub fn build_row_style(&self, is_selected: bool, is_alternate: bool) -> Style {
         let (bg, border, radius) = if is_selected {
             (self.selected_bg, self.selected_border, self.border_radius)
@@ -645,7 +645,7 @@ mod tests {
         assert_eq!(style.normal_bg, even);
         assert_eq!(style.alt_normal_bg, Some(odd));
 
-        // Even row unselected: uses even background and 0.0 radius for  stripes
+        // Even row unselected: uses even background and 0.0 radius for stripes
         let even_style = style.build_row_style(false, false);
         assert_eq!(even_style.background_color, even);
         assert_eq!(

@@ -15,7 +15,7 @@ const DEFAULT_VOLUMETRIC_DENSITY: f32 = 0.003;
 pub enum PbrQualityTier {
     /// Full lighting pipeline: IBL, normal mapping, GTAO, SSR, clear coat, anisotropy, detail maps, PCSS.
     Ultra = 0,
-    /// Standard  desktop PBR: IBL, normal mapping, anisotropy, clear coat, detail maps, multi-scattering.
+    /// Standard desktop PBR: IBL, normal mapping, anisotropy, clear coat, detail maps, multi-scattering.
     #[default]
     High = 1,
     /// Mid-tier PBR: IBL diffuse/specular, tangent-space normal mapping, and specular AA without screen-space passes.

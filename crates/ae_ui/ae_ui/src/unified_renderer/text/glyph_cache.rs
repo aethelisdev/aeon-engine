@@ -234,6 +234,24 @@ impl UiGlyphAtlasCache {
         self.layout_cache.clear();
     }
 
+    /// Non-blocking variant of [`Self::load_system_fonts`].
+    ///
+    /// Returns `None` while the background OS font cache is still populating so render frames
+    /// never block waiting for filesystem traversal.
+    pub fn try_load_system_fonts(&mut self) -> Option<usize> {
+        if self.system_fonts_loaded {
+            return Some(0);
+        }
+        let added = crate::unified_renderer::text_measurer::try_load_system_fonts_into_db(
+            self.raster.font_system.db_mut(),
+        )?;
+        self.system_fonts_loaded = true;
+        if added > 0 {
+            self.layout_cache.clear();
+        }
+        Some(added)
+    }
+
     /// Loads cached OS system font metadata once for missing-glyph fallback after bundled faces.
     pub fn load_system_fonts(&mut self) -> usize {
         if self.system_fonts_loaded {

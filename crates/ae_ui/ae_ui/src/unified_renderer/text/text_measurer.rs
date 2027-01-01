@@ -43,6 +43,19 @@ pub fn preload_system_fonts_in_background() {
         });
 }
 
+/// Non-blocking variant of [`load_system_fonts_into_db`].
+///
+/// Returns `None` while [`preload_system_fonts_in_background`] has not finished populating the
+/// global cache yet so callers on the render thread never stall waiting for OS font scanning.
+pub fn try_load_system_fonts_into_db(db: &mut fontdb::Database) -> Option<usize> {
+    let faces = SYSTEM_FONT_FACES.get()?;
+    let before = db.faces().count();
+    for face in faces {
+        db.push_face_info(face.clone());
+    }
+    Some(db.faces().count().saturating_sub(before))
+}
+
 /// Loads cached OS system font metadata into `db` for missing-glyph fallback after bundled faces.
 ///
 /// The OS font directory tree is scanned at most once per process; subsequent databases reuse
@@ -136,6 +149,25 @@ impl CosmicTextMeasurer {
                 system_fonts_loaded: false,
             }),
         }
+    }
+
+    /// Non-blocking variant of [`Self::load_system_fonts`].
+    ///
+    /// Returns `None` if the background OS font scan has not completed yet, keeping `state`
+    /// unmarked so a later frame attaches fallback faces once ready.
+    pub fn try_load_system_fonts(&self) -> Option<usize> {
+        let Ok(mut state) = self.inner.lock() else {
+            return Some(0);
+        };
+        if state.system_fonts_loaded {
+            return Some(0);
+        }
+        let added = try_load_system_fonts_into_db(state.font_system.db_mut())?;
+        state.system_fonts_loaded = true;
+        if added > 0 {
+            state.cache.clear();
+        }
+        Some(added)
     }
 
     /// Scans OS font directories into the underlying `fontdb` database once per measurer.

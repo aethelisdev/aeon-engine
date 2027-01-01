@@ -74,7 +74,7 @@ impl Default for MotionWarpTarget {
 
 /// Evaluates continuous [`RootMotionDelta`] between normalized clip timestamps `prev_norm` and
 /// `cur_norm`, preserving telescoping displacement invariance regardless of frame rate (`60` vs
-/// `240 FPS`) and crossing loop boundaries .
+/// `240 FPS`) and crossing loop boundaries.
 ///
 /// Also supports left/right sagittal mirroring and selective [`RootMotionMode`] axis filtering.
 #[must_use]

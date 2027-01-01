@@ -172,7 +172,7 @@ impl BillboardSystem {
     }
 }
 
-/// Implements `OverlayRenderer` to integrate  with forward render pass.
+/// Implements `OverlayRenderer` to integrate with forward render pass.
 impl ae_renderer::render::OverlayRenderer for BillboardSystem {
     fn draw_overlay<'a>(&'a self, _queue: &wgpu::Queue, pass: &mut wgpu::RenderPass<'a>) {
         if self.vertex_count == 0 {

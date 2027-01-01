@@ -108,7 +108,7 @@ pub struct SkeletalClip2DAsset {
     pub name: String,
     /// Clip length in seconds (`> 0.0`).
     pub duration_secs: f32,
-    /// True when playback wraps  across `duration_secs`.
+    /// True when playback wraps across `duration_secs`.
     pub looping: bool,
     /// Authored per-bone TRS tracks.
     pub tracks: Vec<BoneTrack2D>,

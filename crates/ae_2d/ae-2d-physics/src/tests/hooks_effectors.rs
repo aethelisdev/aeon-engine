@@ -555,3 +555,135 @@ fn test_surface_conveyor_area_force_point_gravity_and_collider_mask() {
         orb_rb.translation().x
     );
 }
+
+#[test]
+fn test_rotation_locked_dynamic_body_slides_down_vertical_wall_under_horizontal_push() {
+    let mut ecs = World::new();
+    let mut phys = Physics2DWorld::new(Vec2::new(0.0, -9.81));
+
+    // Tall fixed wall on the left (`x in [-1, 0]`) with high friction.
+    let _wall = ecs.spawn((
+        Position::new(-0.5, 0.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.5, 10.0],
+                edge_radius: 0.0,
+            },
+            material_override: Some(ColliderMaterial2D {
+                friction: 0.85,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ));
+
+    // Dynamic rotation-locked body pressed flush against the right face of the wall.
+    let actor = ecs.spawn((
+        Position::new(0.5, 4.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            gravity_scale: 5.0,
+            constraints: ae_plugin_api::BodyConstraints2D {
+                freeze_rotation: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.5, 1.0],
+                edge_radius: 0.0,
+            },
+            material_override: Some(ColliderMaterial2D {
+                friction: 0.85,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ));
+
+    // Horizontal floor control entity to confirm floor friction is preserved.
+    let _floor = ecs.spawn((
+        Position::new(20.0, -0.5, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [10.0, 0.5],
+                edge_radius: 0.0,
+            },
+            material_override: Some(ColliderMaterial2D {
+                friction: 0.85,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ));
+    let walker = ecs.spawn((
+        Position::new(20.0, 1.0, 0.0),
+        Rotation::identity(),
+        Scale::one(),
+        RigidBody2D {
+            body_type: RigidBodyType2D::Dynamic,
+            gravity_scale: 1.0,
+            constraints: ae_plugin_api::BodyConstraints2D {
+                freeze_rotation: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Collider2D {
+            shape: ColliderShape2D::Cuboid {
+                half_extents: [0.5, 1.0],
+                edge_radius: 0.0,
+            },
+            material_override: Some(ColliderMaterial2D {
+                friction: 0.85,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ));
+
+    phys.sync_ecs(&mut ecs, &Physics2DSettings::default());
+    let actor_h = phys
+        .ecs_sync
+        .body_handle(actor.to_bits().get())
+        .expect("actor body handle");
+    let walker_h = phys
+        .ecs_sync
+        .body_handle(walker.to_bits().get())
+        .expect("walker body handle");
+    phys.rigid_body_set
+        .get_mut(walker_h)
+        .unwrap()
+        .set_linvel(Vec2::new(6.0, 0.0), true);
+
+    let dt = 1.0 / 60.0;
+    for _ in 0..30 {
+        if let Some(rb) = phys.rigid_body_set.get_mut(actor_h) {
+            let vy = rb.linvel().y;
+            rb.set_linvel(Vec2::new(-14.0, vy), true);
+        }
+        phys.step_with_substeps(dt, 1);
+    }
+
+    let actor_rb = phys.rigid_body_set.get(actor_h).unwrap();
+    assert!(
+        actor_rb.translation().y < 2.0,
+        "rotation-locked dynamic body must slide down vertical wall under gravity, got y={} vy={}",
+        actor_rb.translation().y,
+        actor_rb.linvel().y
+    );
+
+    let walker_rb = phys.rigid_body_set.get(walker_h).unwrap();
+    assert!(
+        walker_rb.linvel().x.abs() < 2.0,
+        "horizontal floor friction must remain active, got walker vx={}",
+        walker_rb.linvel().x
+    );
+}

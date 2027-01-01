@@ -12,8 +12,8 @@ use ae_plugin_api::{
 };
 use glam::Vec2;
 use rapier2d::prelude::{
-    ActiveCollisionTypes, ActiveEvents, ActiveHooks, ColliderBuilder, ColliderHandle, Pose,
-    RigidBodyHandle, Rot2,
+    ActiveCollisionTypes, ActiveEvents, ActiveHooks, ColliderBuilder, ColliderHandle, LockedAxes,
+    Pose, RigidBodyHandle, RigidBodySet, Rot2,
 };
 
 use crate::determinism::sincos_f32;
@@ -231,6 +231,7 @@ impl Physics2DWorld {
             sync_collider_hooks(
                 &mut self.hooks,
                 &mut self.collider_set,
+                &self.rigid_body_set,
                 h,
                 col_cfg.layer,
                 col_cfg.is_sensor,
@@ -303,6 +304,7 @@ impl Physics2DWorld {
         sync_collider_hooks(
             &mut self.hooks,
             &mut self.collider_set,
+            &self.rigid_body_set,
             handle,
             effective_col.layer,
             effective_col.is_sensor,
@@ -412,6 +414,7 @@ impl Physics2DWorld {
         sync_collider_hooks(
             &mut self.hooks,
             &mut self.collider_set,
+            &self.rigid_body_set,
             handle,
             effective_col.layer,
             effective_col.is_sensor,
@@ -449,6 +452,7 @@ fn collider_event_flags(col: &Collider2D) -> (ActiveEvents, f32, ActiveCollision
 fn sync_collider_hooks(
     hooks: &mut PhysicsHooks2D,
     collider_set: &mut rapier2d::prelude::ColliderSet,
+    rigid_body_set: &RigidBodySet,
     handle: ColliderHandle,
     layer: u8,
     is_sensor: bool,
@@ -458,6 +462,18 @@ fn sync_collider_hooks(
     hooks.collider_layers.insert(raw, layer);
     hooks.oneway_surfaces.remove(&raw);
     hooks.conveyor_surfaces.remove(&raw);
+
+    if !is_sensor
+        && collider_set
+            .get(handle)
+            .and_then(|c| c.parent())
+            .and_then(|rb_h| rigid_body_set.get(rb_h))
+            .is_some_and(|rb| {
+                rb.is_dynamic() && rb.locked_axes().contains(LockedAxes::ROTATION_LOCKED)
+            })
+    {
+        enable_collider_hook_flags(collider_set, handle, ActiveHooks::MODIFY_SOLVER_CONTACTS);
+    }
 
     let Some(eff) = effector else {
         return;

@@ -300,12 +300,21 @@ impl Physics2DWorld {
             }
         };
         let mat = collider.material_override.unwrap_or_default().sanitized();
+        let active_hooks = if !collider.is_sensor
+            && self.rigid_body_set.get(body_handle).is_some_and(|rb| {
+                rb.is_dynamic() && rb.locked_axes().contains(LockedAxes::ROTATION_LOCKED)
+            }) {
+            ActiveHooks::MODIFY_SOLVER_CONTACTS
+        } else {
+            ActiveHooks::empty()
+        };
         let rapier_collider = ColliderBuilder::new(shape)
             .friction(mat.friction)
             .restitution(mat.restitution)
             .density(mat.density)
             .sensor(collider.is_sensor)
             .enabled(collider.enabled)
+            .active_hooks(active_hooks)
             .translation(Vec2::new(collider.offset[0], collider.offset[1]))
             .rotation(collider.rotation_offset_rad)
             .build();

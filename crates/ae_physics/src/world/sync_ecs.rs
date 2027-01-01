@@ -172,6 +172,11 @@ impl PhysicsWorld {
                                     c.set_friction_combine_rule(CoefficientCombineRule::Multiply);
                                     c.set_restitution(target_restitution);
                                     c.set_restitution_combine_rule(CoefficientCombineRule::Average);
+                                    if body.is_dynamic() && !target_sensor {
+                                        c.set_active_hooks(
+                                            c.active_hooks() | ActiveHooks::MODIFY_SOLVER_CONTACTS,
+                                        );
+                                    }
 
                                     let expected_shape_type = if is_kcc {
                                         Some(rapier3d::prelude::ShapeType::Capsule)
@@ -679,6 +684,17 @@ impl PhysicsWorld {
                 (col.friction, col.restitution)
             };
 
+        let is_dynamic_body = !world.has::<CharacterController>(entity)
+            && matches!(
+                world.get_copied::<RigidBody>(entity).map(|r| r.body_type),
+                Ok(RigidBodyType::Dynamic)
+            );
+        let active_hooks = if !col.is_sensor && is_dynamic_body {
+            ActiveHooks::MODIFY_SOLVER_CONTACTS
+        } else {
+            ActiveHooks::empty()
+        };
+
         col_builder
             .friction(friction)
             .friction_combine_rule(CoefficientCombineRule::Multiply)
@@ -687,5 +703,6 @@ impl PhysicsWorld {
             .sensor(col.is_sensor)
             .contact_skin(0.02)
             .active_events(ActiveEvents::COLLISION_EVENTS)
+            .active_hooks(active_hooks)
     }
 }

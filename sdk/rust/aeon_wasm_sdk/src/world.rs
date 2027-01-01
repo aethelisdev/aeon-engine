@@ -8,7 +8,7 @@ use crate::ffi::{self, BatchTransformEntry, FRAME_SLAB, FrameContext, HOST_SCRAT
 
 /// Strongly typed entity handle (`Entity::to_bits().get()` on the host).
 ///
-/// Both `Entity` and raw `u64` convert  into public SDK functions via `Into<Entity>`.
+/// Both `Entity` and raw `u64` convert into public SDK functions via `Into<Entity>`.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Entity(pub u64);

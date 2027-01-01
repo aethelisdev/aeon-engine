@@ -498,7 +498,7 @@ impl<'a> UiScope<'a> {
 pub trait ContainerResponseExt {
     /// Configures the virtual scrollable content extent size of this container node.
     ///
-    /// Enables  method chaining directly on container responses without
+    /// Enables method chaining directly on container responses without
     /// declaring intermediate `let` variables.
     ///
     /// # Arguments

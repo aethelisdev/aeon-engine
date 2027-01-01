@@ -175,7 +175,7 @@ pub struct MotionMatchResult {
     pub time_secs: f32,
     /// Source clip duration in seconds.
     pub clip_duration: f32,
-    /// True if source clip loops .
+    /// True if source clip loops.
     pub looping: bool,
     /// Weighted normalized feature distance score (lower is better).
     pub cost: f32,

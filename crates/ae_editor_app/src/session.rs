@@ -314,13 +314,12 @@ impl EditorSession {
         if cli_args.project_path.is_some()
             && let Some(entry_world) = resolve_project_entry_world(std::path::Path::new("."))
             && let Ok(rx) = ae_scene::begin_async_scene_load(&entry_world, cli_args.mode.is_2d())
-            && let Ok(Ok(scene_data)) = rx.recv()
         {
-            crate::actions::scene_io::apply_loaded_scene_to_session(
-                &mut session,
-                scene_data,
-                Some(entry_world),
-            );
+            // Keep startup non-blocking so the editor window paints immediately while the
+            // entry world parses on rayon; `poll_async_scene_load_result` applies it once ready.
+            session.editor.pending_load_path = Some(entry_world);
+            session.editor.is_loading_assets = true;
+            session.host_io.scene_rx = Some(rx);
         }
         crate::actions::ui_designer::scan_workspace_templates_and_flows(&mut session);
 

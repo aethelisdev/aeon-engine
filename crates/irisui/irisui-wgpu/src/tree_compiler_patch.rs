@@ -209,6 +209,9 @@ pub fn patch_dirty_boundaries_with_scratch(
                 &compiled.external_texture_quads,
                 &compiled.external_boundary_slices,
             );
+            command_list.has_cutout_external_textures |= compiled.has_cutout_external_textures;
+            command_list.has_alpha_over_external_textures |=
+                compiled.has_alpha_over_external_textures;
         }
     }
 

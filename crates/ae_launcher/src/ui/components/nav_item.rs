@@ -14,7 +14,7 @@ use irisui::prelude::{UiScope, WidgetResponse};
 /// Configuration options for emitting a declarative navigation rail item.
 ///
 /// All color fields are optional; when omitted, the item automatically adopts
-/// the active [`irisui_core::Theme`] palette tokens for  dark/light theme switching.
+/// the active [`irisui_core::Theme`] palette tokens for dark/light theme switching.
 #[derive(Debug, Clone, Copy)]
 pub struct NavItemConfig<'a> {
     /// Text label displayed on the item.

@@ -260,7 +260,7 @@ fn test_declarative_scope_card_and_variants() {
 
 /// Comprehensive integration test sealing Section I (Phases 1-10): verifies all declarative
 /// property methods (`prop_text`, `prop_f32`, `prop_i32`, `prop_bool`, `prop_combobox`,
-/// `prop_vec2`, `prop_vec3`, `prop_color`) composed  inside `scope.card_with_action`.
+/// `prop_vec2`, `prop_vec3`, `prop_color`) composed inside `scope.card_with_action`.
 ///
 /// Ensures 100% compliance with Rule 1.6 (zero intermediate `let` variable statements inside the view).
 #[test]

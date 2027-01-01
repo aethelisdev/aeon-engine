@@ -224,6 +224,11 @@ impl UnifiedUiRenderer {
         &self.textures
     }
 
+    /// Non-blocking variant of [`Self::load_system_fonts`].
+    pub fn try_load_system_fonts(&mut self) -> Option<usize> {
+        self.glyph_cache.try_load_system_fonts()
+    }
+
     /// Scans OS system font directories into the glyph cache for missing-glyph fallback.
     pub fn load_system_fonts(&mut self) -> usize {
         self.glyph_cache.load_system_fonts()

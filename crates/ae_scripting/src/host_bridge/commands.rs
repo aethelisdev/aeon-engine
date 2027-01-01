@@ -23,7 +23,7 @@ pub trait ScriptPropertyLookup: Sync {
 /// Deferred world, physics, rendering, UI, or audio command emitted by script callbacks.
 ///
 /// Executed strictly in FIFO enqueue order so same-frame commands referencing newly reserved
-/// entities from [`Self::SpawnEmpty`] or [`Self::SpawnPrefab`] apply .
+/// entities from [`Self::SpawnEmpty`] or [`Self::SpawnPrefab`] apply.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptCommand {
     /// Materializes an empty spatial entity onto a pre-reserved `Entity` handle.

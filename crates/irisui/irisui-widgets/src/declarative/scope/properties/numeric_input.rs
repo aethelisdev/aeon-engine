@@ -62,7 +62,7 @@ pub struct NumericEditResult {
 
 /// Evaluates and coordinates inline text editing for scalar and vector numeric inputs.
 ///
-/// Binds  to [`irisui_core::dispatch::ActiveTextEditSession`] and [`process_text_input_keys`]
+/// Binds to [`irisui_core::dispatch::ActiveTextEditSession`] and [`process_text_input_keys`]
 /// using [`TextInputFilter::NumericExpression`].
 ///
 /// # Arguments

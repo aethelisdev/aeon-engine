@@ -4,6 +4,6 @@
 //! 2D Sprite component definitions and re-exports.
 //!
 //! Re-exports the unified [`SpriteRenderer`] component defined in core engine reflection
-//! to ensure  reflection, undo/redo serialization, and cross-subsystem integration.
+//! to ensure reflection, undo/redo serialization, and cross-subsystem integration.
 
 pub use ae_plugin_api::{SpriteDrawMode, SpriteRenderer};

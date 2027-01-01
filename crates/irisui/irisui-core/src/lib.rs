@@ -50,7 +50,9 @@ pub use icon::UiIcon;
 pub use id::WidgetId;
 pub use measurer::TextMeasurer;
 pub use memo::MemoCache;
-pub use node::{ExternalTextureId, UiLayer, WidgetCursor, WidgetNode, WidgetRole};
+pub use node::{
+    ExternalTextureComposite, ExternalTextureId, UiLayer, WidgetCursor, WidgetNode, WidgetRole,
+};
 pub use platform::{ClipboardProvider, InMemoryClipboard};
 pub use response::{ResponseFlags, WidgetResponse};
 pub use stack_text::StackString;
@@ -67,14 +69,14 @@ pub use tree::{HitTargetInfo, RetainedRevisionStatus, RetainedTreeRow, RetainedT
 pub mod prelude {
     pub use crate::{
         AlignItems, Border, BoxShadow, CanvasOrigin, CanvasPrimitive, ClipboardProvider, Color,
-        CornerRadii, DirtyFlags, DispatchResult, EventDispatcher, EventState, ExternalTextureId,
-        FileDropTarget, FlexDirection, FlexWrap, FocusManager, HitTargetInfo, HitTestResult,
-        ImeEvent, InMemoryClipboard, InputModifiers, Insets, InteractionEvent, IrisCoreError,
-        IrisSurfaceFrameFlags, JustifyContent, KeyCode, MemoCache, MouseButton, Point,
-        PopupMenuState, Position, Rect, ResponseFlags, RetainedRevisionStatus, RetainedTreeRow,
-        RetainedTreeState, Size, StackString, Style, SurfaceRefreshMode, TextAlign, TextMeasurer,
-        TextWrap, Theme, UiEvent, UiIcon, UiLayer, UiTag, UiTree, WidgetCursor, WidgetId,
-        WidgetNode, WidgetResponse, WidgetRole, WidgetState,
+        CornerRadii, DirtyFlags, DispatchResult, EventDispatcher, EventState,
+        ExternalTextureComposite, ExternalTextureId, FileDropTarget, FlexDirection, FlexWrap,
+        FocusManager, HitTargetInfo, HitTestResult, ImeEvent, InMemoryClipboard, InputModifiers,
+        Insets, InteractionEvent, IrisCoreError, IrisSurfaceFrameFlags, JustifyContent, KeyCode,
+        MemoCache, MouseButton, Point, PopupMenuState, Position, Rect, ResponseFlags,
+        RetainedRevisionStatus, RetainedTreeRow, RetainedTreeState, Size, StackString, Style,
+        SurfaceRefreshMode, TextAlign, TextMeasurer, TextWrap, Theme, UiEvent, UiIcon, UiLayer,
+        UiTag, UiTree, WidgetCursor, WidgetId, WidgetNode, WidgetResponse, WidgetRole, WidgetState,
     };
 }
 

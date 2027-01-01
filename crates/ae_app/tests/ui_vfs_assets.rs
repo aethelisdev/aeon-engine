@@ -449,3 +449,63 @@ fn loads_aeuism_state_machine_and_tracks_preload_budget_from_vfs() {
     assert_eq!(report.state_machines, 1);
     assert!(runtime.motion_fx.state_machines.contains_key("button"));
 }
+
+#[test]
+fn vfs_bundle_skips_reading_non_ui_binary_assets() {
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingVfs {
+        entries: Vec<String>,
+        reads: Arc<Mutex<Vec<String>>>,
+    }
+    impl ae_world::VfsProvider for RecordingVfs {
+        fn read_bytes(&self, virtual_path: &str) -> ae_world::WorldResult<Vec<u8>> {
+            self.reads
+                .lock()
+                .expect("reads lock")
+                .push(virtual_path.to_owned());
+            Err(ae_world::WorldIoError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                virtual_path,
+            )))
+        }
+        fn exists(&self, virtual_path: &str) -> bool {
+            self.entries.iter().any(|e| e == virtual_path)
+        }
+        fn read_aligned_bytes(
+            &self,
+            virtual_path: &str,
+        ) -> ae_world::WorldResult<ae_world::AlignedBuffer> {
+            self.read_bytes(virtual_path)
+                .map(|b| ae_world::AlignedBuffer::from_slice(&b))
+        }
+        fn list_entries(&self) -> Vec<String> {
+            self.entries.clone()
+        }
+    }
+
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let vfs = RecordingVfs {
+        entries: vec![
+            "Content/Sprites/idlemonster.png".to_owned(),
+            "Content/Audio/Music/part2_winter.mp3".to_owned(),
+            "Worlds/Part1/cells/0_0_0.aechunk".to_owned(),
+            "Content/ui/panel.png".to_owned(),
+            "Content/ui/theme.aeuitheme".to_owned(),
+        ],
+        reads: Arc::clone(&reads),
+    };
+    let mut world = World::new();
+    let mut runtime = UiRuntimeState::new();
+    let _ = load_runtime_ui_vfs_bundle(&vfs, &mut world, &mut runtime);
+
+    let recorded = reads.lock().expect("reads lock");
+    assert!(
+        !recorded.iter().any(|p| p.contains("idlemonster")
+            || p.contains("part2_winter")
+            || p.contains(".aechunk")),
+        "non-UI binary assets must not be read during Play-mode UI bundle load: {recorded:?}"
+    );
+    assert!(recorded.iter().any(|p| p == "Content/ui/panel.png"));
+    assert!(recorded.iter().any(|p| p == "Content/ui/theme.aeuitheme"));
+}
