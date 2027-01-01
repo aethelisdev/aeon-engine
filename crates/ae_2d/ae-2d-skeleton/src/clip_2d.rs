@@ -166,6 +166,15 @@ impl CompiledSkeletalClip2D {
         }
     }
 
+    /// Returns `true` when this clip authors an explicit track for `bone_idx`.
+    #[must_use]
+    #[inline]
+    pub fn has_bone_track(&self, bone_idx: usize) -> bool {
+        self.tracks
+            .binary_search_by_key(&bone_idx, |t| t.bone_index)
+            .is_ok()
+    }
+
     /// Samples bone `bone_idx` at `time_norm in [0.0, 1.0]` returning a blended pose over `rest`.
     #[must_use]
     pub fn sample_bone(&self, bone_idx: usize, time_norm: f32, rest: Bone2DPose) -> Bone2DPose {
@@ -293,7 +302,7 @@ impl SkeletalEvaluator2D {
         self.layer_pose.resize(bone_count, Bone2DPose::IDENTITY);
         self.layer_weights.resize(bone_count, 0.0);
 
-        for layer_state in &eval_output.layers {
+        for (layer_pos, layer_state) in eval_output.layers.iter().enumerate() {
             let layer_w = sanitize_f32(layer_state.weight, 0.0).clamp(0.0, 1.0);
             if layer_w <= 1e-5 {
                 continue;
@@ -302,6 +311,7 @@ impl SkeletalEvaluator2D {
                 .mask_id
                 .and_then(|mid| mid.index())
                 .and_then(|idx| library.mask(idx));
+            let sparse_upper_override = layer_pos > 0;
 
             self.layer_pose.fill(Bone2DPose {
                 pos: [0.0, 0.0],
@@ -321,6 +331,9 @@ impl SkeletalEvaluator2D {
                 let w = sanitize_f32(sample.weight, 0.0).max(0.0);
                 let norm_t = sanitize_f32(sample.normalized_time, 0.0).clamp(0.0, 1.0);
                 for (b_idx, bone) in skeleton.bones().iter().enumerate() {
+                    if sparse_upper_override && !clip.has_bone_track(b_idx) {
+                        continue;
+                    }
                     let rest = Bone2DPose {
                         pos: bone.rest_pos,
                         angle_rad: bone.rest_angle_rad,

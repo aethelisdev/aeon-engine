@@ -242,8 +242,26 @@ pub fn build_skinned_mesh_draw_item(
     skin: &MeshSkin2D,
     out_vertices: &mut Vec<Mesh2DVertex>,
 ) -> SpriteSortKey {
+    build_skinned_mesh_draw_item_with_model(
+        compose_local_matrix(Some(pos), rot, Some(scale)),
+        sprite,
+        skin,
+        out_vertices,
+    )
+}
+
+/// Builds the [`SpriteSortKey`] and world-space [`Mesh2DVertex`] buffer for one skinned sprite
+/// using a pre-resolved 4x4 world model matrix (e.g. from [`GlobalTransform`]).
+///
+/// Clears and populates `out_vertices` without shrinking capacity. Non-finite local deformed
+/// coordinates are clamped to `0.0` instead of propagating `NaN` to the GPU vertex buffer.
+pub fn build_skinned_mesh_draw_item_with_model(
+    model: cgmath::Matrix4<f32>,
+    sprite: &SpriteRenderer,
+    skin: &MeshSkin2D,
+    out_vertices: &mut Vec<Mesh2DVertex>,
+) -> SpriteSortKey {
     let key = sprite_quads::build_sprite_sort_key(sprite);
-    let model = compose_local_matrix(Some(pos), rot, Some(scale));
     let flip_sx = if sprite.flip_x { -1.0 } else { 1.0 };
     let flip_sy = if sprite.flip_y { -1.0 } else { 1.0 };
     let [u0, v0, u1, v1] = sprite.uv_rect;
@@ -330,11 +348,13 @@ where
     F: FnMut(SpriteSortKey, u64, &[Mesh2DVertex], &[u16]),
 {
     let mut submitted = 0usize;
-    for (pos, rot_opt, scale_opt, sprite, skin, hidden_opt) in world
+    for (pos, rot_opt, scale_opt, gt_opt, dirty_opt, sprite, skin, hidden_opt) in world
         .query::<(
             &Position,
             Option<&Rotation>,
             Option<&Scale>,
+            Option<&GlobalTransform>,
+            Option<&TransformDirty>,
             &SpriteRenderer,
             &MeshSkin2D,
             Option<&Hidden>,
@@ -345,14 +365,17 @@ where
             continue;
         }
         let tex_ffi = sprite_texture_ffi(sprite);
-        let key = build_skinned_mesh_draw_item(
-            *pos,
-            rot_opt.copied(),
-            scale_opt.copied().unwrap_or_else(Scale::one),
-            sprite,
-            skin,
-            scratch,
-        );
+        let model = gt_opt
+            .filter(|_| dirty_opt.is_none())
+            .map(|g| g.0)
+            .unwrap_or_else(|| {
+                compose_local_matrix(
+                    Some(*pos),
+                    rot_opt.copied(),
+                    Some(scale_opt.copied().unwrap_or_else(Scale::one)),
+                )
+            });
+        let key = build_skinned_mesh_draw_item_with_model(model, sprite, skin, scratch);
         emit(key, tex_ffi, scratch, &skin.mesh_indices);
         submitted += 1;
     }
@@ -700,5 +723,52 @@ mod tests {
             assert!((tip.x - origin.x).abs() < 1e-4);
             assert!((tip.y - (origin.y + 1.5)).abs() < 1e-4);
         }
+    }
+
+    #[test]
+    fn test_collect_world_skinned_meshes_applies_parent_global_transform() {
+        let mut world = World::new();
+        let parent = world.spawn((
+            Position::new(-20.0, -100.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            GlobalTransform(cgmath::Matrix4::from_scale(1.0)),
+            TransformDirty,
+        ));
+        let child = world.spawn((
+            Position::new(-50.0, 25.0, 0.0),
+            Rotation::identity(),
+            Scale::one(),
+            ae_plugin_api::Parent(parent),
+            GlobalTransform(cgmath::Matrix4::from_scale(1.0)),
+            TransformDirty,
+            SpriteRenderer::default(),
+            MeshSkin2D {
+                skeleton_guid: 1,
+                mesh_guid: 2,
+                deformed_positions: vec![[1.0, 2.0], [3.0, 2.0], [1.0, 4.0]],
+                mesh_uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+                mesh_indices: vec![0, 1, 2],
+                ..Default::default()
+            },
+        ));
+        ae_transform::update_hierarchy_transforms(&mut world);
+        let _ = world.remove_one::<TransformDirty>(child);
+
+        let mut scratch = Vec::new();
+        let mut drawn = 0usize;
+        assert_eq!(
+            collect_world_skinned_meshes_into(&world, &mut scratch, |_, _, verts, _| {
+                assert!(
+                    (verts[0].position[0] - (-69.0)).abs() < 1e-4
+                        && (verts[0].position[1] - (-73.0)).abs() < 1e-4,
+                    "parented MeshSkin2D must use GlobalTransform, got {:?}",
+                    verts[0].position
+                );
+                drawn += 1;
+            }),
+            1
+        );
+        assert_eq!(drawn, 1);
     }
 }

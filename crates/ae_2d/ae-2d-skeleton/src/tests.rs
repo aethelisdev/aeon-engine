@@ -346,3 +346,188 @@ fn test_negative_faults_cyclic_parents_nan_ik_and_zero_weight_mesh_skinning() {
     skin_mesh_2d_local_into(&mesh, &pose.skin_matrices, &mut out);
     assert_eq!(out, vec![[3.0, -2.0]]);
 }
+
+#[test]
+fn test_sparse_upper_override_layer_preserves_untracked_lower_bones() {
+    let skel = Skeleton2D::new(vec![
+        Bone2D {
+            name: "Root".to_string(),
+            parent: None,
+            rest_pos: [0.0, 0.0],
+            rest_angle_rad: 0.0,
+            rest_scale: [1.0, 1.0],
+            length: 0.5,
+        },
+        Bone2D {
+            name: "Weapon".to_string(),
+            parent: Some(0),
+            rest_pos: [1.0, 0.0],
+            rest_angle_rad: 0.0,
+            rest_scale: [1.0, 1.0],
+            length: 1.0,
+        },
+        Bone2D {
+            name: "Accessory".to_string(),
+            parent: Some(0),
+            rest_pos: [-1.0, 0.0],
+            rest_angle_rad: 0.0,
+            rest_scale: [1.0, 1.0],
+            length: 0.5,
+        },
+    ]);
+
+    let g_base = StableClipId(9001);
+    let g_hide = StableClipId(9002);
+    let g_empty = StableClipId(9003);
+    let state_asset = |id: u64, name: &str, clip: StableClipId| StateAsset {
+        guid: StableNodeId(id),
+        name: name.to_string(),
+        motion: StateMotionAsset::Clip(clip),
+        speed: 1.0,
+        speed_param_guid: None,
+        motion_time_param_guid: None,
+        cycle_offset: 0.0,
+        cycle_offset_param_guid: None,
+        mirror: false,
+        mirror_param_guid: None,
+        looping: true,
+        sync_group: None,
+        root_motion_mode: RootMotionMode::default(),
+        warp_target: None,
+        events: Vec::new(),
+        event_windows: Vec::new(),
+        curves: Vec::new(),
+        warp_windows: Vec::new(),
+        editor_pos: [0.0, 0.0],
+    };
+    let ctrl = AnimatorControllerAsset {
+        format_version: ae_animator::ANIMATOR_FORMAT_VERSION,
+        name: "SparseOverrideTest".to_string(),
+        clip_slots: vec![
+            ClipSlotAsset {
+                guid: g_base,
+                name: "Base".to_string(),
+                default_clip_asset_guid: 9001,
+                duration_secs: 1.0,
+            },
+            ClipSlotAsset {
+                guid: g_hide,
+                name: "HideAccessory".to_string(),
+                default_clip_asset_guid: 9002,
+                duration_secs: 1.0,
+            },
+            ClipSlotAsset {
+                guid: g_empty,
+                name: "ShowAccessory".to_string(),
+                default_clip_asset_guid: 9003,
+                duration_secs: 1.0,
+            },
+        ],
+        state_machines: vec![
+            StateMachineAsset {
+                guid: StableMachineId(1),
+                name: "Base".to_string(),
+                entry_state_guid: Some(StableNodeId(10)),
+                states: vec![state_asset(10, "Base", g_base)],
+                transitions: vec![],
+            },
+            StateMachineAsset {
+                guid: StableMachineId(2),
+                name: "Upper".to_string(),
+                entry_state_guid: Some(StableNodeId(20)),
+                states: vec![state_asset(20, "Hide", g_hide)],
+                transitions: vec![],
+            },
+        ],
+        layers: vec![
+            LayerAsset {
+                guid: StableLayerId(1),
+                name: "Base".to_string(),
+                root_machine_guid: StableMachineId(1),
+                default_weight: 1.0,
+                blend_mode: LayerBlendMode::Override,
+                mask_name: None,
+                montage_slot: None,
+                sync_group: None,
+            },
+            LayerAsset {
+                guid: StableLayerId(2),
+                name: "Upper".to_string(),
+                root_machine_guid: StableMachineId(2),
+                default_weight: 1.0,
+                blend_mode: LayerBlendMode::Override,
+                mask_name: None,
+                montage_slot: None,
+                sync_group: None,
+            },
+        ],
+        ..Default::default()
+    };
+
+    let (compiled_ctrl, diags) = compile_controller(&ctrl);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+
+    let base_clip = SkeletalClip2DAsset {
+        guid: g_base,
+        name: "Base".to_string(),
+        duration_secs: 1.0,
+        looping: true,
+        tracks: vec![BoneTrack2D {
+            bone_index: 1,
+            angle_keys: vec![ScalarKey2D {
+                time_norm: 0.0,
+                value: 1.25,
+                tangent: TangentMode::Constant,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let hide_clip = SkeletalClip2DAsset {
+        guid: g_hide,
+        name: "HideAccessory".to_string(),
+        duration_secs: 1.0,
+        looping: true,
+        tracks: vec![BoneTrack2D {
+            bone_index: 2,
+            scale_keys: vec![Vec2Key2D {
+                time_norm: 0.0,
+                value: [0.0, 0.0],
+                tangent: TangentMode::Constant,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let empty_clip = SkeletalClip2DAsset {
+        guid: g_empty,
+        name: "ShowAccessory".to_string(),
+        duration_secs: 1.0,
+        looping: true,
+        tracks: vec![],
+        ..Default::default()
+    };
+
+    let lib = SkeletalClipLibrary2D::from_controller(
+        &compiled_ctrl,
+        &[base_clip, hide_clip, empty_clip],
+        Vec::new(),
+    );
+    let mut inst = AnimatorInstance::new(&compiled_ctrl);
+    let mut eval_out = AnimatorEvalOutput::default();
+    let table = compiled_ctrl.default_clip_table();
+    inst.evaluate(&compiled_ctrl, &table, &[], 0.1, &mut eval_out);
+
+    let mut evaluator = SkeletalEvaluator2D::new();
+    let mut pose = PoseBuffer2D::default();
+    evaluator.evaluate_into(&skel, &lib, &eval_out, &mut pose);
+
+    assert!((pose.local[1].angle_rad - 1.25).abs() < 1e-4);
+    assert_eq!(pose.local[2].scale, [0.0, 0.0]);
+    assert!(compiled_ctrl.clip_guid_map.len() == 3);
+    assert!(
+        !lib.get(compiled_ctrl.clip_guid_map[2].1)
+            .unwrap()
+            .has_bone_track(1)
+    );
+}
